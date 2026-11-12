@@ -576,6 +576,31 @@ public sealed class AngryDistractionHostsTests
     }
 }
 
+public sealed class AlwaysBlockedHostsTests
+{
+    [Fact]
+    public void X_and_twitter_domains_are_blocked_all_the_time()
+    {
+        foreach (var domain in new[]
+                 {
+                     "x.com", "www.x.com", "mobile.x.com",
+                     "twitter.com", "www.twitter.com", "mobile.twitter.com",
+                 })
+        {
+            Assert.Contains(domain, AlwaysBlockedHosts.Domains);
+        }
+
+        var section = AlwaysBlockedHosts.BuildHostsSection();
+        Assert.Equal((AlwaysBlockedHosts.Domains.Count * 2) + 2, section.Count);
+        Assert.Equal(AlwaysBlockedHosts.BeginMarker, section[0]);
+        Assert.Equal(AlwaysBlockedHosts.EndMarker, section[^1]);
+        Assert.Contains("0.0.0.0 x.com", section);
+        Assert.Contains(":: x.com", section);
+        Assert.Contains("0.0.0.0 twitter.com", section);
+        Assert.Contains(":: www.x.com", section);
+    }
+}
+
 public sealed class DohResolversTests
 {
     [Fact]
@@ -870,6 +895,8 @@ public sealed class SystemStateHostsTests
             var hosts = File.ReadAllText(Path.Combine(root, "hosts"));
             Assert.Contains(HostsFile.BeginMarker, hosts);
             Assert.Contains("0.0.0.0 exemplo.com", hosts);
+            Assert.Contains(AlwaysBlockedHosts.BeginMarker, hosts);
+            Assert.Contains("0.0.0.0 x.com", hosts);
             Assert.Contains(DohResolvers.BeginMarker, hosts);
             Assert.Contains("0.0.0.0 dns.google", hosts);
             Assert.Contains(":: cloudflare-dns.com", hosts);
@@ -877,6 +904,7 @@ public sealed class SystemStateHostsTests
             // O backup guarda o original sem nenhum bloco nosso.
             var backup = File.ReadAllText(Path.Combine(root, "hosts.original"));
             Assert.DoesNotContain(DohResolvers.BeginMarker, backup);
+            Assert.DoesNotContain("x.com", backup);
         }
         finally
         {
@@ -914,10 +942,11 @@ public sealed class SystemStateHostsTests
     }
 
     [Fact]
-    public void Angry_break_release_keeps_youtube_and_reddit_in_the_hosts_but_drops_twitter()
+    public void Angry_break_release_keeps_youtube_and_reddit_in_the_hosts_and_drops_instagram()
     {
-        // O bloco continua aplicado no hosts durante a liberação: só as linhas de Twitter/X e
-        // Instagram saem, senão YouTube/Reddit vazariam no intervalo.
+        // O bloco continua aplicado no hosts durante a liberação: só as linhas de Instagram saem,
+        // senão YouTube/Reddit vazariam no intervalo. O X continua de fora porque tem bloqueio fixo
+        // (AlwaysBlockedHosts), independente da sessão.
         var fixedNow = DateTimeOffset.FromUnixTimeMilliseconds(1762882000000);
         var breakState = new AngryLiveState(
             true, false, fixedNow.AddMinutes(10).ToUnixTimeMilliseconds(),
@@ -930,10 +959,31 @@ public sealed class SystemStateHostsTests
             Assert.Contains(AngryDistractionHosts.BeginMarker, hosts);
             Assert.Contains("0.0.0.0 youtube.com", hosts);
             Assert.Contains("0.0.0.0 reddit.com", hosts);
-            Assert.DoesNotContain("0.0.0.0 x.com", hosts);
+            Assert.Contains(AlwaysBlockedHosts.BeginMarker, hosts);
+            Assert.Contains("0.0.0.0 x.com", hosts);
             Assert.DoesNotContain("0.0.0.0 instagram.com", hosts);
             Assert.Contains(DohResolvers.BeginMarker, hosts);
             Assert.Contains("0.0.0.0 exemplo.com", hosts);
+        }
+        finally
+        {
+            TestPaths.TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public void X_is_blocked_outside_the_angry_session_too()
+    {
+        var (state, root) = CreateState();
+        try
+        {
+            Assert.True(state.EnsureHosts());
+            var hosts = File.ReadAllText(Path.Combine(root, "hosts"));
+            Assert.Contains(AlwaysBlockedHosts.BeginMarker, hosts);
+            Assert.Contains("0.0.0.0 x.com", hosts);
+            Assert.Contains("0.0.0.0 twitter.com", hosts);
+            Assert.Contains(":: x.com", hosts);
+            Assert.DoesNotContain(AngryDistractionHosts.BeginMarker, hosts);
         }
         finally
         {

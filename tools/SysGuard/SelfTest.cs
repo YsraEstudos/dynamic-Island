@@ -242,6 +242,19 @@ internal static class SelfTest
             }
         });
 
+        Check("X/Twitter bloqueados sempre (fora do Angry)", () =>
+        {
+            var section = AlwaysBlockedHosts.BuildHostsSection();
+            var text = string.Join("\n", section);
+            return section[0] == AlwaysBlockedHosts.BeginMarker
+                   && section[^1] == AlwaysBlockedHosts.EndMarker
+                   && section.Count == (AlwaysBlockedHosts.Domains.Count * 2) + 2
+                   && text.Contains("0.0.0.0 x.com", StringComparison.Ordinal)
+                   && text.Contains("0.0.0.0 twitter.com", StringComparison.Ordinal)
+                   && text.Contains(":: x.com", StringComparison.Ordinal)
+                   && text.Contains(":: www.x.com", StringComparison.Ordinal);
+        });
+
         Check("Recuperação dos dois serviços (SCM)", () =>
         {
             var runner = new CapturingCommandRunner();

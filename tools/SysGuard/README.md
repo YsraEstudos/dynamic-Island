@@ -24,6 +24,11 @@ serviços antes de trocar o arquivo de volta, uma instalação nova sobre uma pa
 em uso se recupera em vez de abortar com "Access to the path is denied", e a caixa de erro mostra o
 caminho do log (`%TEMP%\SysGuard.log`).
 
+**Versão 1.1.3:** o **X/Twitter fica bloqueado o tempo todo**, também fora das sessões do Pomodoro
+Angry (bloco fixo no hosts, com marcadores próprios). Para abrir o X é preciso usar o menu da
+bandeja → "Desativar proteção…" com a senha (vale até o próximo reinício) — ou pedir uma versão sem
+esse bloco.
+
 ## Como o bloqueio funciona (três camadas + reforços)
 
 1. **DNS de bloqueio adulto (principal):** todos os adaptadores com rota padrão passam a usar o
@@ -38,6 +43,9 @@ caminho do log (`%TEMP%\SysGuard.log`).
    `cloudflare-dns.com`, `mozilla.cloudflare-dns.com`, `dns.quad9.net`, `doh.opendns.com`, …): o
    navegador não consegue cair num DoH fora do filtro só por nome. Isso **não** bloqueia DoH por IP
    fixo (`https://1.1.1.1/dns-query`), VPN ou proxy — ver "Limitações conhecidas".
+   Além disso, o **X/Twitter** (`x.com`, `www.x.com`, `mobile.x.com`, `twitter.com` e variantes) fica
+   bloqueado **o tempo todo** por um bloco fixo (`# >>> SysGuard distraction block (always on) >>>`),
+   independente de sessão do Angry (versão 1.1.3+).
 3. **Políticas de navegador:** desliga DNS-over-HTTPS e força SafeSearch de busca (Google/Bing) no
    Chrome, Edge, Firefox, Brave, Chromium e Vivaldi (sem isso os navegadores poderiam ignorar o DNS
    do sistema). **Não** força mais o YouTube Restricted Mode: a política `ForceYouTubeRestrict` foi
@@ -104,12 +112,13 @@ Não é preciso desinstalar nem perder a senha: o exe novo se atualiza por cima.
 
 Se precisar conferir a versão instalada, abra `C:\ProgramData\SysGuard\state\install.dat` (registra a
 versão da última instalação). A 1.1.0 é a primeira com o filtro Adult; a 1.1.1 é a que atualiza
-sobre uma instalação existente com a bandeja aberta.
+sobre uma instalação existente com a bandeja aberta; a 1.1.3 adiciona o bloqueio fixo do X/Twitter.
 
 ## Menu da bandeja
 
 - **Proteção ativa / desativada** — status (e aviso de VPN/túnel ativo, quando houver).
-- **Desativar proteção…** — pede a senha; restaurar DNS/hosts/políticas até o próximo reinício.
+- **Desativar proteção…** — pede a senha; restaurar DNS/hosts/políticas até o próximo reinício
+  (inclui o bloqueio fixo do X/Twitter da 1.1.3+).
 - **Ativar proteção** — reaplica tudo.
 - **Alterar senha…** — pede a senha atual e a nova.
 - **Desinstalar…** — pede a senha, restaura o sistema e agenda a remoção dos serviços/pasta.
@@ -180,7 +189,9 @@ Formato lido (tolerante a camelCase/PascalCase e a variações): `active`, `lock
   (`locked=false`, `timer.phase="Break"`, `timer.running=true`, faltando ≤60 s), o bloco continua no
   hosts mas **sem** as linhas de Twitter/X e Instagram — é a única liberação. YouTube, Reddit e as
   camadas de conteúdo adulto continuam bloqueados. Intervalo parado esperando o Start manual
-  (`running=false`) não libera nada.
+  (`running=false`) não libera nada. **Atenção (1.1.3+):** como o X/Twitter têm bloqueio fixo no
+  hosts, essa janela de liberação agora solta só o Instagram; o X só abre com a proteção desativada
+  (senha) até o próximo reinício.
 - **Bandeja:** minimiza janelas de navegador cujo título cita esses sites (mesma heurística de
   títulos do Dynamic Island: `YouTube`, `Twitter`, `Home / X`, `Nome on X:`, `Instagram`, `Reddit`,
   `r/sub`). Nos 60 s finais do intervalo, só Twitter/X e Instagram deixam de ser minimizados.
@@ -238,8 +249,8 @@ copia o resultado para `release-out/SysGuard/SysGuard.exe`. `SysGuard.exe --self
 hosts (inclusive os blocos anti-DoH e do Angry), senha, troca de senha local, remoção forçada,
 políticas (sem YouTube Restricted Mode e com limpeza dos valores legados), DNS Adult, títulos,
 detectores de VPN, recuperação do SCM, vigia mútuo, a troca do exe com a imagem antiga em uso
-(atualização) e o pipe de controle (este último é pulado em processos de integridade baixa, como
-sandbox de desenvolvimento).
+(atualização), o bloqueio fixo do X/Twitter e o pipe de controle (este último é pulado em processos
+de integridade baixa, como sandbox de desenvolvimento).
 
 ### Teste ponta a ponta (máquina real, terminal elevado)
 

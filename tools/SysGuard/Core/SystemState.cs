@@ -161,9 +161,10 @@ internal sealed class SystemState
     }
 
     /// <summary>
-    /// Garante o bloco gerenciado do hosts: lista embutida + resolvedores DoH (sempre protegido) + bloco
-    /// temporário do Angry, quando a ilha pede. O bloco do Angry é recalculado a cada chamada; quando a
-    /// sessão acaba ele simplesmente deixa de ser composto, e a próxima gravação o remove.
+    /// Garante o bloco gerenciado do hosts: lista embutida + bloqueios fixos (X/Twitter) + resolvedores
+    /// DoH (sempre protegido) + bloco temporário do Angry, quando a ilha pede. O bloco do Angry é
+    /// recalculado a cada chamada; quando a sessão acaba ele simplesmente deixa de ser composto, e a
+    /// próxima gravação o remove.
     /// </summary>
     internal bool EnsureHosts()
     {
@@ -190,11 +191,13 @@ internal sealed class SystemState
         }
     }
 
-    /// <summary>Lista embutida + anti-DoH + bloco temporário do Angry (se ativo e travado agora).</summary>
+    /// <summary>Lista embutida + bloqueios fixos (X/Twitter) + anti-DoH + bloco temporário do Angry.</summary>
     private List<string> BuildSectionLines()
     {
-        var lines = new List<string>(_hostsSection.Count + (DohResolvers.Domains.Count * 2) + 40);
+        var lines = new List<string>(_hostsSection.Count + (DohResolvers.Domains.Count * 2)
+                                     + (AlwaysBlockedHosts.Domains.Count * 2) + 40);
         lines.AddRange(_hostsSection);
+        lines.AddRange(AlwaysBlockedHosts.BuildHostsSection());
         lines.AddRange(DohResolvers.BuildHostsSection());
 
         IReadOnlyList<string> angry = _angryHostsSection?.Invoke(DateTimeOffset.UtcNow) ?? Array.Empty<string>();
