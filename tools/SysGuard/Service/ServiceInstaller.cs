@@ -30,10 +30,11 @@ internal static class ServiceInstaller
         SystemState? state = null;
         string? previousExe = null;
         bool wasInstalled = ScService.IsInstalled();
+        bool watchdogWasInstalled = ScService.IsInstalled(AppInfo.WatchdogServiceName);
         InstallOutcome Fail(string error)
         {
             Log.Error("Instalação: " + error);
-            Rollback(state, wasInstalled, previousExe);
+            Rollback(state, wasInstalled, previousExe, watchdogWasInstalled);
             TryDeleteFile(AppInfo.InstallLockPath);
             return InstallOutcome.Fail(error);
         }
@@ -123,6 +124,9 @@ internal static class ServiceInstaller
                 return Fail("O serviço vigia não iniciou: " + watchStart.Output);
 
             WriteRunKey();
+            // O exe antigo fica em .old até aqui: se algo falhasse antes, o rollback ainda podia
+            // restaurá-lo. Só agora ele sai do caminho (ou fica agendado para o próximo boot).
+            RetirePrevious(previousExe, allowDeleteOnReboot: true);
             TryDeleteFile(AppInfo.InstallLockPath);
             Log.Info("Instalação: concluída (serviço principal + vigia).");
             return InstallOutcome.Ok();
@@ -130,7 +134,7 @@ internal static class ServiceInstaller
         catch (Exception ex)
         {
             Log.Error("Instalação falhou.", ex);
-            Rollback(state, wasInstalled, previousExe);
+            Rollback(state, wasInstalled, previousExe, watchdogWasInstalled);
             TryDeleteFile(AppInfo.InstallLockPath);
             return InstallOutcome.Fail(ex.Message);
         }
@@ -287,11 +291,11 @@ internal static class ServiceInstaller
     {
         if (!ScService.IsInstalled(serviceName)) return true;
 
-        int state = ScService.GetStateCode(Runner, serviceName);
+        int state = QueryStateWithRetry(serviceName);
         if (state == 2) // START_PENDING: deixa terminar de subir para poder parar limpo
         {
             ScService.WaitForState(Runner, running: true, TimeSpan.FromSeconds(20), serviceName);
-            state = ScService.GetStateCode(Runner, serviceName);
+            state = QueryStateWithRetry(serviceName);
         }
 
         if (state == 3) return ScService.WaitForState(Runner, running: false, TimeSpan.FromSeconds(20), serviceName);
@@ -308,7 +312,25 @@ internal static class ServiceInstaller
             return true;
         }
 
-        return state is 1 or -1 or 0; // parado ou já não existe
+        if (state == 1) return true; // STOPPED
+
+        // Estado indeterminado (sc query falhou): não seguir, ou a troca aconteceria com o serviço
+        // antigo ainda rodando e o novo só assumiria no próximo boot.
+        Log.Error($"Instalação: estado do serviço {serviceName} indeterminado ({state}); abortando.");
+        return false;
+    }
+
+    /// <summary>Consulta o estado do serviço com algumas repetições para absorver falhas transitórias do sc.</summary>
+    private static int QueryStateWithRetry(string serviceName)
+    {
+        int state = ScService.GetStateCode(Runner, serviceName);
+        for (int attempt = 0; state == -1 && attempt < 2; attempt++)
+        {
+            Thread.Sleep(400);
+            state = ScService.GetStateCode(Runner, serviceName);
+        }
+
+        return state;
     }
 
     /// <summary>Cria as pastas, recusando reparse points e limpando restos de instalação antiga.</summary>
@@ -330,7 +352,7 @@ internal static class ServiceInstaller
                 }
                 else if (fresh)
                 {
-                    Directory.Delete(directory, recursive: true);
+                    ClearFreshInstallDirectory(directory);
                 }
             }
 
@@ -347,13 +369,76 @@ internal static class ServiceInstaller
     }
 
     /// <summary>
+    /// Instalação nova sobre a pasta que uma tentativa anterior deixou para trás. Se a bandeja antiga
+    /// ainda estiver rodando a partir do exe, a pasta não pode ser apagada inteira (imagem em uso): o
+    /// nome do exe é liberado, o resto é apagado e o exe antigo fica agendado para remoção no boot, em
+    /// vez de abortar com "Access to the path is denied".
+    /// </summary>
+    private static void ClearFreshInstallDirectory(string directory)
+    {
+        try
+        {
+            Directory.Delete(directory, recursive: true);
+            return;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Info("Instalação: a pasta anterior não pôde ser apagada inteira (exe em uso); limpando o resto: " + ex.Message);
+        }
+
+        var exe = AppInfo.InstalledExePath;
+        if (File.Exists(exe))
+        {
+            var locked = $"{exe}.{DateTime.UtcNow.Ticks}.old";
+            try
+            {
+                MoveWithRetry(exe, locked);
+                if (TryDeleteFileIfPossible(locked) && !File.Exists(locked))
+                    Log.Info("Instalação: exe antigo fora de uso, removido.");
+                else if (PendingFileOperations.DeleteOnReboot(locked))
+                    Log.Info("Instalação: exe antigo em uso será removido no próximo boot: " + locked);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Instalação: não foi possível liberar o exe antigo em uso.", ex);
+            }
+        }
+
+        foreach (var entry in Directory.EnumerateFileSystemEntries(directory))
+        {
+            try
+            {
+                if (Directory.Exists(entry)) Directory.Delete(entry, recursive: true);
+                else File.Delete(entry);
+            }
+            catch (Exception ex)
+            {
+                Log.Info($"Instalação: resto não removido agora: '{entry}' ({ex.Message})");
+            }
+        }
+
+        try
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: false);
+        }
+        catch
+        {
+            // A pasta pode ficar; ela será reaproveitada abaixo.
+        }
+    }
+
+    /// <summary>
     /// Copia o exe em execução para o caminho instalado. Devolve null no sucesso ou a mensagem de erro;
-    /// <paramref name="previousPath"/> recebe o arquivo antigo para o rollback poder restaurá-lo.
+    /// <paramref name="previousPath"/> recebe o arquivo antigo para o rollback poder restaurá-lo. O
+    /// arquivo antigo só é apagado no fim da instalação (ver <c>Install</c>), para que uma falha tardia
+    /// ainda consiga devolver a versão anterior.
     /// </summary>
     private static string? CopyExecutable(string sourceExePath, out string? previousPath)
     {
+        RecoverMissingExecutable(AppInfo.InstalledExePath);
         CleanupUpgradeLeftovers();
-        return ReplaceInstalledExecutable(sourceExePath, AppInfo.InstalledExePath, out previousPath);
+        return ReplaceInstalledExecutable(
+            sourceExePath, AppInfo.InstalledExePath, out previousPath, retirePrevious: false);
     }
 
     /// <summary>
@@ -368,12 +453,16 @@ internal static class ServiceInstaller
         string sourceExePath,
         string targetExePath,
         out string? previousPath,
-        bool allowDeleteOnReboot = true)
+        bool allowDeleteOnReboot = true,
+        bool retirePrevious = true)
     {
         previousPath = null;
         var source = Path.GetFullPath(sourceExePath);
         var target = Path.GetFullPath(targetExePath);
         if (string.Equals(source, target, StringComparison.OrdinalIgnoreCase)) return null;
+
+        // Tentativa anterior pode ter morrido entre renomear e mover: o .old é a única cópia.
+        RecoverMissingExecutable(target);
 
         // Nome único por processo: resto de tentativa anterior (mesmo travado) nunca atrapalha.
         var temporary = $"{target}.{Environment.ProcessId}.new";
@@ -408,7 +497,7 @@ internal static class ServiceInstaller
                 throw;
             }
 
-            RetirePrevious(previous, allowDeleteOnReboot);
+            if (retirePrevious) RetirePrevious(previous, allowDeleteOnReboot);
             return null;
         }
         catch (Exception ex)
@@ -488,6 +577,48 @@ internal static class ServiceInstaller
             Log.Info("Instalação: executável anterior em uso; será removido no próximo boot: " + previous);
     }
 
+    /// <summary>
+    /// Se uma tentativa anterior morreu entre renomear o alvo para <c>.old</c> e pôr o novo no lugar,
+    /// o caminho instalado fica vazio e o <c>.old</c> é a única cópia válida. Devolve a mais recente
+    /// ao lugar antes de qualquer substituição (ou de qualquer limpeza que a apagaria).
+    /// </summary>
+    internal static bool RecoverMissingExecutable(string targetExePath)
+    {
+        var target = Path.GetFullPath(targetExePath);
+        var directory = Path.GetDirectoryName(target);
+        if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory) || File.Exists(target)) return false;
+
+        try
+        {
+            var prefix = target + ".";
+            var candidates = Directory.EnumerateFiles(directory, Path.GetFileName(target) + ".*")
+                .Where(path =>
+                    path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                    && path.EndsWith(".old", StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(File.GetLastWriteTimeUtc)
+                .ToList();
+            foreach (var candidate in candidates)
+            {
+                try
+                {
+                    MoveWithRetry(candidate, target);
+                    Log.Info("Instalação: executável anterior devolvido ao lugar (faltava no caminho instalado): " + candidate);
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    Log.Error($"Instalação: não foi possível devolver '{candidate}' ao lugar.", ex);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Instalação: falha ao procurar o executável anterior para recuperar.", ex);
+        }
+
+        return false;
+    }
+
     /// <summary>Devolve o exe antigo ao lugar quando a troca pela metade falha (sem deixar caminho vazio).</summary>
     private static void RestoreFile(string? previous, string target)
     {
@@ -517,10 +648,18 @@ internal static class ServiceInstaller
             {
                 if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
                 var suffix = path[prefix.Length..];
-                bool leftover = suffix.EndsWith(".old", StringComparison.OrdinalIgnoreCase)
+                bool previous = suffix.EndsWith(".old", StringComparison.OrdinalIgnoreCase);
+                bool leftover = previous
                                 || suffix.EndsWith(".new", StringComparison.OrdinalIgnoreCase)
                                 || suffix.EndsWith(".failed", StringComparison.OrdinalIgnoreCase);
                 if (!leftover) continue;
+
+                // Com o caminho instalado vazio, o .old é a única cópia do programa: não apagar.
+                if (previous && !File.Exists(AppInfo.InstalledExePath))
+                {
+                    Log.Info("Instalação: mantendo o executável anterior até recuperá-lo: " + path);
+                    continue;
+                }
 
                 if (TryDeleteFileIfPossible(path))
                     Log.Info("Instalação: resto de atualização anterior removido: " + path);
@@ -617,12 +756,34 @@ internal static class ServiceInstaller
     }
 
     /// <summary>Depois de uma falha: repõe o exe anterior e, se era reparo, tenta religar a instalação anterior.</summary>
-    private static void Rollback(SystemState? state, bool wasInstalled, string? previousExe)
+    private static void Rollback(SystemState? state, bool wasInstalled, string? previousExe, bool watchdogWasInstalled)
     {
-        RestoreInstalledExecutable(previousExe);
         PreserveServiceLog();
         try
         {
+            if (previousExe is not null && File.Exists(previousExe))
+            {
+                // O exe novo pode já estar rodando como serviço (falha em WaitForPipe/WaitForHealthy).
+                // Trocar o arquivo com o serviço novo vivo deixaria disco e memória diferentes: para
+                // os dois serviços e espera STOPPED antes de devolver o anterior.
+                if (StopForRollback())
+                {
+                    RestoreInstalledExecutable(previousExe);
+                    if (!watchdogWasInstalled)
+                    {
+                        // Vigia criado nesta tentativa não existe na versão anterior (ex.: 1.0.0).
+                        ScService.Delete(Runner, AppInfo.WatchdogServiceName);
+                    }
+                }
+                else
+                {
+                    // Sem parar o serviço, o exe novo fica no disco (coerente com o que está rodando);
+                    // o antigo é descartado e um reboot acerta o resto.
+                    Log.Error("Rollback: serviço não parou; mantendo o exe novo e descartando o anterior.");
+                    RetirePrevious(previousExe, allowDeleteOnReboot: true);
+                }
+            }
+
             if (wasInstalled && TryRestartExistingService())
             {
                 Log.Info("Rollback: instalação anterior religada com sucesso.");
@@ -650,8 +811,24 @@ internal static class ServiceInstaller
     }
 
     /// <summary>
-    /// Repõe o exe anterior no caminho instalado depois de uma falha (o serviço já está parado). Sem
-    /// isso, uma falha depois da troca deixaria a máquina com o exe novo e sem a instalação anterior.
+    /// Para o vigia e o principal e espera os dois STOPPED (usado antes de devolver o exe antigo).
+    /// Devolve false se algum não parou: aí a troca de arquivo não deve acontecer.
+    /// </summary>
+    private static bool StopForRollback()
+    {
+        ScService.Stop(Runner, AppInfo.WatchdogServiceName);
+        ScService.Stop(Runner);
+        bool watchdogStopped = ScService.WaitForState(
+            Runner, running: false, TimeSpan.FromSeconds(15), AppInfo.WatchdogServiceName);
+        bool stopped = ScService.WaitForState(Runner, running: false, TimeSpan.FromSeconds(15));
+        if (!watchdogStopped) Log.Error("Rollback: o serviço vigia não parou a tempo.");
+        if (!stopped) Log.Error("Rollback: o serviço não parou a tempo.");
+        return stopped && watchdogStopped;
+    }
+
+    /// <summary>
+    /// Repõe o exe anterior no caminho instalado depois de uma falha. Sem isso, uma falha depois da
+    /// troca deixaria a máquina com o exe novo e sem a instalação anterior.
     /// </summary>
     private static void RestoreInstalledExecutable(string? previousExe)
     {
@@ -660,9 +837,22 @@ internal static class ServiceInstaller
         try
         {
             var target = AppInfo.InstalledExePath;
-            var failed = target + ".failed";
+            // Nome único: um .failed de outro rollback pode estar em uso (imagem viva).
+            var failed = $"{target}.{Environment.ProcessId}.failed";
             TryDeleteFileIfPossible(failed);
-            if (File.Exists(target)) MoveWithRetry(target, failed);
+            if (File.Exists(target))
+            {
+                try
+                {
+                    MoveWithRetry(target, failed);
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("Rollback: o exe novo não saiu do caminho; exe anterior não restaurado.", ex);
+                    return;
+                }
+            }
+
             try
             {
                 MoveWithRetry(previousExe, target);

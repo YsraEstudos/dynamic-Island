@@ -18,6 +18,12 @@ está aberta. Antes, substituir o `SysGuard.exe` em uso falhava com *"Access to 
 (o Windows não deixa substituir nem apagar uma imagem em uso); agora o exe antigo é renomeado para
 `SysGuard.exe.old` antes da troca e removido na hora ou no próximo boot.
 
+**Versão 1.1.2:** endurece os caminhos de falha: o exe anterior só é descartado no fim de uma
+instalação bem-sucedida (a falha tardia devolve a versão anterior de verdade), o rollback para os
+serviços antes de trocar o arquivo de volta, uma instalação nova sobre uma pasta que ficou com o exe
+em uso se recupera em vez de abortar com "Access to the path is denied", e a caixa de erro mostra o
+caminho do log (`%TEMP%\SysGuard.log`).
+
 ## Como o bloqueio funciona (três camadas + reforços)
 
 1. **DNS de bloqueio adulto (principal):** todos os adaptadores com rota padrão passam a usar o
@@ -77,7 +83,9 @@ Não é preciso desinstalar nem perder a senha: o exe novo se atualiza por cima.
    ("Já existe uma instalação… Atualizar/reparar com esta versão? A senha é mantida."). Responda
    **Sim** e aproveite o UAC.
    - Se o serviço não estiver respondendo, ele oferece **Reparar**; o menu da bandeja também tem
-     **Reparar instalação (administrador)…**.
+     **Reparar instalação (administrador)…**. Atenção: o item do **menu da bandeja** roda a versão
+     **instalada** — depois de uma atualização, use o arquivo novo (duplo clique) para aplicar uma
+     versão mais recente; o menu só é atualizado no próximo logon/reboot.
 3. O reparo para os dois serviços, copia o exe novo, mantém a senha e religa a proteção. **Não é
    preciso fechar a bandeja**: se ela estiver rodando a partir do exe instalado, o instalador renomeia
    o exe antigo para `SysGuard.exe.old` (o Windows permite renomear uma imagem em uso) e põe o novo no
@@ -126,6 +134,9 @@ A 1.1.1 renomeia o exe em uso antes da troca e não falha mais. Se o erro aparec
 antiga, encerre a bandeja no Gerenciador de Tarefas (o `SysGuard.exe` do seu usuário, o que fica nos
 ícones ocultos) e execute o exe novo de novo; o serviço de rede continua ativo e a bandeja nova volta
 no próximo logon.
+
+A partir da 1.1.2 a caixa de erro mostra o caminho de `%TEMP%\SysGuard.log`; as últimas linhas desse
+arquivo dizem qual arquivo/caminho exato o Windows negou (origem ou destino) e o que foi tentado.
 
 Recuperação manual (se algo quebrar), em um prompt **administrador**:
 

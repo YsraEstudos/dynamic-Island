@@ -173,6 +173,54 @@ public sealed class InstallerUpgradeTests
         }
     }
 
+    [Fact]
+    public void Replace_can_defer_cleanup_so_the_rollback_can_restore()
+    {
+        string directory = TestPaths.NewDirectory();
+        try
+        {
+            string target = Path.Combine(directory, "SysGuard.exe");
+            File.WriteAllText(target, "antigo");
+            string incoming = Path.Combine(directory, "novo.exe");
+            File.WriteAllText(incoming, "novo");
+
+            string? error = ServiceInstaller.ReplaceInstalledExecutable(
+                incoming, target, out string? previous, allowDeleteOnReboot: false, retirePrevious: false);
+
+            Assert.Null(error);
+            Assert.Equal("novo", File.ReadAllText(target));
+            Assert.NotNull(previous);
+            Assert.True(File.Exists(previous));
+            Assert.Equal("antigo", File.ReadAllText(previous));
+        }
+        finally
+        {
+            TestPaths.TryDelete(directory);
+        }
+    }
+
+    [Fact]
+    public void Missing_target_is_recovered_from_the_previous_old_file()
+    {
+        string directory = TestPaths.NewDirectory();
+        try
+        {
+            string target = Path.Combine(directory, "SysGuard.exe");
+            string previous = Path.Combine(directory, "SysGuard.exe.123456789.old");
+            File.WriteAllText(previous, "antigo");
+
+            bool recovered = ServiceInstaller.RecoverMissingExecutable(target);
+
+            Assert.True(recovered);
+            Assert.Equal("antigo", File.ReadAllText(target));
+            Assert.False(File.Exists(previous));
+        }
+        finally
+        {
+            TestPaths.TryDelete(directory);
+        }
+    }
+
     private static Process StartInUse(string exePath)
     {
         var startInfo = new ProcessStartInfo

@@ -158,7 +158,8 @@ internal sealed class SetupForm : Form
         {
             MessageBox.Show(
                 this,
-                "Não foi possível ativar a proteção.\n\n" + outcome.Error,
+                "Não foi possível ativar a proteção.\n\n" + outcome.Error
+                + "\n\nLog: " + Path.Combine(Path.GetTempPath(), "SysGuard.log"),
                 Text,
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
