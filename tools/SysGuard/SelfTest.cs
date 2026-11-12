@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.Pipes;
 using System.Text;
 
@@ -194,6 +195,51 @@ internal static class SelfTest
         {
             _ = ScService.IsInstalled();
             return true;
+        });
+
+        Check("Atualização: troca o exe com a imagem antiga em uso", () =>
+        {
+            // Simula a atualização real: a bandeja roda a partir do exe instalado e o novo exe
+            // precisa tomar o lugar sem "Access to the path is denied" (imagem em uso).
+            string directory = Path.Combine(Path.GetTempPath(), "SysGuard-selftest-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            Process? running = null;
+            try
+            {
+                string target = Path.Combine(directory, "SysGuard.exe");
+                File.Copy(Path.Combine(Environment.SystemDirectory, "cmd.exe"), target);
+                running = StartInUseProcess(target);
+                if (running is null)
+                {
+                    Log.Info("SKIP Atualização: não foi possível iniciar um processo de teste neste ambiente.");
+                    return true;
+                }
+
+                string incoming = Path.Combine(directory, "novo.exe");
+                byte[] expected = Encoding.UTF8.GetBytes("executável novo de teste");
+                File.WriteAllBytes(incoming, expected);
+
+                string? error = ServiceInstaller.ReplaceInstalledExecutable(
+                    incoming, target, out string? previous, allowDeleteOnReboot: false);
+                if (error is not null)
+                {
+                    Log.Error("Selftest atualização: " + error);
+                    return false;
+                }
+
+                bool replaced = File.Exists(target)
+                                && File.ReadAllBytes(target).SequenceEqual(expected)
+                                && previous is not null
+                                && File.Exists(previous)
+                                && !running.HasExited;
+                if (!replaced) Log.Error("Selftest atualização: a troca não se comportou como esperado.");
+                return replaced;
+            }
+            finally
+            {
+                try { running?.Kill(entireProcessTree: true); running?.WaitForExit(3000); } catch { /* já terminou */ }
+                try { Directory.Delete(directory, recursive: true); } catch { /* %TEMP% */ }
+            }
         });
 
         Check("Recuperação dos dois serviços (SCM)", () =>
@@ -476,6 +522,38 @@ internal static class SelfTest
 
         Log.Info(failures == 0 ? "SELFTEST OK" : $"SELFTEST FALHOU ({failures} falha(s))");
         return failures == 0 ? 0 : 1;
+    }
+
+    /// <summary>Inicia um processo a partir de <paramref name="exePath"/> só para manter a imagem em uso.</summary>
+    private static Process? StartInUseProcess(string exePath)
+    {
+        try
+        {
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = exePath,
+                Arguments = "/c ping -n 20 127.0.0.1 > nul",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+            };
+            var process = Process.Start(startInfo);
+            if (process is null) return null;
+
+            Thread.Sleep(400);
+            if (process.HasExited)
+            {
+                process.Dispose();
+                return null;
+            }
+
+            return process;
+        }
+        catch (Exception ex)
+        {
+            Log.Info("Selftest: processo de teste não iniciou: " + ex.Message);
+            return null;
+        }
     }
 
     private static bool PipeRoundTrip()

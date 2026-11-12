@@ -13,6 +13,11 @@ janela principal nem nenhum texto sobre o conteúdo bloqueado na interface.
 resultados de vídeo) não é mais aplicado; valores antigos são apagados do registro na atualização.
 SafeSearch de **busca** do Google/Bing continua forçado — ele não restringe o YouTube.
 
+**Versão 1.1.1:** corrige a atualização sobre uma instalação existente quando a bandeja antiga ainda
+está aberta. Antes, substituir o `SysGuard.exe` em uso falhava com *"Access to the path is denied"*
+(o Windows não deixa substituir nem apagar uma imagem em uso); agora o exe antigo é renomeado para
+`SysGuard.exe.old` antes da troca e removido na hora ou no próximo boot.
+
 ## Como o bloqueio funciona (três camadas + reforços)
 
 1. **DNS de bloqueio adulto (principal):** todos os adaptadores com rota padrão passam a usar o
@@ -73,19 +78,25 @@ Não é preciso desinstalar nem perder a senha: o exe novo se atualiza por cima.
    **Sim** e aproveite o UAC.
    - Se o serviço não estiver respondendo, ele oferece **Reparar**; o menu da bandeja também tem
      **Reparar instalação (administrador)…**.
-3. O reparo para os dois serviços, copia o exe novo, mantém a senha e religa a proteção. Na
-   primeira aplicação ele já faz a migração:
+3. O reparo para os dois serviços, copia o exe novo, mantém a senha e religa a proteção. **Não é
+   preciso fechar a bandeja**: se ela estiver rodando a partir do exe instalado, o instalador renomeia
+   o exe antigo para `SysGuard.exe.old` (o Windows permite renomear uma imagem em uso) e põe o novo no
+   lugar. O exe antigo é apagado em seguida ou, se ainda estiver em uso pelo processo antigo, no
+   próximo boot. Na primeira aplicação ele já faz a migração:
    - DNS dos adaptadores passa do CleanBrowsing **Family** para o **Adult** (IPs `185.228.168.10/…`);
    - os valores antigos `ForceYouTubeRestrict` são **apagados** do registro (HKLM Chrome/Edge e
      HKCU do usuário), além das políticas de SafeSearch/DoH continuarem ativas;
    - o hosts é recomposto pelo novo serviço (blocos de adulto/anti-DoH/Angry recalculados).
-4. **Feche e reabra os navegadores** (Chrome, Edge, Firefox, Brave…). Eles leem as políticas do
+4. **Reinicie o Windows** (recomendado) para a bandeja nova entrar no lugar da antiga e o `.old` ser
+   removido. A proteção de rede já está valendo antes do reboot.
+5. **Feche e reabra os navegadores** (Chrome, Edge, Firefox, Brave…). Eles leem as políticas do
    registro só ao iniciar; o modo restrito do YouTube some na próxima abertura.
-5. Confira: `chrome://policy` / `edge://policy` (sem `ForceYouTubeRestrict`) e YouTube com os
+6. Confira: `chrome://policy` / `edge://policy` (sem `ForceYouTubeRestrict`) e YouTube com os
    resultados normais. O bloqueio de pornografia continua pelo DNS Adult + hosts.
 
 Se precisar conferir a versão instalada, abra `C:\ProgramData\SysGuard\state\install.dat` (registra a
-versão da última instalação) — a 1.1.0 é a primeira com o filtro Adult.
+versão da última instalação). A 1.1.0 é a primeira com o filtro Adult; a 1.1.1 é a que atualiza
+sobre uma instalação existente com a bandeja aberta.
 
 ## Menu da bandeja
 
@@ -106,6 +117,15 @@ a instalação sozinho e guarda os logs em `%TEMP%\SysGuard.log`, `%TEMP%\SysGua
 (código de saída 0 = OK).
 
 O menu mostra **Reparar instalação (administrador)…**, que reaplica sem trocar a senha (UAC).
+
+### "Não foi possível copiar o executável: Access to the path is denied."
+
+Sintoma das versões até a 1.1.0: a bandeja antiga estava rodando a partir de
+`C:\ProgramData\SysGuard\SysGuard.exe` e o Windows não deixa substituir nem apagar uma imagem em uso.
+A 1.1.1 renomeia o exe em uso antes da troca e não falha mais. Se o erro aparecer com uma versão
+antiga, encerre a bandeja no Gerenciador de Tarefas (o `SysGuard.exe` do seu usuário, o que fica nos
+ícones ocultos) e execute o exe novo de novo; o serviço de rede continua ativo e a bandeja nova volta
+no próximo logon.
 
 Recuperação manual (se algo quebrar), em um prompt **administrador**:
 
@@ -206,8 +226,9 @@ O script roda os testes, publica `win-x64` self-contained single-file, roda o se
 copia o resultado para `release-out/SysGuard/SysGuard.exe`. `SysGuard.exe --selftest` valida lista,
 hosts (inclusive os blocos anti-DoH e do Angry), senha, troca de senha local, remoção forçada,
 políticas (sem YouTube Restricted Mode e com limpeza dos valores legados), DNS Adult, títulos,
-detectores de VPN, recuperação do SCM, vigia mútuo e o pipe de controle (este último é pulado em
-processos de integridade baixa, como sandbox de desenvolvimento).
+detectores de VPN, recuperação do SCM, vigia mútuo, a troca do exe com a imagem antiga em uso
+(atualização) e o pipe de controle (este último é pulado em processos de integridade baixa, como
+sandbox de desenvolvimento).
 
 ### Teste ponta a ponta (máquina real, terminal elevado)
 

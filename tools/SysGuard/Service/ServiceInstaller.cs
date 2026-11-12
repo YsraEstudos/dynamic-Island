@@ -28,11 +28,12 @@ internal static class ServiceInstaller
     public static InstallOutcome Install(string sourceExePath, string? newPassword)
     {
         SystemState? state = null;
+        string? previousExe = null;
         bool wasInstalled = ScService.IsInstalled();
         InstallOutcome Fail(string error)
         {
             Log.Error("Instalação: " + error);
-            Rollback(state, wasInstalled);
+            Rollback(state, wasInstalled, previousExe);
             TryDeleteFile(AppInfo.InstallLockPath);
             return InstallOutcome.Fail(error);
         }
@@ -50,7 +51,7 @@ internal static class ServiceInstaller
                 return Fail("O serviço anterior não parou; a instalação foi abortada para não substituir um exe em uso.");
 
             if (PrepareTrustedDirectories(fresh: !wasInstalled) is { } directoryError) return Fail(directoryError);
-            if (CopyExecutable(sourceExePath) is { } copyError) return Fail(copyError);
+            if (CopyExecutable(sourceExePath, out previousExe) is { } copyError) return Fail(copyError);
             if (!ApplyAcls()) return Fail("Não foi possível proteger as permissões da pasta de instalação.");
 
             state = SystemState.CreateDefault();
@@ -129,7 +130,7 @@ internal static class ServiceInstaller
         catch (Exception ex)
         {
             Log.Error("Instalação falhou.", ex);
-            Rollback(state, wasInstalled);
+            Rollback(state, wasInstalled, previousExe);
             TryDeleteFile(AppInfo.InstallLockPath);
             return InstallOutcome.Fail(ex.Message);
         }
@@ -345,45 +346,189 @@ internal static class ServiceInstaller
         }
     }
 
-    private static string? CopyExecutable(string sourceExePath)
+    /// <summary>
+    /// Copia o exe em execução para o caminho instalado. Devolve null no sucesso ou a mensagem de erro;
+    /// <paramref name="previousPath"/> recebe o arquivo antigo para o rollback poder restaurá-lo.
+    /// </summary>
+    private static string? CopyExecutable(string sourceExePath, out string? previousPath)
     {
-        var temporary = AppInfo.InstalledExePath + ".new";
+        CleanupUpgradeLeftovers();
+        return ReplaceInstalledExecutable(sourceExePath, AppInfo.InstalledExePath, out previousPath);
+    }
+
+    /// <summary>
+    /// Substitui o executável instalado mesmo quando a imagem antiga está em uso (bandeja ou serviço
+    /// antigo rodando a partir dela). O Windows não deixa substituir nem apagar uma imagem em uso, mas
+    /// deixa RENOMEAR: o exe antigo vai para <c>.old</c>, o novo ocupa o lugar e o <c>.old</c> é
+    /// apagado — ou, se a imagem antiga ainda estiver rodando, a remoção fica agendada para o próximo
+    /// boot. Era aqui que a atualização morria com "Access to the path is denied": substituir direto
+    /// um exe em uso lança <see cref="UnauthorizedAccessException"/>, que o fallback antigo não pegava.
+    /// </summary>
+    internal static string? ReplaceInstalledExecutable(
+        string sourceExePath,
+        string targetExePath,
+        out string? previousPath,
+        bool allowDeleteOnReboot = true)
+    {
+        previousPath = null;
+        var source = Path.GetFullPath(sourceExePath);
+        var target = Path.GetFullPath(targetExePath);
+        if (string.Equals(source, target, StringComparison.OrdinalIgnoreCase)) return null;
+
+        // Nome único por processo: resto de tentativa anterior (mesmo travado) nunca atrapalha.
+        var temporary = $"{target}.{Environment.ProcessId}.new";
         try
         {
-            var source = Path.GetFullPath(sourceExePath);
-            var target = Path.GetFullPath(AppInfo.InstalledExePath);
-            if (string.Equals(source, target, StringComparison.OrdinalIgnoreCase)) return null;
-
-            if (File.Exists(temporary)) File.Delete(temporary);
+            Log.Info($"Instalação: substituindo '{target}' com '{source}'.");
+            TryDeleteFileIfPossible(temporary);
             File.Copy(source, temporary, overwrite: true);
+            ClearReadOnly(target);
+
+            string? previous = null;
             if (File.Exists(target))
             {
-                var existing = File.GetAttributes(target);
-                if ((existing & FileAttributes.ReadOnly) != 0) File.SetAttributes(target, existing & ~FileAttributes.ReadOnly);
+                previous = target + ".old";
+                if (!TryDeleteFileIfPossible(previous))
+                    previous = $"{target}.{DateTime.UtcNow.Ticks}.old";
+
+                // Renomear é permitido com a imagem em uso — é o que torna a atualização possível.
+                MoveWithRetry(target, previous);
+                previousPath = previous;
             }
 
             try
             {
-                File.Move(temporary, target, overwrite: true);
+                MoveWithRetry(temporary, target);
             }
-            catch (IOException)
+            catch
             {
-                // Atualização com a bandeja antiga ainda rodando a partir do exe instalado:
-                // renomear o exe em uso é permitido no Windows; substituir direto nem sempre.
-                var previous = target + ".old";
-                TryDeleteFile(previous);
-                File.Move(target, previous);
-                File.Move(temporary, target);
-                TryDeleteFile(previous);
+                // Não deixa o caminho instalado vazio (nem sem serviço): o antigo volta ao lugar.
+                RestoreFile(previous, target);
+                previousPath = null;
+                throw;
             }
 
+            RetirePrevious(previous, allowDeleteOnReboot);
             return null;
         }
         catch (Exception ex)
         {
             Log.Error("Falha ao copiar o executável para ProgramData.", ex);
-            TryDeleteFile(temporary);
-            return "Não foi possível copiar o executável: " + ex.Message;
+            TryDeleteFileIfPossible(temporary);
+            var hint = ex is UnauthorizedAccessException or IOException
+                ? " Feche o SysGuard (ícone perto do relógio) e tente de novo; se continuar, reinicie o computador."
+                : string.Empty;
+            return "Não foi possível copiar o executável: " + ex.Message + hint;
+        }
+    }
+
+    /// <summary>Apaga o arquivo e confirma; devolve false quando ele continua existindo (em uso).</summary>
+    private static bool TryDeleteFileIfPossible(string? path)
+    {
+        if (string.IsNullOrEmpty(path)) return true;
+
+        try
+        {
+            if (!File.Exists(path)) return true;
+            File.Delete(path);
+            return !File.Exists(path);
+        }
+        catch (Exception ex)
+        {
+            Log.Info($"Arquivo em uso; não foi apagado agora: '{path}' ({ex.Message})");
+            return false;
+        }
+    }
+
+    private static void ClearReadOnly(string path)
+    {
+        try
+        {
+            if (!File.Exists(path)) return;
+            var attributes = File.GetAttributes(path);
+            if ((attributes & FileAttributes.ReadOnly) != 0)
+                File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
+        }
+        catch (Exception ex)
+        {
+            Log.Info($"Não foi possível limpar o atributo somente-leitura de '{path}': {ex.Message}");
+        }
+    }
+
+    /// <summary>Move com algumas tentativas: antivírus/OneDrive podem travar o arquivo por instantes.</summary>
+    private static void MoveWithRetry(string source, string destination, int attempts = 5)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                File.Move(source, destination, overwrite: false);
+                return;
+            }
+            catch (Exception ex) when (attempt < attempts && ex is IOException or UnauthorizedAccessException)
+            {
+                Thread.Sleep(150 * attempt);
+            }
+        }
+    }
+
+    /// <summary>Apaga o exe antigo; se a imagem ainda estiver em uso, agenda a remoção para o boot.</summary>
+    private static void RetirePrevious(string? previous, bool allowDeleteOnReboot)
+    {
+        if (previous is null) return;
+        ClearReadOnly(previous);
+        if (TryDeleteFileIfPossible(previous))
+        {
+            Log.Info("Instalação: executável anterior removido.");
+            return;
+        }
+
+        if (!allowDeleteOnReboot) return;
+        if (PendingFileOperations.DeleteOnReboot(previous))
+            Log.Info("Instalação: executável anterior em uso; será removido no próximo boot: " + previous);
+    }
+
+    /// <summary>Devolve o exe antigo ao lugar quando a troca pela metade falha (sem deixar caminho vazio).</summary>
+    private static void RestoreFile(string? previous, string target)
+    {
+        if (previous is null || !File.Exists(previous) || File.Exists(target)) return;
+        try
+        {
+            MoveWithRetry(previous, target);
+            Log.Info("Instalação: executável anterior devolvido ao lugar após falha na troca.");
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Falha ao devolver o executável anterior ao lugar.", ex);
+        }
+    }
+
+    /// <summary>Remove restos de tentativas anteriores (.old/.new/.failed) que já possam ser apagados.</summary>
+    private static void CleanupUpgradeLeftovers()
+    {
+        try
+        {
+            var directory = Path.GetDirectoryName(AppInfo.InstalledExePath);
+            if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory)) return;
+
+            var prefix = AppInfo.InstalledExePath + ".";
+            var pattern = Path.GetFileName(AppInfo.InstalledExePath) + ".*";
+            foreach (var path in Directory.EnumerateFiles(directory, pattern))
+            {
+                if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+                var suffix = path[prefix.Length..];
+                bool leftover = suffix.EndsWith(".old", StringComparison.OrdinalIgnoreCase)
+                                || suffix.EndsWith(".new", StringComparison.OrdinalIgnoreCase)
+                                || suffix.EndsWith(".failed", StringComparison.OrdinalIgnoreCase);
+                if (!leftover) continue;
+
+                if (TryDeleteFileIfPossible(path))
+                    Log.Info("Instalação: resto de atualização anterior removido: " + path);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Não foi possível limpar restos de atualização anteriores.", ex);
         }
     }
 
@@ -471,9 +616,10 @@ internal static class ServiceInstaller
         return false;
     }
 
-    /// <summary>Depois de uma falha: se era reparo, tenta religar a instalação anterior.</summary>
-    private static void Rollback(SystemState? state, bool wasInstalled)
+    /// <summary>Depois de uma falha: repõe o exe anterior e, se era reparo, tenta religar a instalação anterior.</summary>
+    private static void Rollback(SystemState? state, bool wasInstalled, string? previousExe)
     {
+        RestoreInstalledExecutable(previousExe);
         PreserveServiceLog();
         try
         {
@@ -501,6 +647,39 @@ internal static class ServiceInstaller
 
         TryDeleteDirectory(AppInfo.ProgramDataDirectory);
         TryDeleteFile(AppInfo.InstallLockPath);
+    }
+
+    /// <summary>
+    /// Repõe o exe anterior no caminho instalado depois de uma falha (o serviço já está parado). Sem
+    /// isso, uma falha depois da troca deixaria a máquina com o exe novo e sem a instalação anterior.
+    /// </summary>
+    private static void RestoreInstalledExecutable(string? previousExe)
+    {
+        if (previousExe is null || !File.Exists(previousExe)) return;
+
+        try
+        {
+            var target = AppInfo.InstalledExePath;
+            var failed = target + ".failed";
+            TryDeleteFileIfPossible(failed);
+            if (File.Exists(target)) MoveWithRetry(target, failed);
+            try
+            {
+                MoveWithRetry(previousExe, target);
+            }
+            catch
+            {
+                if (!File.Exists(target) && File.Exists(failed)) MoveWithRetry(failed, target);
+                throw;
+            }
+
+            TryDeleteFileIfPossible(failed);
+            Log.Info("Rollback: executável anterior restaurado no caminho instalado.");
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Rollback: não foi possível restaurar o executável anterior.", ex);
+        }
     }
 
     /// <summary>Copia os logs dos serviços para %TEMP% antes de apagar a pasta (diagnóstico pós-falha).</summary>
