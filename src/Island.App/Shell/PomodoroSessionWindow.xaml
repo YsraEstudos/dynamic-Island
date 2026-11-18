@@ -153,6 +153,18 @@
                     <Button x:Name="SaveProfileButton" Content="Salvar perfil" Command="{Binding SaveProfileCommand}" HorizontalAlignment="Right"/>
                 </Grid>
                 <TextBlock Text="Salvar aplica os tempos, sons e avanço do perfil." FontSize="10" Foreground="#737780" Margin="0,7,0,0"/>
+                <Border Height="1" Background="#2C2E35" Margin="0,18,0,15"/>
+                <TextBlock Text="CICLOS E PREPARO" FontWeight="SemiBold" Margin="0,0,0,12"/>
+                <CheckBox Content="Ativar descanso longo" IsChecked="{Binding LongBreakEnabled, Mode=TwoWay}" Foreground="#E5E5E9"/>
+                <TextBlock Text="Após quantos focos (1–24)" Style="{StaticResource Caption}" Margin="0,12,0,4"/>
+                <TextBox Text="{Binding LongBreakEvery, UpdateSourceTrigger=LostFocus}" AutomationProperties.Name="Intervalo do descanso longo"/>
+                <TextBlock Text="Duração do descanso longo em minutos (1–120)" Style="{StaticResource Caption}" Margin="0,12,0,4"/>
+                <TextBox Text="{Binding LongBreakMinutes, UpdateSourceTrigger=LostFocus}" AutomationProperties.Name="Minutos de descanso longo"/>
+                <TextBlock Text="Preparo em minutos (0 desativa, até 15)" Style="{StaticResource Caption}" Margin="0,12,0,4"/>
+                <TextBox Text="{Binding PrepMinutes, UpdateSourceTrigger=LostFocus}" AutomationProperties.Name="Minutos de preparo"/>
+                <CheckBox Content="Pausar foco por inatividade" IsChecked="{Binding IdlePauseEnabled, Mode=TwoWay}" Foreground="#E5E5E9" Margin="0,14,0,0"/>
+                <TextBlock Text="Minutos sem atividade antes de pausar" Style="{StaticResource Caption}" Margin="0,12,0,4"/>
+                <TextBox Text="{Binding IdleMinutes, UpdateSourceTrigger=LostFocus}" AutomationProperties.Name="Minutos de inatividade"/>
             </StackPanel>
         </ScrollViewer>
         <Grid Grid.Row="2" Margin="28,10,28,20">

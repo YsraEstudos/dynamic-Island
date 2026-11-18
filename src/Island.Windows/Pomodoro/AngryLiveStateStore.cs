@@ -115,7 +115,9 @@ public sealed class AngryLiveStateStore
                     FromMilliseconds(timer.PlanBreakMs),
                     timer.AutoAdvance,
                     timer.SessionGoal ?? string.Empty,
-                    timer.AwaitingNextPhase),
+                    timer.AwaitingNextPhase,
+                    timer.LongBreakEvery,
+                    FromMilliseconds(timer.LongBreakMs)),
                 TimeSpan.Zero,
                 file.PhoneBlockEnabled);
         }
@@ -199,6 +201,8 @@ public sealed class AngryLiveStateStore
         public bool AutoAdvance { get; set; }
         public string? SessionGoal { get; set; }
         public bool AwaitingNextPhase { get; set; }
+        public int LongBreakEvery { get; set; }
+        public long LongBreakMs { get; set; }
 
         public static TimerFile From(PomodoroTimerState timer) => new()
         {
@@ -213,6 +217,8 @@ public sealed class AngryLiveStateStore
             AutoAdvance = timer.AutoAdvance,
             SessionGoal = timer.SessionGoal,
             AwaitingNextPhase = timer.AwaitingNextPhase,
+            LongBreakEvery = timer.LongBreakEvery,
+            LongBreakMs = ToMilliseconds(timer.LongBreakDuration),
         };
 
         public PomodoroPhase GetPhase() =>

@@ -15,7 +15,11 @@ public sealed record PomodoroTimerState(
     TimeSpan PlanBreakDuration,
     bool AutoAdvance,
     string SessionGoal,
-    bool AwaitingNextPhase);
+    bool AwaitingNextPhase,
+    int LongBreakEvery = 0,
+    TimeSpan LongBreakDuration = default,
+    string FreeFocusId = "",
+    string FreeFocusProfileId = "");
 
 /// <summary>
 /// An active Angry session: its timer, whether the focus was locked, the unlock phrase to type, and whether the weekly

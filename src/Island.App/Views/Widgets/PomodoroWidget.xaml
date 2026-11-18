@@ -90,6 +90,9 @@
                                  Background="{StaticResource PomodoroChipBrush}"
                                  IconBrush="{StaticResource TextSecondaryBrush}"
                                  Icon="{StaticResource WidgetIcon.Clock}" IconSize="16" />
+                <wid:ShelfButton x:Name="PhaseActionsButton" Width="28" Height="30" CornerRadius="15" Margin="4,0,0,0"
+                                 LabelText="⋯" Background="{StaticResource PomodoroChipBrush}"
+                                 LabelBrush="{StaticResource PomodoroOrangeBrush}" ToolTip="Ajustar ou pular etapa" />
             </StackPanel>
 
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">

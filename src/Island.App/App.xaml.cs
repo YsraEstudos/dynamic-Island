@@ -55,6 +55,7 @@ public partial class App : System.Windows.Application
     private ISystemNoticeSource[] _systemNoticeSources = [];
     private IslandCoordinator? _noticeCoordinator;
     private AngryLiveStateWriter? _liveState;
+    private PomodoroContinuity? _pomodoroContinuity;
     private PhoneBlockAckListener? _ackListener;
     private SettingsTamperWatch? _settingsTamperWatch;
     private readonly PhoneBlockTracker _phoneTracker = new();
@@ -223,7 +224,7 @@ public partial class App : System.Windows.Application
         // The chosen Angry desktop (saved in settings) is held while a focus is locked; see AngryDesktopLock.
         sp.GetRequiredService<AngryDesktopLock>().SetTargetDesktop(AngryDesktopLock.ParseDesktopId(holder.Current.PomodoroAngryDesktopId));
         siteGuard.SiteBlocked += site => coordinator.Post(new IslandEvent.NoticeRaised(
-            new Notice($"{site} bloqueado", "Pomodoro raivoso ativo", "timer")));
+            new Notice($"{BlockedSites.DisplayName(site)} bloqueado", "Pomodoro raivoso ativo", "timer")));
 
         // A phone block follows each Angry focus and each timed break. With automatic advance, the focus block already
         // covers the break up to its final three minutes; the break notification refreshes that deadline when the break starts.
@@ -315,6 +316,14 @@ public partial class App : System.Windows.Application
             angry.RestoreSession(live.ToResumeState());
             coordinator.Post(new IslandEvent.NoticeRaised(
                 new Notice("Foco retomado", "A sessão Angry continua de onde parou.", "timer")));
+        }
+
+        if (!demo && !smoke)
+        {
+            string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DynamicIsland", "pomodoro-session.json");
+            _pomodoroContinuity = new PomodoroContinuity(focusTimer, angry, () => holder.Current,
+                new PomodoroNormalSessionStore(path), text => coordinator.Post(new IslandEvent.NoticeRaised(new Notice("Pomodoro", text, "timer"))));
+            _pomodoroContinuity.Start(_window);
         }
 
         // Live state + hidden guardian: the state file is also the Angry handoff for SysGuard and the guardian process
@@ -735,11 +744,18 @@ public partial class App : System.Windows.Application
     private void OnSessionSwitch(object? s, SessionSwitchEventArgs e)
     {
         if (e.Reason == SessionSwitchReason.SessionUnlock) Dispatcher.BeginInvoke(() => _window?.Nudge());
+        if (e.Reason == SessionSwitchReason.SessionLock) Dispatcher.BeginInvoke(() => _pomodoroContinuity?.Lock());
     }
 
     private void OnPowerModeChanged(object? s, PowerModeChangedEventArgs e)
     {
+        if (e.Mode == PowerModes.Suspend)
+        {
+            Dispatcher.Invoke(() => _pomodoroContinuity?.Suspend());
+            return;
+        }
         if (e.Mode != PowerModes.Resume) return;
+        Dispatcher.BeginInvoke(() => _pomodoroContinuity?.Resume());
         Dispatcher.BeginInvoke(() => _window?.Nudge());
         Dispatcher.BeginInvoke(new Action(() => _services?.GetService<PomodoroWeeklySchedule>()?.RefreshNow()));
     }
@@ -831,6 +847,7 @@ public partial class App : System.Windows.Application
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         SystemEvents.TimeChanged -= OnSystemTimeChanged;
         _demoTimer?.Stop();
+        _pomodoroContinuity?.Dispose();
         _soak?.Dispose();
         _liveState?.Dispose();
         _ackListener?.AckReceived -= OnPhoneAckReceived;

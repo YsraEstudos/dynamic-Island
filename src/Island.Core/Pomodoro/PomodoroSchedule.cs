@@ -114,7 +114,7 @@ public sealed class PomodoroSchedule : IDisposable
     /// <see cref="Add(DateTimeOffset, ScheduledStartMode, int)"/> otherwise.
     /// </summary>
     public ScheduledStart? Add(DateTimeOffset at, DateTimeOffset end, ScheduledStartMode mode, int focusMinutes, int breakMinutes)
-        => Insert(at, mode, PomodoroTimer.CyclesFor(end - at, focusMinutes, breakMinutes), focusMinutes, breakMinutes);
+        => Insert(at, mode, _timer.CyclesForWindow(end - at, focusMinutes, breakMinutes), focusMinutes, breakMinutes);
 
     /// <summary>
     /// Replaces the start with <paramref name="id"/> by one at <paramref name="at"/>..<paramref name="end"/>, keeping its id
@@ -131,7 +131,7 @@ public sealed class PomodoroSchedule : IDisposable
             int index = _starts.FindIndex(s => s.Id == id);
             if (index < 0 || at <= now) return false;
 
-            _starts[index] = MakeStart(id, at, PomodoroTimer.CyclesFor(end - at, focusMinutes, breakMinutes), mode, focusMinutes, breakMinutes);
+            _starts[index] = MakeStart(id, at, _timer.CyclesForWindow(end - at, focusMinutes, breakMinutes), mode, focusMinutes, breakMinutes);
             _starts.Sort(ByTime);
             Save();
             RearmLocked(now);

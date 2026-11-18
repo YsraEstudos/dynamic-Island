@@ -86,7 +86,8 @@ public partial class PomodoroWidget : UserControl
         Stepper.Stepped += OnStepped;
 
         PlayButton.Click += OnPlayClicked;
-        ResetButton.Click += () => _ctx.Pomodoro.Reset();
+        ResetButton.Click += ConfirmReset;
+        PhaseActionsButton.Click += ShowPhaseActions;
         ScheduleButton.Click += OnScheduleClicked;
         SessionSetupButton.Click += () => { PomodoroSessionWindow.ShowFor(_ctx); Refresh(); };
         SoundButton.Click += ToggleSound;
@@ -181,7 +182,7 @@ public partial class PomodoroWidget : UserControl
             Stepper.Value = cycles;
             Track.Total = cycles;
         }
-        Track.Progress = planActive ? PlanProgress(timer, settings) : 0.0;
+        Track.Progress = planActive ? PlanProgress(timer) : 0.0;
 
         ScheduledStart? pending = _ctx.Schedule.Pending;
         RefreshForecast(timer, settings, planActive, pending);
@@ -193,8 +194,9 @@ public partial class PomodoroWidget : UserControl
 
         // Angry keeps its timer and cycle count intact through breaks too. Start remains available for a manually
         // advanced phase, while Pause, Reset and plan edits stay disabled until the session ends.
-        bool phaseLocked = locked || planActive;
-        PrepPill.Opacity = phaseLocked ? 0.4 : 1.0;
+        bool phaseLocked = locked || planActive || phase == PomodoroPhase.FreeFocus;
+        PrepPill.Opacity = phaseLocked || settings.PomodoroPrepMinutes == 0 ? 0.4 : 1.0;
+        PrepPill.ToolTip = settings.PomodoroPrepMinutes == 0 ? "Preparo desativado na sessão" : "Preparo";
         FocusPill.Opacity = phaseLocked ? 0.4 : 1.0;
         BreakPill.Opacity = phaseLocked ? 0.4 : 1.0;
         double dim = locked || (sessionActive && running) ? 0.4 : 1.0;
@@ -216,7 +218,7 @@ public partial class PomodoroWidget : UserControl
 
         PlayButton.IsAltShown = running;
         // Outside Angry, Reset cancels a running or paused phase, plan, or phase waiting to start.
-        bool canCancel = running || planActive || timer.IsAwaitingNextPhase || timer.Remaining < timer.PhaseDuration;
+        bool canCancel = running || planActive || timer.IsAwaitingNextPhase || phase == PomodoroPhase.FreeFocus || timer.Remaining < timer.PhaseDuration;
         ResetButton.IsAltShown = canCancel;
         ResetButton.ToolTip = sessionActive ? "O Angry não pode ser cancelado" : canCancel ? "Cancelar pomodoro" : "Redefinir";
         SoundButton.IsAltShown = !settings.PomodoroSound;
@@ -224,7 +226,7 @@ public partial class PomodoroWidget : UserControl
         int minutes = (int)Math.Round(timer.PhaseDuration.TotalMinutes);
         Ruler.Value = Math.Clamp(minutes, MinuteRuler.MinMinutes, MinuteRuler.MaxMinutes);
         // Pré has its fixed length, so the ruler must not write to the break setting through PersistMinutes.
-        bool rulerFixed = running || locked || planActive || phase == PomodoroPhase.Prep;
+        bool rulerFixed = running || locked || planActive || phase == PomodoroPhase.Prep || phase == PomodoroPhase.FreeFocus;
         Ruler.Editable = !rulerFixed;
         Ruler.Opacity = rulerFixed ? 0.4 : 1.0;
         RefreshSessionSummary(timer, settings, running, planActive);
@@ -240,13 +242,15 @@ public partial class PomodoroWidget : UserControl
 
     private void RefreshSessionSummary(PomodoroTimer timer, IslandSettings settings, bool running, bool planActive)
     {
-        string goal = running || planActive || timer.Remaining < timer.PhaseDuration || timer.IsAwaitingNextPhase
+        string goal = running || planActive || timer.Phase == PomodoroPhase.FreeFocus || timer.Remaining < timer.PhaseDuration || timer.IsAwaitingNextPhase
             ? timer.SessionGoal : settings.PomodoroGoal;
         SessionNameText.Text = goal;
         SessionNameText.ToolTip = string.IsNullOrWhiteSpace(goal) ? null : goal;
-        SessionNameText.Visibility = string.IsNullOrWhiteSpace(goal) ? Visibility.Collapsed : Visibility.Visible;
+        // The full goal is already shown in the session summary above. Keep the control row clear of the clock.
+        SessionNameText.Visibility = Visibility.Collapsed;
+        TimeText.ToolTip = string.IsNullOrWhiteSpace(goal) ? null : goal;
         bool warning = timer.IsPreparingForBreak;
-        bool show = running || planActive || timer.IsAwaitingNextPhase || !string.IsNullOrWhiteSpace(goal);
+        bool show = running || planActive || timer.Phase == PomodoroPhase.FreeFocus || timer.IsAwaitingNextPhase || !string.IsNullOrWhiteSpace(goal);
         Ruler.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
         SessionSummary.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         var profile = settings.PomodoroProfiles.FirstOrDefault(p => p.Id == settings.PomodoroProfileId);
@@ -267,10 +271,12 @@ public partial class PomodoroWidget : UserControl
     }
 
     /// <summary>Completed pomodoros plus the fraction of the current one (a pomodoro is focus plus break).</summary>
-    private static double PlanProgress(PomodoroTimer timer, IslandSettings settings)
+    private static double PlanProgress(PomodoroTimer timer)
     {
-        double cycle = Math.Max(1, settings.PomodoroFocusMinutes) + Math.Max(1, settings.PomodoroBreakMinutes);
-        double focus = Math.Max(1, settings.PomodoroFocusMinutes);
+        var state = timer.Capture();
+        double focus = Math.Max(1, state.PlanFocusDuration.TotalMinutes);
+        double rest = Math.Max(1, timer.Phase == PomodoroPhase.Break ? timer.PhaseDuration.TotalMinutes : timer.PlanBreakDuration.TotalMinutes);
+        double cycle = focus + rest;
         double elapsed = Math.Clamp((timer.PhaseDuration - timer.Remaining).TotalMinutes, 0.0, timer.PhaseDuration.TotalMinutes);
 
         double within = timer.Phase switch
@@ -288,6 +294,16 @@ public partial class PomodoroWidget : UserControl
     /// </summary>
     private void RefreshForecast(PomodoroTimer timer, IslandSettings settings, bool planActive, ScheduledStart? pending)
     {
+        if (timer.Phase == PomodoroPhase.FreeFocus)
+        {
+            if (_shownForecast != "free")
+            {
+                _shownForecast = "free";
+                ForecastText.Inlines.Clear();
+                ForecastText.Inlines.Add(new Run("Foco livre") { Foreground = Grey });
+            }
+            return;
+        }
         // A pending start shows its own time while nothing runs; otherwise the forecast of the work left.
         bool showSchedule = pending is not null && !timer.IsRunning && !planActive;
         TimeSpan rest = showSchedule ? TimeSpan.Zero : timer.TimeToFinish(settings.PomodoroCycles);
@@ -361,10 +377,69 @@ public partial class PomodoroWidget : UserControl
         ScheduleWindow.ShowFor(_ctx.Schedule, settings.PomodoroFocusMinutes, settings.PomodoroBreakMinutes, _ctx.WeeklySchedule);
     }
 
+    private void ConfirmReset()
+    {
+        var timer = _ctx.Pomodoro;
+        if (_ctx.Angry.IsSessionActive) return;
+        bool active = timer.IsRunning || timer.PlanActive || timer.IsAwaitingNextPhase || timer.Phase == PomodoroPhase.FreeFocus || timer.Remaining < timer.PhaseDuration;
+        if (active && System.Windows.MessageBox.Show("Cancelar a sessão atual e perder seu progresso?", "Cancelar Pomodoro",
+            MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        timer.Reset();
+    }
+
+    private void ShowPhaseActions()
+    {
+        var timer = _ctx.Pomodoro;
+        var menu = new System.Windows.Controls.ContextMenu { PlacementTarget = PhaseActionsButton };
+        void Add(string label, bool enabled, Action action)
+        {
+            var item = new System.Windows.Controls.MenuItem { Header = label, IsEnabled = enabled };
+            item.Click += (_, _) => action();
+            menu.Items.Add(item);
+        }
+        bool editable = !_ctx.Angry.IsSessionActive && !timer.IsAwaitingNextPhase && timer.Phase != PomodoroPhase.FreeFocus;
+        Add("Acrescentar 5 minutos", editable, () => timer.AdjustMinutes(5));
+        Add("Retirar 5 minutos", editable, () => timer.AdjustMinutes(-5));
+        Add("Acrescentar 1 minuto", editable, () => timer.AdjustMinutes(1));
+        Add("Retirar 1 minuto", editable, () => timer.AdjustMinutes(-1));
+        Add("Pular etapa", !_ctx.Angry.IsSessionActive && timer.PlanActive, () => timer.SkipPhase());
+        bool fresh = !timer.IsRunning && !timer.PlanActive && !timer.IsAwaitingNextPhase && timer.Phase != PomodoroPhase.FreeFocus && timer.Remaining == timer.PhaseDuration;
+        Add("Iniciar foco livre", fresh && !_ctx.Angry.IsSessionActive, () => { _angrySelected = false; timer.StartFreeFocus(); });
+        Add("Encerrar e registrar foco livre", timer.Phase == PomodoroPhase.FreeFocus && !_ctx.Angry.IsSessionActive, FinishFreeFocus);
+        Add("Tempo de foco livre hoje", !_ctx.Angry.IsSessionActive, ShowFreeFocusTotal);
+        menu.IsOpen = true;
+    }
+
+    private static Island.Windows.Pomodoro.PomodoroFreeFocusStore FreeFocusStore() => new(System.IO.Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DynamicIsland", "pomodoro-free-focus.json"));
+
+    private void FinishFreeFocus()
+    {
+        var timer = _ctx.Pomodoro;
+        if (timer.Phase != PomodoroPhase.FreeFocus) return;
+        timer.Pause();
+        var elapsed = timer.Remaining;
+        if (!FreeFocusStore().Record(timer.FreeFocusId, DateOnly.FromDateTime(DateTime.Now), timer.FreeFocusProfileId, elapsed, out var total))
+        {
+            System.Windows.MessageBox.Show("Não foi possível registrar o foco. A sessão continua pausada para você tentar novamente.", "Foco livre");
+            return;
+        }
+        timer.Reset();
+        System.Windows.MessageBox.Show($"Sessão: {FormatRemaining(elapsed)}\nTotal de hoje neste perfil: {FormatRemaining(total)}", "Foco livre registrado");
+    }
+
+    private void ShowFreeFocusTotal()
+    {
+        if (FreeFocusStore().TryTotal(DateOnly.FromDateTime(DateTime.Now), _ctx.Settings().PomodoroProfileId, out var total))
+            System.Windows.MessageBox.Show($"Tempo registrado hoje neste perfil: {FormatRemaining(total)}", "Foco livre");
+        else System.Windows.MessageBox.Show("Não foi possível ler os dados de foco livre.", "Foco livre");
+    }
+
     /// <summary>Phase pills are ignored during a plan: the plan decides the phase. Choosing one clears Angry selection.</summary>
     private void SelectPhase(PomodoroPhase phase)
     {
-        if (_ctx.Pomodoro.PlanActive) return;
+        if (_ctx.Pomodoro.PlanActive || _ctx.Pomodoro.Phase == PomodoroPhase.FreeFocus) return;
+        if (phase == PomodoroPhase.Prep && _ctx.Settings().PomodoroPrepMinutes == 0) return;
 
         _angrySelected = false;
         _ctx.Pomodoro.SetPhase(phase);
@@ -377,6 +452,7 @@ public partial class PomodoroWidget : UserControl
     /// </summary>
     private void OnAngryClicked()
     {
+        if (_ctx.Pomodoro.Phase == PomodoroPhase.FreeFocus) return;
         if (_ctx.Angry.IsSessionActive)
         {
             if (_ctx.Angry.IsLocked) UnlockWindow.ShowFor(_ctx.Angry);

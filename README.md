@@ -127,7 +127,13 @@ Nos últimos 30 segundos do foco, o widget mostra um realce âmbar e um lembrete
 
 A cada transição natural, uma tela de 6 segundos apresenta o descanso ou o retorno ao foco. **Esc** e **Fechar** dispensam a tela; no modo manual, somente **Iniciar** avança o cronômetro. Entradas, trocas de perfil e pulsação respeitam a opção de reduzir animações. Em **Settings → Sons do Pomodoro**, escolha e ouça Sino suave, Piano, Digital ou Café separadamente para foco e descanso. O botão de som do widget continua silenciando os avisos automáticos.
 
-A pílula **Pré** é um preparo fixo de 5 minutos para se organizar antes de estudar. Ela roda sozinha, fora do plano: ao terminar, a ilha avisa "Hora de estudar" e deixa o foco pronto para o Play.
+A pílula **Pré** é um preparo para se organizar antes de estudar. Na janela de sessão (**⋯** acima do cronômetro), ajuste de 0 a 15 minutos; 0 desativa o preparo. Ela roda sozinha, fora do plano: ao terminar, a ilha avisa "Hora de estudar" e deixa o foco pronto para o Play.
+
+Na mesma janela, ative o **descanso longo** se quiser e escolha a cada quantos focos ele acontece e sua duração. Ele começa desativado e substitui o descanso normal nos ciclos escolhidos. Durante uma sessão normal, o **⋯ ao lado do relógio de agendamento** permite acrescentar ou retirar 1 ou 5 minutos e pular a etapa; cancelar pelo botão X pede confirmação. Os controles continuam bloqueados durante uma sessão Angry.
+
+O foco normal pode pausar por inatividade, com intervalo ajustável nessa janela; a opção começa ligada com 5 minutos. A tela bloqueada ou a suspensão também pausam o foco normal. Clique em Play para continuar. A sessão normal é salva periodicamente e ao sair; ao reabrir o app, escolha se deseja recuperá-la pausada. A sessão Angry mantém suas próprias regras e não é pausada por inatividade ou suspensão.
+
+Para um cronômetro crescente, use **⋯ → Iniciar foco livre**. Ele não cria descansos; pause quando quiser e use **Encerrar e registrar foco livre** para salvar o tempo e consultar o total de hoje por perfil no mesmo menu. Os registros ficam em `%LocalAppData%\DynamicIsland\pomodoro-free-focus.json` e a sessão normal em `pomodoro-session.json`.
 
 ## Pomodoro raivoso
 A pílula **Angry** seleciona o modo; **Play** inicia uma sessão cujo plano não pode ser pausado, redefinido ou encurtado. No avanço manual, você inicia cada etapa pelo botão **Iniciar**. Durante o foco e o descanso, janelas de navegador cujo título mostra YouTube, X (Twitter), Instagram, Reddit ou conteúdo adulto (sites e termos pornográficos conhecidos) são minimizadas e aparece um aviso. No descanso, só X e Instagram abrem, e apenas no último minuto de um descanso cronometrado; YouTube, Reddit e conteúdo adulto continuam bloqueados até o fim. No avanço manual, esse minuto conta a partir do **Iniciar**: a espera parada não libera nada.

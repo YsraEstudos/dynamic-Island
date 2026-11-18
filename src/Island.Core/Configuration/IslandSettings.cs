@@ -44,6 +44,12 @@ public sealed record IslandSettings
     public IReadOnlyList<int> ShelfRows { get; init; } = Array.Empty<int>();
     public int PomodoroFocusMinutes { get; init; } = 25;
     public int PomodoroBreakMinutes { get; init; } = 5;
+    public bool PomodoroLongBreakEnabled { get; init; }
+    public int PomodoroLongBreakEvery { get; init; } = 4;
+    public int PomodoroLongBreakMinutes { get; init; } = 15;
+    public int PomodoroPrepMinutes { get; init; } = 5;
+    public bool PomodoroIdlePauseEnabled { get; init; } = true;
+    public int PomodoroIdleMinutes { get; init; } = 5;
     /// <summary>Number of pomodoros (focus + break) run back to back when Play starts a fresh focus.</summary>
     public int PomodoroCycles { get; init; } = 1;
     public bool PomodoroSound { get; init; } = true;
@@ -78,7 +84,7 @@ public sealed record IslandSettings
     public IReadOnlyList<IReadOnlyList<string>> GetShelfRows() => ShelfLayout.ToRows(ShelfWidgets, ShelfRows);
 
     // Records compare collections by reference; settings must compare by value (ShelfWidgets, ShelfRows).
-    public bool Equals(IslandSettings? other) => other is not null && MonitorIndex == other.MonitorIndex && CompactWidth == other.CompactWidth && CompactHeight == other.CompactHeight && TopMargin == other.TopMargin && VolumeDisplaySeconds == other.VolumeDisplaySeconds && MediaPreviewSeconds == other.MediaPreviewSeconds && HideInFullscreen == other.HideInFullscreen && UseCustomPosition == other.UseCustomPosition && Dock == other.Dock && Minimized == other.Minimized && PositionX == other.PositionX && PositionY == other.PositionY && GameProcesses.SequenceEqual(other.GameProcesses) && ReduceAnimations == other.ReduceAnimations && StartWithWindows == other.StartWithWindows && ShowVolume == other.ShowVolume && ShowMedia == other.ShowMedia && ShelfWidgets.SequenceEqual(other.ShelfWidgets) && ShelfRows.SequenceEqual(other.ShelfRows) && PomodoroFocusMinutes == other.PomodoroFocusMinutes && PomodoroBreakMinutes == other.PomodoroBreakMinutes && PomodoroCycles == other.PomodoroCycles && PomodoroGoal == other.PomodoroGoal && PomodoroAutoAdvance == other.PomodoroAutoAdvance && PomodoroProfileId == other.PomodoroProfileId && PomodoroAngryDesktopId == other.PomodoroAngryDesktopId &&PomodoroProfiles.SequenceEqual(other.PomodoroProfiles) && PomodoroSound == other.PomodoroSound && PomodoroFocusSound == other.PomodoroFocusSound && PomodoroBreakSound == other.PomodoroBreakSound && ClipboardEnabled == other.ClipboardEnabled && ClipboardMaxItems == other.ClipboardMaxItems && QuickNotesHotkeyEnabled == other.QuickNotesHotkeyEnabled && NoticeSeconds == other.NoticeSeconds && PhoneBlockEnabled == other.PhoneBlockEnabled && PhoneFcmToken == other.PhoneFcmToken && UpdateRepository == other.UpdateRepository && IdleModeEnabled == other.IdleModeEnabled && WeatherCity == other.WeatherCity;
+    public bool Equals(IslandSettings? other) => other is not null && MonitorIndex == other.MonitorIndex && CompactWidth == other.CompactWidth && CompactHeight == other.CompactHeight && TopMargin == other.TopMargin && VolumeDisplaySeconds == other.VolumeDisplaySeconds && MediaPreviewSeconds == other.MediaPreviewSeconds && HideInFullscreen == other.HideInFullscreen && UseCustomPosition == other.UseCustomPosition && Dock == other.Dock && Minimized == other.Minimized && PositionX == other.PositionX && PositionY == other.PositionY && GameProcesses.SequenceEqual(other.GameProcesses) && ReduceAnimations == other.ReduceAnimations && StartWithWindows == other.StartWithWindows && ShowVolume == other.ShowVolume && ShowMedia == other.ShowMedia && ShelfWidgets.SequenceEqual(other.ShelfWidgets) && ShelfRows.SequenceEqual(other.ShelfRows) && PomodoroFocusMinutes == other.PomodoroFocusMinutes && PomodoroBreakMinutes == other.PomodoroBreakMinutes && PomodoroLongBreakEnabled == other.PomodoroLongBreakEnabled && PomodoroLongBreakEvery == other.PomodoroLongBreakEvery && PomodoroLongBreakMinutes == other.PomodoroLongBreakMinutes && PomodoroPrepMinutes == other.PomodoroPrepMinutes && PomodoroIdlePauseEnabled == other.PomodoroIdlePauseEnabled && PomodoroIdleMinutes == other.PomodoroIdleMinutes && PomodoroCycles == other.PomodoroCycles && PomodoroGoal == other.PomodoroGoal && PomodoroAutoAdvance == other.PomodoroAutoAdvance && PomodoroProfileId == other.PomodoroProfileId && PomodoroAngryDesktopId == other.PomodoroAngryDesktopId &&PomodoroProfiles.SequenceEqual(other.PomodoroProfiles) && PomodoroSound == other.PomodoroSound && PomodoroFocusSound == other.PomodoroFocusSound && PomodoroBreakSound == other.PomodoroBreakSound && ClipboardEnabled == other.ClipboardEnabled && ClipboardMaxItems == other.ClipboardMaxItems && QuickNotesHotkeyEnabled == other.QuickNotesHotkeyEnabled && NoticeSeconds == other.NoticeSeconds && PhoneBlockEnabled == other.PhoneBlockEnabled && PhoneFcmToken == other.PhoneFcmToken && UpdateRepository == other.UpdateRepository && IdleModeEnabled == other.IdleModeEnabled && WeatherCity == other.WeatherCity;
 
     public override int GetHashCode()
     {
@@ -104,6 +110,8 @@ public sealed record IslandSettings
         foreach (var r in ShelfRows) h.Add(r);
         h.Add(PomodoroFocusMinutes);
         h.Add(PomodoroBreakMinutes);
+        h.Add(PomodoroLongBreakEnabled); h.Add(PomodoroLongBreakEvery); h.Add(PomodoroLongBreakMinutes);
+        h.Add(PomodoroPrepMinutes); h.Add(PomodoroIdlePauseEnabled); h.Add(PomodoroIdleMinutes);
         h.Add(PomodoroCycles);
         h.Add(PomodoroGoal);
         h.Add(PomodoroAutoAdvance);

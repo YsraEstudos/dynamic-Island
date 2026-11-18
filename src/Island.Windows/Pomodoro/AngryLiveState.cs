@@ -134,13 +134,17 @@ public sealed record AngryLiveState(
     /// </summary>
     public static bool IsConsistent(PomodoroTimerState timer)
     {
+        if (!Enum.IsDefined(timer.Phase)) return false;
         if (timer.PhaseDuration < TimeSpan.Zero || timer.PhaseDuration > TimeSpan.FromHours(24)) return false;
-        if (timer.Remaining < TimeSpan.Zero || timer.Remaining > timer.PhaseDuration + TimeSpan.FromSeconds(1)) return false;
+        if (timer.Remaining < TimeSpan.Zero || (timer.Phase != PomodoroPhase.FreeFocus && timer.Remaining > timer.PhaseDuration + TimeSpan.FromSeconds(1))) return false;
+        if (timer.Phase == PomodoroPhase.FreeFocus && (timer.PlanTotal != 0 || timer.Remaining > TimeSpan.FromDays(365))) return false;
         if (timer.PlanTotal < 0 || timer.PlanTotal > PomodoroTimer.MaxCycles) return false;
         if (timer.PlanTotal == 0 ? timer.PlanCycle != 0 : timer.PlanCycle < 1 || timer.PlanCycle > timer.PlanTotal)
             return false;
         if (timer.PlanFocusDuration < TimeSpan.Zero || timer.PlanFocusDuration > TimeSpan.FromHours(24)) return false;
         if (timer.PlanBreakDuration < TimeSpan.Zero || timer.PlanBreakDuration > TimeSpan.FromHours(24)) return false;
+        if (timer.LongBreakEvery < 0 || timer.LongBreakEvery > PomodoroTimer.MaxCycles) return false;
+        if (timer.LongBreakDuration < TimeSpan.Zero || timer.LongBreakDuration > TimeSpan.FromHours(24)) return false;
         return true;
     }
 
@@ -151,6 +155,12 @@ public sealed record AngryLiveState(
 
         TimeSpan remaining = PomodoroForecast.Remaining(timer.Phase, timer.Remaining, Math.Max(1, timer.PlanCycle),
             timer.PlanTotal, timer.PlanFocusDuration, timer.PlanBreakDuration);
+        if (timer.LongBreakEvery > 0)
+        {
+            int first = Math.Max(1, timer.PlanCycle) + (timer.Phase == PomodoroPhase.Focus ? 0 : 1);
+            int count = timer.PlanTotal / timer.LongBreakEvery - (first - 1) / timer.LongBreakEvery;
+            remaining += TimeSpan.FromTicks((timer.LongBreakDuration - timer.PlanBreakDuration).Ticks * Math.Max(0, count));
+        }
         return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
     }
 }

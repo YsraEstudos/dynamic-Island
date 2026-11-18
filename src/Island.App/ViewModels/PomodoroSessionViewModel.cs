@@ -74,6 +74,36 @@ public sealed class PomodoroSessionViewModel : ObservableObject
     public string ProfileName { get => _name; set => SetProperty(ref _name, value); }
     public string FocusMinutes { get => _focus; set => SetProperty(ref _focus, value); }
     public string BreakMinutes { get => _rest; set => SetProperty(ref _rest, value); }
+    public bool LongBreakEnabled
+    {
+        get => _settings().PomodoroLongBreakEnabled;
+        set { if (CanConfigure) { _apply(_settings() with { PomodoroLongBreakEnabled = value }); OnPropertyChanged(); } }
+    }
+    public int LongBreakEvery
+    {
+        get => _settings().PomodoroLongBreakEvery;
+        set { if (CanConfigure) { _apply(_settings() with { PomodoroLongBreakEvery = Math.Clamp(value, 1, 24) }); OnPropertyChanged(); } }
+    }
+    public int LongBreakMinutes
+    {
+        get => _settings().PomodoroLongBreakMinutes;
+        set { if (CanConfigure) { _apply(_settings() with { PomodoroLongBreakMinutes = Math.Clamp(value, 1, 120) }); OnPropertyChanged(); } }
+    }
+    public int PrepMinutes
+    {
+        get => _settings().PomodoroPrepMinutes;
+        set { if (CanConfigure) { _apply(_settings() with { PomodoroPrepMinutes = Math.Clamp(value, 0, 15) }); _timer.RefreshConfigurationIfIdle(); OnPropertyChanged(); } }
+    }
+    public bool IdlePauseEnabled
+    {
+        get => _settings().PomodoroIdlePauseEnabled;
+        set { if (CanConfigure) { _apply(_settings() with { PomodoroIdlePauseEnabled = value }); OnPropertyChanged(); } }
+    }
+    public int IdleMinutes
+    {
+        get => _settings().PomodoroIdleMinutes;
+        set { if (CanConfigure) { _apply(_settings() with { PomodoroIdleMinutes = Math.Clamp(value, 1, 120) }); OnPropertyChanged(); } }
+    }
     public PomodoroSoundKind FocusSound { get => _focusSound; set => SetProperty(ref _focusSound, value); }
     public PomodoroSoundKind BreakSound { get => _breakSound; set => SetProperty(ref _breakSound, value); }
     public bool AutoAdvance

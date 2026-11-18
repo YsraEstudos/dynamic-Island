@@ -3,10 +3,10 @@ using Island.Core.Configuration;
 
 namespace Island.Core.Pomodoro;
 
-public enum PomodoroPhase { Focus, Break, Prep }
+public enum PomodoroPhase { Focus, Break, Prep, FreeFocus }
 
 /// <summary>
-/// Focus/break countdown, plus a fixed <see cref="PrepMinutes"/> preparation phase before studying.
+/// Focus/break countdown, configurable preparation, and an optional free-focus stopwatch.
 /// One scheduler timer is live only while running; it is re-armed after every tick so that
 /// ticks land on whole-second boundaries of the remaining time. Remaining time is derived from the clock
 /// (start instant plus remaining-at-start), so it never drifts with timer jitter. Thread-safe.
@@ -20,7 +20,7 @@ public sealed class PomodoroTimer : IDisposable
     public const int MaxMinutes = 120;
     public const int MinCycles = 1;
     public const int MaxCycles = 24;
-    /// <summary>Length of the Pré phase. Fixed: it is not a setting.</summary>
+    /// <summary>Default length of the Pré phase, retained for compatibility.</summary>
     public const int PrepMinutes = 5;
     /// <summary>Focus and break lengths used when a scheduled start does not name its own.</summary>
     public const int DefaultFocusMinutes = 25;
@@ -52,8 +52,13 @@ public sealed class PomodoroTimer : IDisposable
     private bool _prepareNotified;
     private string _sessionGoal = string.Empty;
     private TimeSpan _planFocusDuration, _planBreakDuration;
+    private int _longBreakEvery;
+    private TimeSpan _longBreakDuration;
+    private string _freeFocusId = string.Empty, _freeFocusProfileId = string.Empty;
 
     public string SessionGoal { get { lock (_gate) return _sessionGoal; } }
+    public string FreeFocusId { get { lock (_gate) return _freeFocusId; } }
+    public string FreeFocusProfileId { get { lock (_gate) return _freeFocusProfileId; } }
     public bool IsAwaitingNextPhase { get { lock (_gate) return _awaitingNextPhase; } }
     public bool AutoAdvance { get { lock (_gate) { if (_planTotal > 0) return _autoAdvance; } return _settings().PomodoroAutoAdvance; } }
     public bool IsPreparingForBreak
@@ -124,7 +129,7 @@ public sealed class PomodoroTimer : IDisposable
     {
         get
         {
-            lock (_gate) return _planBreakDuration;
+            lock (_gate) return BreakForCycleLocked(_planCycle);
         }
     }
 
@@ -204,7 +209,7 @@ public sealed class PomodoroTimer : IDisposable
                 _awaitingNextPhase = false;
                 _running = true;
                 _startedAt = _clock();
-                ArmLocked(DelayFor(_remainingAtStart));
+                ArmLocked(_phase == PomodoroPhase.FreeFocus ? TimeSpan.FromSeconds(1) : DelayFor(_remainingAtStart));
             }
         }
 
@@ -226,6 +231,8 @@ public sealed class PomodoroTimer : IDisposable
             StopLocked();
             _planFocusDuration = focusMinutes is { } focus ? PhaseMinutes(focus) : FocusDuration(settings);
             _planBreakDuration = breakMinutes is { } brk ? PhaseMinutes(brk) : BreakDuration(settings);
+            _longBreakEvery = settings.PomodoroLongBreakEnabled ? Math.Clamp(settings.PomodoroLongBreakEvery, 1, MaxCycles) : 0;
+            _longBreakDuration = PhaseMinutes(settings.PomodoroLongBreakMinutes);
             _phase = PomodoroPhase.Focus;
             _phaseDuration = _planFocusDuration;
             _remainingAtStart = _phaseDuration;
@@ -243,13 +250,35 @@ public sealed class PomodoroTimer : IDisposable
         RaiseChanged();
     }
 
+    /// <summary>Start an untimed focus that counts up without scheduled breaks.</summary>
+    public void StartFreeFocus()
+    {
+        var settings = _settings();
+        lock (_gate)
+        {
+            if (_disposed || _controlsLocked || _planTotal > 0 || _running) return;
+            StopLocked();
+            _phase = PomodoroPhase.FreeFocus;
+            _phaseDuration = TimeSpan.Zero;
+            _remainingAtStart = TimeSpan.Zero;
+            _sessionGoal = PomodoroProfiles.CleanText(settings.PomodoroGoal, 160);
+            _freeFocusId = Guid.NewGuid().ToString("N");
+            _freeFocusProfileId = settings.PomodoroProfileId;
+            _awaitingNextPhase = false;
+            _running = true;
+            _startedAt = _clock();
+            ArmLocked(TimeSpan.FromSeconds(1));
+        }
+        RaiseChanged();
+    }
+
     /// <summary>The timer's state at this instant, for <see cref="Restore"/> after a restart.</summary>
     public PomodoroTimerState Capture()
     {
         lock (_gate)
         {
             return new PomodoroTimerState(_phase, _phaseDuration, RemainingLocked(_clock()), _running, _planTotal, _planCycle,
-                _planFocusDuration, _planBreakDuration, _autoAdvance, _sessionGoal, _awaitingNextPhase);
+                _planFocusDuration, _planBreakDuration, _autoAdvance, _sessionGoal, _awaitingNextPhase, _longBreakEvery, _longBreakDuration, _freeFocusId, _freeFocusProfileId);
         }
     }
 
@@ -271,6 +300,10 @@ public sealed class PomodoroTimer : IDisposable
             _planCycle = state.PlanCycle;
             _planFocusDuration = state.PlanFocusDuration;
             _planBreakDuration = state.PlanBreakDuration;
+            _longBreakEvery = state.LongBreakEvery;
+            _longBreakDuration = state.LongBreakDuration;
+            _freeFocusId = string.IsNullOrEmpty(state.FreeFocusId) && state.Phase == PomodoroPhase.FreeFocus ? Guid.NewGuid().ToString("N") : state.FreeFocusId;
+            _freeFocusProfileId = string.IsNullOrEmpty(state.FreeFocusProfileId) ? _settings().PomodoroProfileId : state.FreeFocusProfileId;
             _autoAdvance = state.AutoAdvance;
             _sessionGoal = state.SessionGoal;
             _awaitingNextPhase = state.AwaitingNextPhase;
@@ -279,7 +312,7 @@ public sealed class PomodoroTimer : IDisposable
             {
                 _running = true;
                 _startedAt = _clock();
-                ArmLocked(DelayFor(_remainingAtStart));
+                ArmLocked(_phase == PomodoroPhase.FreeFocus ? TimeSpan.FromSeconds(1) : DelayFor(_remainingAtStart));
             }
         }
 
@@ -361,22 +394,27 @@ public sealed class PomodoroTimer : IDisposable
         lock (_gate)
         {
             var remaining = RemainingLocked(_clock());
+            if (_phase == PomodoroPhase.FreeFocus) return TimeSpan.Zero;
             if (_planTotal > 0)
             {
-                return PomodoroForecast.Remaining(_phase, remaining, _planCycle, _planTotal, _planFocusDuration, _planBreakDuration);
+                var result = remaining;
+                if (_phase == PomodoroPhase.Focus) result += BreakForCycleLocked(_planCycle);
+                for (int cycle = _planCycle + 1; cycle <= _planTotal; cycle++)
+                    result += _planFocusDuration + BreakForCycleLocked(cycle);
+                return result;
             }
 
             int cycles = Math.Clamp(idleCycles, MinCycles, MaxCycles);
             var freshFocus = !_running && _phase == PomodoroPhase.Focus && _remainingAtStart == _phaseDuration;
             if (freshFocus)
             {
-                return PomodoroForecast.ForNewPlan(cycles, FocusDuration(settings), BreakDuration(settings));
+                return NewPlanDuration(settings, cycles);
             }
 
             // A break on its own: its remaining time, then the plan Play starts once it ends, with the same count.
             if (_phase == PomodoroPhase.Break)
             {
-                return remaining + PomodoroForecast.ForNewPlan(cycles, FocusDuration(settings), BreakDuration(settings));
+                return remaining + NewPlanDuration(settings, cycles);
             }
 
             return remaining;
@@ -393,7 +431,7 @@ public sealed class PomodoroTimer : IDisposable
             StopLocked();
             _awaitingNextPhase = false;
             _prepareNotified = false;
-            if (_planTotal > 0)
+            if (_planTotal > 0 || _phase == PomodoroPhase.FreeFocus)
             {
                 ClearPlanLocked();
                 _phase = PomodoroPhase.Focus;
@@ -403,6 +441,46 @@ public sealed class PomodoroTimer : IDisposable
         }
 
         RaiseChanged();
+    }
+
+    /// <summary>Advance a plan without cancelling it, while respecting its automatic/manual setting.</summary>
+    public bool SkipPhase()
+    {
+        PomodoroTransition transition;
+        var settings = _settings();
+        lock (_gate)
+        {
+            if (_disposed || _controlsLocked || _planTotal == 0) return false;
+            bool wasRunning = _running;
+            transition = CompletePhaseLocked(settings);
+            if (!wasRunning && _running)
+            {
+                StopLocked();
+                _awaitingNextPhase = true;
+                transition = transition with { AutoStarted = false };
+            }
+        }
+        RaiseChanged();
+        Transitioned?.Invoke(transition);
+        return true;
+    }
+
+    /// <summary>Change the current phase's remaining duration without discarding its plan.</summary>
+    public bool AdjustMinutes(int minutes)
+    {
+        lock (_gate)
+        {
+            if (_disposed || _controlsLocked || _phase == PomodoroPhase.FreeFocus || minutes == 0 || _awaitingNextPhase) return false;
+            var now = _clock();
+            var remaining = RemainingLocked(now);
+            var adjusted = remaining + TimeSpan.FromMinutes(Math.Clamp(minutes, -MaxMinutes, MaxMinutes));
+            if (adjusted < TimeSpan.FromSeconds(1) || adjusted > TimeSpan.FromMinutes(MaxMinutes)) return false;
+            _phaseDuration += adjusted - remaining;
+            _remainingAtStart = adjusted;
+            if (_running) { _startedAt = now; ArmLocked(DelayFor(adjusted)); }
+        }
+        RaiseChanged();
+        return true;
     }
 
     /// <summary>Stops and loads the configured duration of <paramref name="phase"/>. Clears any plan.</summary>
@@ -482,7 +560,11 @@ public sealed class PomodoroTimer : IDisposable
             _tick = null;
 
             var remaining = RemainingLocked(_clock());
-            if (remaining > TimeSpan.Zero)
+            if (_phase == PomodoroPhase.FreeFocus)
+            {
+                ArmLocked(TimeSpan.FromSeconds(1));
+            }
+            else if (remaining > TimeSpan.Zero)
             {
                 if (_phase == PomodoroPhase.Focus && !_prepareNotified && remaining <= TimeSpan.FromSeconds(30))
                 {
@@ -550,7 +632,7 @@ public sealed class PomodoroTimer : IDisposable
             _planCycle = cycle + 1;
             _phase = PomodoroPhase.Focus;
         }
-        _phaseDuration = _phase == PomodoroPhase.Focus ? _planFocusDuration : _planBreakDuration;
+        _phaseDuration = _phase == PomodoroPhase.Focus ? _planFocusDuration : BreakForCycleLocked(cycle);
         _remainingAtStart = _phaseDuration;
         _running = _autoAdvance;
         _awaitingNextPhase = !_autoAdvance;
@@ -564,6 +646,7 @@ public sealed class PomodoroTimer : IDisposable
     private TimeSpan RemainingLocked(DateTimeOffset now)
     {
         if (!_running) return _remainingAtStart;
+        if (_phase == PomodoroPhase.FreeFocus) return _remainingAtStart + (now - _startedAt);
         var left = _remainingAtStart - (now - _startedAt);
         return left > TimeSpan.Zero ? left : TimeSpan.Zero;
     }
@@ -610,6 +693,17 @@ public sealed class PomodoroTimer : IDisposable
         _planCycle = 0;
     }
 
+    private TimeSpan BreakForCycleLocked(int cycle) => _longBreakEvery > 0 && cycle > 0 && cycle % _longBreakEvery == 0
+        ? _longBreakDuration : _planBreakDuration;
+
+    private static TimeSpan NewPlanDuration(IslandSettings settings, int cycles)
+    {
+        var duration = PomodoroForecast.ForNewPlan(cycles, FocusDuration(settings), BreakDuration(settings));
+        if (!settings.PomodoroLongBreakEnabled) return duration;
+        int count = cycles / Math.Clamp(settings.PomodoroLongBreakEvery, 1, MaxCycles);
+        return duration + TimeSpan.FromTicks((PhaseMinutes(settings.PomodoroLongBreakMinutes) - BreakDuration(settings)).Ticks * count);
+    }
+
     private void RaiseChanged() => Changed?.Invoke();
 
     private static TimeSpan FocusDuration(IslandSettings s) => TimeSpan.FromMinutes(ClampSettingMinutes(s.PomodoroFocusMinutes));
@@ -620,7 +714,7 @@ public sealed class PomodoroTimer : IDisposable
     {
         PomodoroPhase.Focus => FocusDuration(s),
         PomodoroPhase.Break => BreakDuration(s),
-        _ => TimeSpan.FromMinutes(PrepMinutes),
+        _ => TimeSpan.FromMinutes(Math.Clamp(s.PomodoroPrepMinutes, 0, 15)),
     };
 
     // A zero or negative setting would complete immediately; clamp to the same range as SetMinutes.
@@ -637,5 +731,14 @@ public sealed class PomodoroTimer : IDisposable
         if (window <= TimeSpan.Zero) return 0;
         long pairTicks = (PhaseMinutes(focusMinutes) + PhaseMinutes(breakMinutes)).Ticks;
         return (int)Math.Min(window.Ticks / pairTicks, MaxCycles);
+    }
+
+    /// <summary>Cycles fitting the window with the current optional long-break settings.</summary>
+    public int CyclesForWindow(TimeSpan window, int focusMinutes, int breakMinutes)
+    {
+        var settings = _settings() with { PomodoroFocusMinutes = focusMinutes, PomodoroBreakMinutes = breakMinutes };
+        int count = 0;
+        while (count < MaxCycles && NewPlanDuration(settings, count + 1) <= window) count++;
+        return count;
     }
 }

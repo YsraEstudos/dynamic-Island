@@ -22,6 +22,50 @@ namespace Island.Windows.Tests;
 [Collection("Calendar WPF")]
 public sealed class PomodoroSessionPanelTests
 {
+    [Fact]
+    public void Additional_options_are_persisted_with_bounded_values()
+    {
+        using var rig = new Rig();
+        var model = rig.Model();
+        model.LongBreakEnabled = true;
+        model.LongBreakEvery = 3;
+        model.LongBreakMinutes = 20;
+        model.PrepMinutes = 0;
+        model.IdlePauseEnabled = false;
+        model.IdleMinutes = 8;
+        Assert.True(rig.Settings.PomodoroLongBreakEnabled);
+        Assert.Equal((3, 20, 0, false, 8), (rig.Settings.PomodoroLongBreakEvery, rig.Settings.PomodoroLongBreakMinutes,
+            rig.Settings.PomodoroPrepMinutes, rig.Settings.PomodoroIdlePauseEnabled, rig.Settings.PomodoroIdleMinutes));
+    }
+
+    [Fact]
+    public void Paused_free_focus_keeps_its_summary_and_exposes_the_actions_button()
+    {
+        WpfStaTestHost.Run(_ =>
+        {
+            using var rig = new Rig();
+            using var context = new ShelfContext(rig.Timer, rig.Angry, rig.Schedule, new FileTray(), new ClipboardHistory(() => rig.Settings),
+                new FakeClipboardService(), new FakeMediaService(), new CalendarAgenda(new CalendarStore()), null!, null!,
+                () => rig.Settings, next => rig.Settings = next);
+            var widget = new PomodoroWidget(context);
+            var window = WpfStaTestHost.KeepOffscreen(new Window { Content = widget, Width = 320, Height = 195 });
+            try
+            {
+                window.Show();
+                rig.Timer.StartFreeFocus();
+                rig.Scheduler.Advance(TimeSpan.FromMinutes(3));
+                rig.Timer.Pause();
+                Drain();
+                Assert.Equal(Visibility.Collapsed, ((UIElement)widget.FindName("Ruler")).Visibility);
+                Assert.Equal(Visibility.Visible, ((UIElement)widget.FindName("SessionSummary")).Visibility);
+                Assert.NotNull(widget.FindName("PhaseActionsButton"));
+                Assert.Contains("Foco livre", ((TextBlock)widget.FindName("ForecastText")).Text);
+                Assert.Equal("03:00", ((TextBlock)widget.FindName("TimeText")).Text);
+            }
+            finally { window.Close(); }
+        });
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

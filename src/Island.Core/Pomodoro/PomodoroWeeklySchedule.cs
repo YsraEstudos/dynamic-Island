@@ -339,7 +339,7 @@ public sealed class PomodoroWeeklySchedule : IDisposable
             if (block.Day != now.DayOfWeek || time < block.Start || time >= block.End) return;
 
             // Only the pairs that still fit before the block ends, so the plan never runs past the block.
-            cycles = PomodoroTimer.CyclesFor(block.End - time, block.FocusMinutes, block.BreakMinutes);
+            cycles = _timer.CyclesForWindow(block.End - time, block.FocusMinutes, block.BreakMinutes);
             if (cycles < 1) return;
         }
         // Like a one-off scheduled start, a weekly block never takes ownership from an existing Angry session. The one

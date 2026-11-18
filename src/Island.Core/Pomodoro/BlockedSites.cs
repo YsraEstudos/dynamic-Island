@@ -17,6 +17,9 @@ public static class BlockedSites
     private const int MatchTimeoutMs = 100;
     private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled;
 
+    /// <summary>Internal name of the adult category. Never shown: <see cref="DisplayName"/> replaces it in the UI.</summary>
+    private const string AdultSiteName = "Conteúdo adulto";
+
     private static readonly BlockedSite[] Sites =
     {
         new BlockedSite("YouTube", new[]
@@ -43,7 +46,7 @@ public static class BlockedSites
         }),
         // Adult sites and searches, matched by page-title keywords and site names. Heuristic: it misses pages with
         // neutral titles and can flag unrelated text that uses one of these words.
-        new BlockedSite("Conteúdo adulto", new[]
+        new BlockedSite(AdultSiteName, new[]
         {
             Pattern(@"\bporn\w*"),
             Pattern(@"\b(?:xxx|hentai|nsfw|nudes|onlyfans|putaria|safad[ao]s?)\b"),
@@ -81,6 +84,13 @@ public static class BlockedSites
     };
 
     public static IReadOnlyList<BlockedSite> Default { get; } = Sites;
+
+    /// <summary>
+    /// Label shown to the user for a matched site. The adult category gets a neutral label, so the island never
+    /// names that content in a notice, tooltip or settings text. Read as a subject: the notice appends "bloqueado".
+    /// </summary>
+    public static string DisplayName(string? siteName) =>
+        string.IsNullOrEmpty(siteName) ? string.Empty : siteName == AdultSiteName ? "Site" : siteName;
 
     /// <summary>The first site with a title pattern matching <paramref name="windowTitle"/>, or null.</summary>
     public static BlockedSite? Find(string? windowTitle) => Find(windowTitle, filter: null);
