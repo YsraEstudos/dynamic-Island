@@ -8,4 +8,5 @@ namespace Island.Core.Pomodoro;
 /// <param name="PlanFinished">True when the last break of the plan ended (the timer stays paused on Focus).</param>
 /// <param name="AutoStarted">True when the next phase started counting by itself.</param>
 /// <param name="NextDuration">Full length of the next phase.</param>
-public sealed record PomodoroTransition(PomodoroPhase Ended, PomodoroPhase Next, int Cycle, int TotalCycles, bool PlanFinished, bool AutoStarted, TimeSpan NextDuration);
+/// <param name="Skipped">True when the user skipped the phase instead of letting its countdown reach zero.</param>
+public sealed record PomodoroTransition(PomodoroPhase Ended, PomodoroPhase Next, int Cycle, int TotalCycles, bool PlanFinished, bool AutoStarted, TimeSpan NextDuration, bool Skipped = false);

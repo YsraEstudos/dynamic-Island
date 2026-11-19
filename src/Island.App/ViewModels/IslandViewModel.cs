@@ -63,6 +63,8 @@ public sealed partial class IslandViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _pomodoroAngry;
     [ObservableProperty] private bool _pomodoroReduceMotion;
     [ObservableProperty] private bool _hasPendingTasks;
+    /// <summary>A task is bound to the pomodoro (or its review is waiting): the compact capsule shows a small marker.</summary>
+    [ObservableProperty] private bool _hasActiveFocusTask;
 
     public IslandViewModel(IslandCoordinator coordinator, IMediaService media, IVolumeService volume,
         Func<IslandSettings> settings, ShelfContext shelf, IdlePresenter idle, ProgressPresenter taskProgress)
@@ -91,6 +93,12 @@ public sealed partial class IslandViewModel : ObservableObject, IDisposable
         Shelf.Angry.LockChanged += _pomodoroSignal.Signal;
         Shelf.Calendar.Changed += OnCalendarChanged;
         Shelf.Schedule.Changed += _pomodoroSignal.Signal;
+        if (Shelf.FocusTasks is { } tasks)
+        {
+            tasks.Board.Changed += _pomodoroSignal.Signal;
+            tasks.ReviewRequested += OnFocusTaskReviewRequested;
+            tasks.ReviewResolved += _pomodoroSignal.Signal;
+        }
         SystemParameters.StaticPropertyChanged += OnSystemParametersChanged;
         RefreshPomodoro();
         Apply(_coordinator.State, _receivedMediaTimestamp);
@@ -217,6 +225,12 @@ public sealed partial class IslandViewModel : ObservableObject, IDisposable
         Shelf.Angry.LockChanged -= _pomodoroSignal.Signal;
         Shelf.Calendar.Changed -= OnCalendarChanged;
         Shelf.Schedule.Changed -= _pomodoroSignal.Signal;
+        if (Shelf.FocusTasks is { } tasks)
+        {
+            tasks.Board.Changed -= _pomodoroSignal.Signal;
+            tasks.ReviewRequested -= OnFocusTaskReviewRequested;
+            tasks.ReviewResolved -= _pomodoroSignal.Signal;
+        }
         SystemParameters.StaticPropertyChanged -= OnSystemParametersChanged;
         _pomodoroSignal.Dispose();
         _ticker.Stop();
@@ -267,6 +281,7 @@ public sealed partial class IslandViewModel : ObservableObject, IDisposable
         PomodoroPhase = timer.Phase;
         PomodoroAngry = Shelf.Angry.IsLocked;
         PomodoroReduceMotion = Settings.ReduceAnimations || !SystemParameters.ClientAreaAnimation;
+        HasActiveFocusTask = Shelf.FocusTasks is { } tasks && (tasks.ActiveTask is not null || tasks.PendingReview is not null);
         // A pomodoro starting or stopping also decides whether the idle content shows.
         Idle.Refresh();
     }
@@ -279,6 +294,9 @@ public sealed partial class IslandViewModel : ObservableObject, IDisposable
     }
 
     private void OnSystemParametersChanged(object? sender, PropertyChangedEventArgs e) => _pomodoroSignal.Signal();
+
+    /// <summary>Arbitrary thread (raised by the Pomodoro transition).</summary>
+    private void OnFocusTaskReviewRequested(Island.Core.Tasks.FocusTaskReview review) => _pomodoroSignal.Signal();
 
     private void OnCalendarChanged()
     {

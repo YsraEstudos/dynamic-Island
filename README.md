@@ -75,8 +75,8 @@ Protocolo, pipe e limites: `docs/progress-link.md`.
 Ver `docs/architecture.md`.
 
 ## Estante (shelf)
-Clique na ilha para abrir. Widgets: Now Playing, Pomodoro, Calendar, Notas, Orçamento IA, File Tray e os widgets para jogo (Captura, Desempenho, Mixer, Notas do Jogo; veja "Widgets para jogo"). Clique direito: Customize Shelf, Open Clipboard
-(atalho global Ctrl+Alt+V), Check for updates / Install update (este só aparece quando há uma Release mais nova com `.zip` no GitHub), Open Settings, Quit. Histórico do clipboard fica só na memória (itens de gerenciadores de senha são ignorados).
+Clique na ilha para abrir. Widgets: Now Playing, Pomodoro, Calendar, Notas, Orçamento IA, File Tray, Tarefas do foco e os widgets para jogo (Captura, Desempenho, Mixer, Notas do Jogo; veja "Widgets para jogo"). Clique direito: Customize Shelf, Open Clipboard
+(atalho global Ctrl+Alt+V), Tarefas do foco, Check for updates / Install update (este só aparece quando há uma Release mais nova com `.zip` no GitHub), Open Settings, Quit. Histórico do clipboard fica só na memória (itens de gerenciadores de senha são ignorados).
 Não implementado: conversão de arquivos. O clima existe no modo ocioso (veja "Modo ocioso").
 
 ## Widgets para jogo
@@ -134,6 +134,17 @@ Na mesma janela, ative o **descanso longo** se quiser e escolha a cada quantos f
 O foco normal pode pausar por inatividade, com intervalo ajustável nessa janela; a opção começa ligada com 5 minutos. A tela bloqueada ou a suspensão também pausam o foco normal. Clique em Play para continuar. A sessão normal é salva periodicamente e ao sair; ao reabrir o app, escolha se deseja recuperá-la pausada. A sessão Angry mantém suas próprias regras e não é pausada por inatividade ou suspensão.
 
 Para um cronômetro crescente, use **⋯ → Iniciar foco livre**. Ele não cria descansos; pause quando quiser e use **Encerrar e registrar foco livre** para salvar o tempo e consultar o total de hoje por perfil no mesmo menu. Os registros ficam em `%LocalAppData%\DynamicIsland\pomodoro-free-focus.json` e a sessão normal em `pomodoro-session.json`.
+
+## Tarefas do foco
+As tarefas do foco são criadas no widget **Tarefas do foco** (＋), no menu do botão direito da ilha (**Tarefas do foco**) ou em **⋯ → Criar ou editar tarefas…** no widget Pomodoro. Cada tarefa guarda um número previsto de pomodoros; a lista mostra o que está em aberto, o que foi concluído e quantos pomodoros cada uma já consumiu.
+
+Uma tarefa é **vinculada ao pomodoro atual** (o que está rodando, pausado ou ainda por iniciar) pelo ícone de elo na lista, por um clique no widget ou em **⋯ → Vincular tarefa ao pomodoro**. Só uma tarefa fica vinculada por vez; vincular outra troca a anterior, que continua em aberto. A tarefa vinculada aparece no widget Pomodoro com o rótulo **TAREFA EM ANDAMENTO** e na cápsula recolhida como um pequeno ícone laranja.
+
+Quando um foco termina com uma tarefa vinculada, o pomodoro é contado nela e a tela de transição pergunta **“Você concluiu esta tarefa?”**:
+- **Concluí** marca a tarefa como feita;
+- **Ainda não** pergunta **“Jogar para o próximo pomodoro?”** — *Sim* mantém a tarefa vinculada (ela volta no próximo foco e conta outro pomodoro), *Não* a deixa em aberto sem vínculo.
+
+**Esc**, **Depois** ou os 25 segundos do aviso fecham a pergunta sem decidir: ela continua no widget Pomodoro (✓ conclui, → joga para o próximo pomodoro) e no widget Tarefas do foco. Focos pulados com **Pular etapa** não contam pomodoro nem perguntam. Os dados ficam em `%LocalAppData%\DynamicIsland\focus-tasks.json` (escrita atômica; arquivo corrompido vai para `.bad`).
 
 ## Pomodoro raivoso
 A pílula **Angry** seleciona o modo; **Play** inicia uma sessão cujo plano não pode ser pausado, redefinido ou encurtado. No avanço manual, você inicia cada etapa pelo botão **Iniciar**. Durante o foco e o descanso, janelas de navegador cujo título mostra YouTube, X (Twitter), Instagram, Reddit ou conteúdo adulto (sites e termos pornográficos conhecidos) são minimizadas e aparece um aviso. No descanso, só X e Instagram abrem, e apenas no último minuto de um descanso cronometrado; YouTube, Reddit e conteúdo adulto continuam bloqueados até o fim. No avanço manual, esse minuto conta a partir do **Iniciar**: a espera parada não libera nada.

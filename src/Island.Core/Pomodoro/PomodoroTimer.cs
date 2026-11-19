@@ -459,6 +459,8 @@ public sealed class PomodoroTimer : IDisposable
                 _awaitingNextPhase = true;
                 transition = transition with { AutoStarted = false };
             }
+
+            transition = transition with { Skipped = true };
         }
         RaiseChanged();
         Transitioned?.Invoke(transition);

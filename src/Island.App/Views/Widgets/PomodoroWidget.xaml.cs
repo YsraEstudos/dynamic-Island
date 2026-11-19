@@ -10,6 +10,7 @@ using Island.App.Widgets;
 using Island.Core.Abstractions;
 using Island.Core.Configuration;
 using Island.Core.Pomodoro;
+using Island.Core.Tasks;
 using Brush = System.Windows.Media.Brush;
 using Color = System.Windows.Media.Color;
 using UserControl = System.Windows.Controls.UserControl;
@@ -91,6 +92,9 @@ public partial class PomodoroWidget : UserControl
         ScheduleButton.Click += OnScheduleClicked;
         SessionSetupButton.Click += () => { PomodoroSessionWindow.ShowFor(_ctx); Refresh(); };
         SoundButton.Click += ToggleSound;
+        SessionSummaryText.MouseLeftButtonUp += (_, e) => { e.Handled = true; OpenTasksWindow(); };
+        TaskDoneButton.Click += CompleteTask;
+        TaskNextButton.Click += KeepTaskForNextPomodoro;
 
         // Live drag: the timer's duration follows the ruler; release stores it in the settings for the phase.
         Ruler.ValueDragged += minutes => _ctx.Pomodoro.SetMinutes(minutes);
@@ -107,6 +111,12 @@ public partial class PomodoroWidget : UserControl
         _ctx.Pomodoro.Changed += OnPomodoroChanged;
         _ctx.Angry.LockChanged += OnLockChanged;
         _ctx.Schedule.Changed += OnScheduleChanged;
+        if (_ctx.FocusTasks is { } tasks)
+        {
+            tasks.Board.Changed += OnTasksChanged;
+            tasks.ReviewRequested += OnTaskReviewChanged;
+            tasks.ReviewResolved += OnTaskReviewResolved;
+        }
         _subscribed = true;
         AngryPill.ToolTip = DesktopTooltip(AngryDesktopLock.ParseDesktopId(_ctx.Settings().PomodoroAngryDesktopId));
         _forecastTimer ??= CreateForecastTimer();
@@ -120,6 +130,12 @@ public partial class PomodoroWidget : UserControl
         _ctx.Pomodoro.Changed -= OnPomodoroChanged;
         _ctx.Angry.LockChanged -= OnLockChanged;
         _ctx.Schedule.Changed -= OnScheduleChanged;
+        if (_ctx.FocusTasks is { } tasks)
+        {
+            tasks.Board.Changed -= OnTasksChanged;
+            tasks.ReviewRequested -= OnTaskReviewChanged;
+            tasks.ReviewResolved -= OnTaskReviewResolved;
+        }
         _subscribed = false;
         _forecastTimer?.Stop();
         SessionSummary.BeginAnimation(OpacityProperty, null);
@@ -134,6 +150,15 @@ public partial class PomodoroWidget : UserControl
 
     /// <summary>Arbitrary thread.</summary>
     private void OnScheduleChanged() => _signal.Signal();
+
+    /// <summary>Arbitrary thread.</summary>
+    private void OnTasksChanged() => _signal.Signal();
+
+    /// <summary>Arbitrary thread.</summary>
+    private void OnTaskReviewChanged(FocusTaskReview review) => _signal.Signal();
+
+    /// <summary>Arbitrary thread.</summary>
+    private void OnTaskReviewResolved() => _signal.Signal();
 
     /// <summary>Ticks the forecast clock while the timer is stopped; a running timer already refreshes on every change.</summary>
     private DispatcherTimer CreateForecastTimer()
@@ -242,6 +267,11 @@ public partial class PomodoroWidget : UserControl
 
     private void RefreshSessionSummary(PomodoroTimer timer, IslandSettings settings, bool running, bool planActive)
     {
+        PomodoroTaskLink? link = _ctx.FocusTasks;
+        FocusTaskReview? review = link?.PendingReview;
+        FocusTask? task = review?.Task ?? link?.ActiveTask;
+        bool active = running || planActive || timer.Phase == PomodoroPhase.FreeFocus || timer.IsAwaitingNextPhase;
+
         string goal = running || planActive || timer.Phase == PomodoroPhase.FreeFocus || timer.Remaining < timer.PhaseDuration || timer.IsAwaitingNextPhase
             ? timer.SessionGoal : settings.PomodoroGoal;
         SessionNameText.Text = goal;
@@ -249,18 +279,43 @@ public partial class PomodoroWidget : UserControl
         // The full goal is already shown in the session summary above. Keep the control row clear of the clock.
         SessionNameText.Visibility = Visibility.Collapsed;
         TimeText.ToolTip = string.IsNullOrWhiteSpace(goal) ? null : goal;
-        bool warning = timer.IsPreparingForBreak;
-        bool show = running || planActive || timer.Phase == PomodoroPhase.FreeFocus || timer.IsAwaitingNextPhase || !string.IsNullOrWhiteSpace(goal);
+        bool warning = timer.IsPreparingForBreak && review is null && task is null;
+        bool show = active || task is not null || !string.IsNullOrWhiteSpace(goal);
         Ruler.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
         SessionSummary.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         var profile = settings.PomodoroProfiles.FirstOrDefault(p => p.Id == settings.PomodoroProfileId);
-        SessionProfileText.Text = timer.IsAwaitingNextPhase ? "AGUARDANDO INICIAR"
-            : warning ? "PAUSA EM INSTANTES" : (profile?.Name ?? "Personalizado").ToUpperInvariant();
-        SessionGoalText.Text = warning ? "Conclua seu raciocínio…"
-            : !string.IsNullOrWhiteSpace(goal) ? goal : timer.IsAwaitingNextPhase ? "Clique em ▶ para continuar"
-            : timer.Phase == PomodoroPhase.Break ? "Uma pausa para respirar" : "Foco em andamento";
-        SessionSummary.ToolTip = goal;
-        SessionSummary.Background = warning ? OrangeSoft : null;
+        bool reviewPending = review is not null;
+        TaskActions.Visibility = task is null ? Visibility.Collapsed : Visibility.Visible;
+        TaskNextButton.Visibility = reviewPending ? Visibility.Visible : Visibility.Collapsed;
+        TaskDoneButton.ToolTip = reviewPending ? "Sim, concluí a tarefa" : "Concluir a tarefa agora";
+
+        // The task of the pomodoro takes the summary while one is bound; the review asks its question right here.
+        if (review is not null)
+        {
+            SessionProfileText.Text = "CONCLUIU ESTA TAREFA?";
+            SessionGoalText.Text = review.Task.Title;
+        }
+        else if (task is not null)
+        {
+            SessionProfileText.Text = active
+                ? $"TAREFA EM ANDAMENTO · {task.PomodorosSpent}/{task.PlannedPomodoros}"
+                : $"TAREFA VINCULADA · {task.PomodorosSpent}/{task.PlannedPomodoros}";
+            SessionGoalText.Text = task.Title;
+        }
+        else if (warning)
+        {
+            SessionProfileText.Text = "PAUSA EM INSTANTES";
+            SessionGoalText.Text = "Conclua seu raciocínio…";
+        }
+        else
+        {
+            SessionProfileText.Text = timer.IsAwaitingNextPhase ? "AGUARDANDO INICIAR" : (profile?.Name ?? "Personalizado").ToUpperInvariant();
+            SessionGoalText.Text = !string.IsNullOrWhiteSpace(goal) ? goal : timer.IsAwaitingNextPhase ? "Clique em ▶ para continuar"
+                : timer.Phase == PomodoroPhase.Break ? "Uma pausa para respirar" : "Foco em andamento";
+        }
+
+        SessionSummary.ToolTip = task is null ? goal : $"Tarefa: {task.Title} · clique para abrir as tarefas";
+        SessionSummary.Background = warning || reviewPending ? OrangeSoft : null;
         PlayButton.ToolTip = timer.IsAwaitingNextPhase ? "Iniciar próxima etapa" : running ? "Pausar" : "Iniciar";
         bool animate = warning && !settings.ReduceAnimations && SystemParameters.ClientAreaAnimation && IsLoaded;
         if (animate == _warningAnimated) return;
@@ -268,6 +323,31 @@ public partial class PomodoroWidget : UserControl
         SessionSummary.BeginAnimation(OpacityProperty, animate
             ? new DoubleAnimation(0.55, 1, TimeSpan.FromSeconds(1.2)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever }
             : null);
+    }
+
+    /// <summary>Opens the tasks of the focus, centred on the island's window.</summary>
+    private void OpenTasksWindow()
+    {
+        if (_ctx.FocusTasks is not { } link) return;
+        FocusTasksWindow.ShowFor(link.Board, link, _ctx.Settings().ReduceAnimations, Window.GetWindow(this));
+        Refresh();
+    }
+
+    /// <summary>The green check of the summary: completes the task of the pomodoro (or the reviewed one).</summary>
+    private void CompleteTask()
+    {
+        if (_ctx.FocusTasks is not { } link) return;
+        Guid? id = link.PendingReview?.Task.Id ?? link.ActiveTask?.Id;
+        if (id is { } taskId) link.CompleteTask(taskId);
+        Refresh();
+    }
+
+    /// <summary>The arrow of the summary: answers the review by keeping the task for the next pomodoro.</summary>
+    private void KeepTaskForNextPomodoro()
+    {
+        if (_ctx.FocusTasks is not { } link) return;
+        link.KeepForNextPomodoro();
+        Refresh();
     }
 
     /// <summary>Completed pomodoros plus the fraction of the current one (a pomodoro is focus plus break).</summary>
@@ -407,6 +487,46 @@ public partial class PomodoroWidget : UserControl
         Add("Iniciar foco livre", fresh && !_ctx.Angry.IsSessionActive, () => { _angrySelected = false; timer.StartFreeFocus(); });
         Add("Encerrar e registrar foco livre", timer.Phase == PomodoroPhase.FreeFocus && !_ctx.Angry.IsSessionActive, FinishFreeFocus);
         Add("Tempo de foco livre hoje", !_ctx.Angry.IsSessionActive, ShowFreeFocusTotal);
+
+        // Tarefas do foco: bind (also mid-focus), complete, carry to the next pomodoro and unbind.
+        if (_ctx.FocusTasks is { } tasks)
+        {
+            menu.Items.Add(new System.Windows.Controls.Separator());
+            var bindMenu = new System.Windows.Controls.MenuItem { Header = "Vincular tarefa ao pomodoro" };
+            IReadOnlyList<FocusTask> pending = tasks.Board.Pending;
+            if (pending.Count == 0)
+            {
+                bindMenu.Items.Add(new System.Windows.Controls.MenuItem { Header = "Nenhuma tarefa em aberto", IsEnabled = false });
+            }
+            else
+            {
+                foreach (FocusTask task in pending.Take(8))
+                {
+                    Guid id = task.Id;
+                    var item = new System.Windows.Controls.MenuItem
+                    {
+                        Header = task.Title,
+                        IsCheckable = true,
+                        IsChecked = tasks.Board.ActiveTaskId == id,
+                    };
+                    item.Click += (_, _) => tasks.Assign(id);
+                    bindMenu.Items.Add(item);
+                }
+            }
+
+            bindMenu.Items.Add(new System.Windows.Controls.Separator());
+            var open = new System.Windows.Controls.MenuItem { Header = "Criar ou editar tarefas…" };
+            open.Click += (_, _) => OpenTasksWindow();
+            bindMenu.Items.Add(open);
+            menu.Items.Add(bindMenu);
+
+            Add("Concluir tarefa do pomodoro", tasks.ActiveTask is not null || tasks.PendingReview is not null, CompleteTask);
+            Add("Passar tarefa para o próximo pomodoro", tasks.PendingReview is not null, KeepTaskForNextPomodoro);
+            Add("Não concluída: deixar na lista", tasks.PendingReview is not null,
+                () => tasks.ReleaseReview());
+            Add("Desvincular tarefa do pomodoro", tasks.Board.ActiveTaskId is not null, () => tasks.UnassignTask());
+        }
+
         menu.IsOpen = true;
     }
 

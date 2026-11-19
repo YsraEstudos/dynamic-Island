@@ -19,6 +19,9 @@ public partial class IslandContextMenu : System.Windows.Controls.ContextMenu
     /// <summary>"Open Settings" was chosen.</summary>
     public event Action? SettingsRequested;
 
+    /// <summary>"Tarefas do foco" was chosen.</summary>
+    public event Action? TasksRequested;
+
     /// <summary>"Quit" was chosen.</summary>
     public event Action? QuitRequested;
 
@@ -37,6 +40,7 @@ public partial class IslandContextMenu : System.Windows.Controls.ContextMenu
         CustomizeItem.Command = vm.OpenCustomizeCommand;
         ClipboardMenuItem.Command = vm.OpenClipboardCommand;
         MinimizeItem.Command = vm.MinimizeCommand;
+        TasksMenuItem.Click += (_, _) => TasksRequested?.Invoke();
         ResetPositionItem.Click += (_, _) => ResetPositionRequested?.Invoke();
         CheckUpdateItem.Click += (_, _) => CheckUpdateRequested?.Invoke();
         UpdateItem.Click += (_, _) => InstallUpdateRequested?.Invoke();

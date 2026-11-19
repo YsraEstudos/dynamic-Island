@@ -33,6 +33,13 @@
                     AutomationProperties.Name="Status da ilha">
             <Path Data="{StaticResource UiIconTaskPending}"
                   Width="14" Height="14" Stretch="Uniform"
+                  Stroke="{StaticResource AccentOrangeBrush}" StrokeThickness="1.8"
+                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                  Margin="0,0,8,0"
+                  AutomationProperties.Name="Tarefa do pomodoro em andamento"
+                  Visibility="{Binding HasActiveFocusTask, Converter={StaticResource BoolToVisibility}}" />
+            <Path Data="{StaticResource UiIconTaskPending}"
+                  Width="14" Height="14" Stretch="Uniform"
                   Stroke="{StaticResource AccentGreenBrush}" StrokeThickness="1.8"
                   StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
                   Margin="0,0,8,0"

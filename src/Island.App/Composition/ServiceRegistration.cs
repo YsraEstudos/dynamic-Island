@@ -12,6 +12,7 @@ using Island.Core.Performance;
 using Island.Core.Pomodoro;
 using Island.Core.Progress;
 using Island.Core.Shelf;
+using Island.Core.Tasks;
 using Island.Windows.Clipboard;
 using Island.Core.Abstractions;
 using Island.Core.Application;
@@ -34,6 +35,7 @@ using Island.Windows.Media;
 using Island.Windows.Performance;
 using Island.Windows.Phone;
 using Island.Windows.Progress;
+using Island.Windows.Tasks;
 using Island.Windows.VirtualDesktops;
 using Island.Windows.Updates;
 using Island.Windows.Weather;
@@ -116,6 +118,12 @@ public static class ServiceRegistration
         s.AddSingleton<IBudgetWindowHost>(sp => sp.GetRequiredService<BudgetWindowManager>());
         s.AddSingleton<ICalendarStore>(_ => new JsonCalendarStore());
         s.AddSingleton<CalendarAgenda>();
+        // Tarefas do foco: criadas pelo usuário, vinculadas ao pomodoro atual e revisadas no fim do foco.
+        if (demo) s.AddSingleton<IFocusTaskStore>(_ => new InMemoryFocusTaskStore());
+        else s.AddSingleton<IFocusTaskStore>(_ => new JsonFocusTaskStore());
+        s.AddSingleton(sp => new FocusTaskBoard(sp.GetRequiredService<IFocusTaskStore>()));
+        s.AddSingleton(sp => new PomodoroTaskLink(
+            sp.GetRequiredService<PomodoroTimer>(), sp.GetRequiredService<FocusTaskBoard>()));
         s.AddSingleton(sp => new SettingsHolder(sp.GetRequiredService<ISettingsStore>().Load()));
         s.AddSingleton<Func<IslandSettings>>(sp => () => sp.GetRequiredService<SettingsHolder>().Current);
         s.AddSingleton<IIslandScheduler, SystemIslandScheduler>();
@@ -218,7 +226,8 @@ public static class ServiceRegistration
             focusAudioOutput: () => demo ? new NullFocusAudioOutput() : new FocusAudioOutput(),
             weeklySchedule: sp.GetRequiredService<PomodoroWeeklySchedule>(),
             angryDesktop: sp.GetRequiredService<AngryDesktopLock>(),
-            desktops: sp.GetRequiredService<IVirtualDesktopService>()));
+            desktops: sp.GetRequiredService<IVirtualDesktopService>(),
+            focusTasks: sp.GetRequiredService<PomodoroTaskLink>()));
         if (demo) s.AddSingleton<IUpdateService, FakeUpdateService>();
         else s.AddSingleton<IUpdateService>(sp => new GitHubUpdateService(
             GitHubUpdateService.CreateHttpClient(), () => sp.GetRequiredService<SettingsHolder>().Current.UpdateRepository,

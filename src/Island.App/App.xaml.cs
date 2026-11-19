@@ -14,6 +14,7 @@ using Island.Core.Application;
 using Island.Core.Clipboard;
 using Island.Core.Pomodoro;
 using Island.Core.Progress;
+using Island.Core.Tasks;
 using Island.Windows.Focus;
 using Island.Windows.Input;
 using Island.Windows.Pomodoro;
@@ -166,6 +167,11 @@ public partial class App : System.Windows.Application
         });
         _quickNotesHotkey.SetEnabled(holder.Current.QuickNotesHotkeyEnabled);
         _window.OpenSettingsRequested += () => OpenSettings(holder, applier, monitors);
+        _window.OpenTasksRequested += () =>
+        {
+            PomodoroTaskLink tasks = sp.GetRequiredService<PomodoroTaskLink>();
+            FocusTasksWindow.ShowFor(tasks.Board, tasks, holder.Current.ReduceAnimations, _window);
+        };
         _window.QuitRequested += RequestQuit;
         _window.InstallUpdateRequested += () => _ = InstallUpdateAsync(updates, coordinator, angryResume);
         _window.CheckUpdateRequested += () => _ = CheckUpdatesFromMenuAsync(updates, coordinator);
@@ -346,8 +352,15 @@ public partial class App : System.Windows.Application
             }
         }
 
-        // Pomodoro -> toast (and sound when enabled), clipboard capture -> history, global hotkey -> clipboard panel
+        // Pomodoro -> toast (and sound when enabled), clipboard capture -> history, global hotkey -> clipboard panel.
+        // The task link is resolved first so that its transition handler (which raises the task review) runs before the
+        // handler below reads the pending review.
         var pomodoro = sp.GetRequiredService<PomodoroTimer>();
+        var focusTasks = sp.GetRequiredService<PomodoroTaskLink>();
+        focusTasks.TaskAssigned += task => coordinator.Post(new IslandEvent.NoticeRaised(
+            new Notice("Tarefa vinculada", task.Title, "check")));
+        focusTasks.TaskCompleted += task => coordinator.Post(new IslandEvent.NoticeRaised(
+            new Notice("Tarefa concluída", task.Title, "check")));
         pomodoro.Transitioned += t =>
         {
             coordinator.Post(new IslandEvent.NoticeRaised(PomodoroNotices.For(t)));
@@ -356,11 +369,24 @@ public partial class App : System.Windows.Application
             Dispatcher.BeginInvoke(() =>
             {
                 _pomodoroTransitionWindow?.Close();
-                if (t.PlanFinished || _window is not { IsLoaded: true }) return;
+                FocusTaskReview? review = focusTasks.PendingReview;
+                // A finished plan normally has no interlude; a review still has to be asked.
+                if (review is null && t.PlanFinished) return;
+                if (_window is not { IsLoaded: true }) return;
                 var interlude = new PomodoroTransitionWindow(t, holder.Current.ReduceAnimations, pomodoro.SessionGoal,
                     t.AutoStarted ? null : () =>
                     {
                         if (pomodoro.IsAwaitingNextPhase && pomodoro.Phase == t.Next) pomodoro.Start();
+                    },
+                    review,
+                    answer =>
+                    {
+                        switch (answer)
+                        {
+                            case TaskReviewAnswer.Completed: focusTasks.MarkReviewCompleted(); break;
+                            case TaskReviewAnswer.KeepForNext: focusTasks.KeepForNextPomodoro(); break;
+                            case TaskReviewAnswer.Release: focusTasks.ReleaseReview(); break;
+                        }
                     });
                 _pomodoroTransitionWindow = interlude;
                 interlude.Closed += (_, _) =>

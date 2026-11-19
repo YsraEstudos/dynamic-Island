@@ -102,6 +102,21 @@
         </MenuItem.Icon>
     </MenuItem>
 
+    <MenuItem x:Name="TasksMenuItem" Header="Tarefas do foco">
+        <MenuItem.Icon>
+            <Viewbox Width="18" Height="18">
+                <Canvas Width="24" Height="24">
+                    <Path Data="{StaticResource Icon.Widget.FocusTasks}"
+                          Stroke="#FF9F0A"
+                          StrokeThickness="1.8"
+                          StrokeLineJoin="Round"
+                          StrokeStartLineCap="Round"
+                          StrokeEndLineCap="Round" />
+                </Canvas>
+            </Viewbox>
+        </MenuItem.Icon>
+    </MenuItem>
+
     <MenuItem x:Name="MinimizeItem" Header="Minimize">
         <MenuItem.Icon>
             <Viewbox Width="18" Height="18">

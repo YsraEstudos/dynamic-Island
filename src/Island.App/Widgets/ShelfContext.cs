@@ -9,6 +9,7 @@ using Island.Core.Notes;
 using Island.Core.Performance;
 using Island.Core.Pomodoro;
 using Island.Core.Shelf;
+using Island.Core.Tasks;
 using Island.Core.Tools;
 using Island.Core.Tools.FocusSounds;
 
@@ -39,7 +40,8 @@ public sealed class ShelfContext(
     Func<IFocusAudioOutput>? focusAudioOutput = null,
     PomodoroWeeklySchedule? weeklySchedule = null,
     AngryDesktopLock? angryDesktop = null,
-    IVirtualDesktopService? desktops = null) : IDisposable
+    IVirtualDesktopService? desktops = null,
+    PomodoroTaskLink? focusTasks = null) : IDisposable
 {
     public PomodoroTimer Pomodoro { get; } = pomodoro;
     /// <summary>Angry mode for the focus session: locks the timer and guards distracting sites.</summary>
@@ -52,6 +54,8 @@ public sealed class ShelfContext(
     public AngryDesktopLock? AngryDesktop { get; } = angryDesktop;
     /// <summary>Lists and reads the Windows virtual desktops for the Angry desktop picker; null in isolated widget fixtures.</summary>
     public IVirtualDesktopService? Desktops { get; } = desktops;
+    /// <summary>Focus tasks and the task bound to the current pomodoro; null in isolated widget fixtures.</summary>
+    public PomodoroTaskLink? FocusTasks { get; } = focusTasks;
     public FileTray FileTray { get; } = fileTray;
     public ClipboardHistory Clipboard { get; } = clipboard;
     public IClipboardService ClipboardService { get; } = clipboardService;

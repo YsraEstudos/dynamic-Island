@@ -108,6 +108,7 @@ public partial class IslandWindow : System.Windows.Window
         _menu = new IslandContextMenu();
         _menu.Bind(vm);
         _menu.SettingsRequested += () => OpenSettingsRequested?.Invoke();
+        _menu.TasksRequested += () => OpenTasksRequested?.Invoke();
         _menu.QuitRequested += () => QuitRequested?.Invoke();
         _menu.ResetPositionRequested += OnResetPositionRequested;
         _menu.InstallUpdateRequested += () => InstallUpdateRequested?.Invoke();
@@ -168,6 +169,9 @@ public partial class IslandWindow : System.Windows.Window
 
     /// <summary>"Open Settings" was chosen from the island context menu.</summary>
     public event Action? OpenSettingsRequested;
+
+    /// <summary>"Tarefas do foco" was chosen from the island context menu.</summary>
+    public event Action? OpenTasksRequested;
 
     /// <summary>"Quit" was chosen from the island context menu.</summary>
     public event Action? QuitRequested;

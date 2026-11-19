@@ -5,6 +5,34 @@
         WindowStartupLocation="Manual" Width="960" Height="540"
         Topmost="True" ShowInTaskbar="False" Background="#0D1014"
         PreviewKeyDown="OnPreviewKeyDown">
+    <Window.Resources>
+        <Style x:Key="ReviewChoiceButton" TargetType="Button">
+            <Setter Property="Foreground" Value="#111315" />
+            <Setter Property="FontSize" Value="19" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Padding" Value="28,14" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Root" Background="{TemplateBinding Background}"
+                                CornerRadius="14" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.86" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.7" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
     <Grid>
         <Grid.Background>
             <RadialGradientBrush Center="0.5,0.42" GradientOrigin="0.5,0.42" RadiusX="0.65" RadiusY="0.85">
@@ -17,6 +45,7 @@
                 Padding="18,10" Foreground="#DDDDDD" Background="#20242B"
                 BorderThickness="0" Cursor="Hand" FontSize="14"/>
         <Viewbox Margin="60,85,60,95" Stretch="Uniform" StretchDirection="DownOnly">
+            <Grid Width="820">
             <StackPanel x:Name="Surface" Width="820" RenderTransformOrigin="0.5,0.5">
                 <StackPanel.RenderTransform>
                     <TranslateTransform x:Name="Entrance"/>
@@ -67,6 +96,65 @@
                 <Button x:Name="StartNextButton" Content="Iniciar" Click="OnStartNext" Visibility="Collapsed"
                         HorizontalAlignment="Center" Background="#E9B36B" Foreground="#191715" Padding="30,12" Margin="0,20,0,0" FontSize="18"/>
             </StackPanel>
+
+            <!-- Task review: the focus ended with a task bound to it. Asks whether it was completed and, when it was
+                 not, whether it should carry over to the next pomodoro. Esc leaves the question on the island. -->
+            <StackPanel x:Name="ReviewSurface" Width="820" Visibility="Collapsed" RenderTransformOrigin="0.5,0.5">
+                <StackPanel.RenderTransform>
+                    <TranslateTransform x:Name="ReviewEntrance"/>
+                </StackPanel.RenderTransform>
+
+                <Border Width="86" Height="86" CornerRadius="43" Background="#2A2114" BorderBrush="#5A4520"
+                        BorderThickness="1.5" HorizontalAlignment="Center" Margin="0,0,0,26">
+                    <Path Data="{StaticResource UiIconCheck}" Stroke="#FFB340" StrokeThickness="4"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                          Width="42" Height="42" Stretch="Uniform"
+                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+
+                <TextBlock x:Name="ReviewEyebrow" Text="FOCO CONCLUÍDO" Foreground="#C9A46A"
+                           FontFamily="Segoe UI" FontSize="14" FontWeight="SemiBold"
+                           HorizontalAlignment="Center" Margin="0,0,0,14"/>
+
+                <TextBlock Text="Você concluiu esta tarefa?" Foreground="#FFF1DB" FontFamily="Segoe UI"
+                           FontSize="42" FontWeight="Bold" TextAlignment="Center" TextWrapping="Wrap"
+                           HorizontalAlignment="Center" Margin="0,0,0,26"/>
+
+                <Border Background="#171B20" BorderBrush="#2E343C" BorderThickness="1" CornerRadius="20"
+                        Padding="30,22" HorizontalAlignment="Center" MinWidth="520" MaxWidth="760">
+                    <StackPanel>
+                        <TextBlock x:Name="ReviewTaskTitle" Foreground="#F7F7FA" FontSize="27" FontWeight="SemiBold"
+                                   TextAlignment="Center" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="ReviewTaskDetail" Foreground="#9CA3AF" FontSize="14"
+                                   TextAlignment="Center" Margin="0,10,0,0"/>
+                    </StackPanel>
+                </Border>
+
+                <StackPanel x:Name="ReviewChoices" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,32,0,0">
+                    <Button x:Name="DoneButton" Content="✓  Concluí" Click="OnReviewCompleted"
+                            Style="{StaticResource ReviewChoiceButton}"
+                            Background="#30D158" Margin="0,0,14,0"/>
+                    <Button x:Name="NotDoneButton" Content="Ainda não" Click="OnReviewNotDone"
+                            Style="{StaticResource ReviewChoiceButton}"
+                            Background="#E9E9EE"/>
+                </StackPanel>
+
+                <StackPanel x:Name="CarryPanel" HorizontalAlignment="Center" Margin="0,28,0,0" Visibility="Collapsed">
+                    <TextBlock Text="Jogar para o próximo pomodoro?" Foreground="#FFF1DB" FontFamily="Segoe UI"
+                               FontSize="27" FontWeight="SemiBold" TextAlignment="Center" HorizontalAlignment="Center"/>
+                    <TextBlock Text="A tarefa continua vinculada e volta a aparecer no próximo foco." Foreground="#9CA3AF"
+                               FontSize="14" TextAlignment="Center" Margin="0,8,0,20"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                        <Button x:Name="CarryButton" Content="Sim, próximo pomodoro" Click="OnReviewCarry"
+                                Style="{StaticResource ReviewChoiceButton}"
+                                Background="#FF9F0A" Margin="0,0,14,0"/>
+                        <Button x:Name="ReleaseButton" Content="Não, deixar na lista" Click="OnReviewRelease"
+                                Style="{StaticResource ReviewChoiceButton}"
+                                Background="#E9E9EE"/>
+                    </StackPanel>
+                </StackPanel>
+            </StackPanel>
+            </Grid>
         </Viewbox>
         <StackPanel HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,34">
             <TextBlock x:Name="FooterHint" Text="Esc para fechar · o cronômetro continua na ilha" Foreground="#87909D"

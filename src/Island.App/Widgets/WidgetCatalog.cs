@@ -54,6 +54,8 @@ public static class WidgetCatalog
             (ctx, vm) => new FocusSoundsWidget(ctx)),
         new WidgetDescriptor("tasks", "Tarefas", "Icon.Widget.Tasks", 300,
             (ctx, vm) => new TasksWidget(vm)),
+        new WidgetDescriptor("focustasks", "Tarefas do foco", "Icon.Widget.FocusTasks", 300,
+            (ctx, vm) => new FocusTasksWidget(ctx)),
     };
 
     public static WidgetDescriptor? Find(string id) => All.FirstOrDefault(w => w.Id == id);

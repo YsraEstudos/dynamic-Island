@@ -56,12 +56,30 @@
         <!-- Row 4: minute ruler, drag to change the duration (only while stopped). -->
         <Grid Grid.Row="4">
             <wid:MinuteRuler x:Name="Ruler" Height="44" Margin="0,0,30,0" HorizontalAlignment="Stretch" />
-            <Border x:Name="SessionSummary" Margin="0,1,30,1" CornerRadius="8" Padding="7,2" Visibility="Collapsed">
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock x:Name="SessionProfileText" FontSize="9" Foreground="#AE9779" TextTrimming="CharacterEllipsis"/>
-                    <TextBlock x:Name="SessionGoalText" FontSize="13" FontWeight="SemiBold" Foreground="#ECECF1"
-                               TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
-                </StackPanel>
+            <Border x:Name="SessionSummary" Margin="0,1,30,1" CornerRadius="8" Padding="7,2" Visibility="Collapsed"
+                    ToolTip="Tarefa do pomodoro · clique para abrir as tarefas">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel x:Name="SessionSummaryText" VerticalAlignment="Center" Background="Transparent">
+                        <TextBlock x:Name="SessionProfileText" FontSize="9" Foreground="#AE9779" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="SessionGoalText" FontSize="13" FontWeight="SemiBold" Foreground="#ECECF1"
+                                   TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+                    </StackPanel>
+                    <StackPanel x:Name="TaskActions" Grid.Column="1" Orientation="Horizontal"
+                                VerticalAlignment="Center" Visibility="Collapsed">
+                        <wid:ShelfButton x:Name="TaskDoneButton" Width="24" Height="24" CornerRadius="12"
+                                         Background="#203A28" IconBrush="#30D158"
+                                         Icon="{StaticResource UiIconCheck}" IconSize="13"
+                                         ToolTip="Sim, concluí a tarefa" />
+                        <wid:ShelfButton x:Name="TaskNextButton" Width="24" Height="24" CornerRadius="12" Margin="4,0,0,0"
+                                         Background="#3A2A12" IconBrush="{StaticResource PomodoroOrangeBrush}"
+                                         Icon="{StaticResource IconNext}" IconSize="12"
+                                         ToolTip="Não: jogar para o próximo pomodoro" />
+                    </StackPanel>
+                </Grid>
             </Border>
             <wid:ShelfButton x:Name="SessionSetupButton" Width="26" Height="30" CornerRadius="8" LabelText="···"
                              Background="{StaticResource PomodoroChipBrush}" LabelBrush="{StaticResource PomodoroOrangeBrush}"
