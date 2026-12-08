@@ -47,7 +47,16 @@ if ($LASTEXITCODE -ne 0) { throw 'dotnet publish falhou.' }
 # Smoke test: abre o build publicado (serviços falsos, sem travar na instância aberta) e exige código de saída 0.
 # Pega "o app compila mas não abre" (ex.: serviço não registrado na injeção de dependência) ANTES de publicar.
 Write-Host 'Teste de abertura do build publicado...'
-$smoke = Start-Process -FilePath (Join-Path $publish 'DynamicIsland.exe') -ArgumentList '--smoke-test' -WindowStyle Hidden -PassThru
+# Via Process direto (sem shell): Start-Process pode ser cancelado pelo SmartScreen/UAC no exe recém-compilado.
+$smokeInfo = [System.Diagnostics.ProcessStartInfo]::new((Join-Path $publish 'DynamicIsland.exe'), '--smoke-test')
+$smokeInfo.WorkingDirectory = $publish
+$smokeInfo.UseShellExecute = $false
+try {
+    $smoke = [System.Diagnostics.Process]::Start($smokeInfo)
+} catch {
+    Set-Content -LiteralPath $props -Value $originalProps -NoNewline
+    throw "O build publicado não conseguiu ser aberto para o smoke test: $($_.Exception.Message) Nada foi publicado."
+}
 if (-not $smoke.WaitForExit(30000)) {
     $smoke.Kill()
     Set-Content -LiteralPath $props -Value $originalProps -NoNewline

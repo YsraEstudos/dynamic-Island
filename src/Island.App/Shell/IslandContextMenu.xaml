@@ -150,8 +150,8 @@
 
     <Separator />
 
-    <!-- Only offered when a newer release with an .msix exists on GitHub. The version is set at runtime. -->
-    <MenuItem x:Name="UpdateItem" Header="Install update" Visibility="Collapsed">
+    <!-- Always offered; clicking it checks first when no newer release is known yet. The version label is set at runtime. -->
+    <MenuItem x:Name="UpdateItem" Header="Install update">
         <MenuItem.Icon>
             <Viewbox Width="18" Height="18">
                 <Canvas Width="24" Height="24">
@@ -166,7 +166,7 @@
         </MenuItem.Icon>
     </MenuItem>
 
-    <!-- Shown while no newer release is known; the result is reported as a notice. -->
+    <!-- Check-only option; the result is reported as a notice. -->
     <MenuItem x:Name="CheckUpdateItem" Header="Check for updates">
         <MenuItem.Icon>
             <Viewbox Width="18" Height="18">

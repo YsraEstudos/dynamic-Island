@@ -662,7 +662,27 @@ public partial class App : System.Windows.Application
     {
         if (_quitRequestInProgress) return;
         UpdateInfo? update = updates.Available;
-        if (update is null) return;
+        if (update is null)
+        {
+            // Nothing cached yet (background checks run on a long interval): check now, so choosing
+            // "Install update" always leads somewhere instead of silently doing nothing.
+            coordinator.Post(new IslandEvent.NoticeRaised(new Notice("Checking for updates", "Update", "timer")));
+            try
+            {
+                update = await updates.CheckAsync();
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Update check failed");
+                coordinator.Post(new IslandEvent.NoticeRaised(new Notice("Update failed", "See the logs", "timer")));
+                return;
+            }
+            if (update is null)
+            {
+                coordinator.Post(new IslandEvent.NoticeRaised(new Notice("Update", "You're up to date.", "timer")));
+                return;
+            }
+        }
         _quitRequestInProgress = true;
         bool launched = false;
         try

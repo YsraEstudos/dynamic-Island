@@ -60,11 +60,11 @@ public partial class IslandContextMenu : System.Windows.Controls.ContextMenu
     public void SetResetAvailable(bool available) =>
         ResetPositionItem.Visibility = available ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
 
-    /// <summary>"Install update" is shown only when a newer release is known; otherwise "Check for updates" takes its place. <paramref name="version"/> goes into the label, e.g. "v0.2.0".</summary>
+    /// <summary>"Install update" is always shown: when a newer release is already known the label names it; otherwise clicking it checks on the spot and installs whatever is newer (see the window's install handler), so the item never dead-ends. "Check for updates" stays as the check-only option. <paramref name="version"/> e.g. "v0.2.0".</summary>
     public void SetUpdateAvailable(string? version)
     {
         UpdateItem.Header = version is null ? "Install update" : $"Install update ({version})";
-        UpdateItem.Visibility = version is null ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
-        CheckUpdateItem.Visibility = version is null ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+        UpdateItem.Visibility = System.Windows.Visibility.Visible;
+        CheckUpdateItem.Visibility = System.Windows.Visibility.Visible;
     }
 }
