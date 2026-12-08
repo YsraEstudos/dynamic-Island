@@ -136,6 +136,11 @@ internal static class HostsFile
         }
     }
 
+    /// <summary>
+    /// Grava preservando atributos. Tenta troca atômica (temp + move), que é o caminho normal; se o
+    /// rename for negado — antivírus/CFA segurando o arquivo, por exemplo — reescreve **no lugar**, que
+    /// só precisa de permissão de escrita no arquivo. O hosts é pequeno; reescrever não perde nada.
+    /// </summary>
     private static void WritePreservingAttributes(string path, byte[] bytes)
     {
         var directory = Path.GetDirectoryName(path);
@@ -150,9 +155,22 @@ internal static class HostsFile
 
         try
         {
-            var temp = path + ".sysguard.tmp";
-            File.WriteAllBytes(temp, bytes);
-            File.Move(temp, path, overwrite: true);
+            try
+            {
+                var temp = path + ".sysguard.tmp";
+                File.WriteAllBytes(temp, bytes);
+                File.Move(temp, path, overwrite: true);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Log.Info("Troca atômica do hosts falhou; reescrevendo no lugar: " + ex.Message);
+            }
+
+            using var stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite);
+            stream.SetLength(0);
+            stream.Write(bytes, 0, bytes.Length);
+            stream.Flush(flushToDisk: true);
         }
         finally
         {

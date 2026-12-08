@@ -53,6 +53,7 @@ internal static class ServiceInstaller
 
             if (PrepareTrustedDirectories(fresh: !wasInstalled) is { } directoryError) return Fail(directoryError);
             if (CopyExecutable(sourceExePath, out previousExe) is { } copyError) return Fail(copyError);
+            if (CopyCompanions(sourceExePath) is { } companionsError) return Fail(companionsError);
             if (!ApplyAcls()) return Fail("Não foi possível proteger as permissões da pasta de instalação.");
 
             state = SystemState.CreateDefault();
@@ -116,8 +117,9 @@ internal static class ServiceInstaller
             if (!WaitForPipe(TimeSpan.FromSeconds(20)))
                 return Fail("O serviço iniciou, mas não respondeu ao controle. Diagnóstico em %TEMP%\\SysGuard.log e %TEMP%\\SysGuard-service.log.");
 
-            if (!WaitForHealthy(TimeSpan.FromSeconds(25)))
-                return Fail("O serviço iniciou, mas não confirmou as camadas de bloqueio.");
+            if (!WaitForHealthy(TimeSpan.FromSeconds(25), out var healthStatus))
+                return Fail("O serviço iniciou, mas não confirmou as camadas de bloqueio. Último STATUS: "
+                            + healthStatus + ". Detalhes em %TEMP%\\SysGuard-service.log.");
 
             var watchStart = ScService.Start(Runner, AppInfo.WatchdogServiceName);
             if (!ScService.WaitForState(Runner, running: true, TimeSpan.FromSeconds(20), AppInfo.WatchdogServiceName))
@@ -433,6 +435,54 @@ internal static class ServiceInstaller
     /// arquivo antigo só é apagado no fim da instalação (ver <c>Install</c>), para que uma falha tardia
     /// ainda consiga devolver a versão anterior.
     /// </summary>
+    /// <summary>
+    /// Copia as dependências que ficam ao lado do executável. Num build framework-dependent, o exe
+    /// sozinho não roda: sem SysGuard.dll e o .runtimeconfig.json o host falha antes de chamar o
+    /// dispatcher do serviço, e o SCM devolve 1053 depois de 25 s. Em build publicado single-file não
+    /// há nada para copiar e a função não faz nada.
+    /// </summary>
+    internal static string? CopyCompanions(string sourceExePath) =>
+        CopyCompanions(sourceExePath, AppInfo.InstalledExePath);
+
+    internal static string? CopyCompanions(string sourceExePath, string installedExePath)
+    {
+        try
+        {
+            string? sourceDirectory = Path.GetDirectoryName(Path.GetFullPath(sourceExePath));
+            string? targetDirectory = Path.GetDirectoryName(installedExePath);
+            if (sourceDirectory is null || targetDirectory is null) return "caminho de instalação inválido";
+            if (!Directory.Exists(sourceDirectory)) return "pasta de origem não existe: " + sourceDirectory;
+            if (!Directory.Exists(targetDirectory)) return "pasta de instalação não existe: " + targetDirectory;
+
+            string baseName = Path.GetFileNameWithoutExtension(sourceExePath);
+            int copied = 0;
+
+            foreach (var file in Directory.EnumerateFiles(sourceDirectory))
+            {
+                string name = Path.GetFileName(file);
+                if (name.Equals(baseName + ".exe", StringComparison.OrdinalIgnoreCase)) continue;
+                if (name.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase)) continue;
+
+                bool isAssembly = name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
+                bool isRuntimeConfig = name.StartsWith(baseName + ".", StringComparison.OrdinalIgnoreCase)
+                                       && (name.EndsWith(".deps.json", StringComparison.OrdinalIgnoreCase)
+                                           || name.EndsWith(".runtimeconfig.json", StringComparison.OrdinalIgnoreCase));
+
+                if (!isAssembly && !isRuntimeConfig) continue;
+
+                File.Copy(file, Path.Combine(targetDirectory, name), overwrite: true);
+                copied++;
+            }
+
+            if (copied > 0) Log.Info("Instalação: " + copied + " dependência(s) copiada(s) para junto do serviço.");
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return "Não foi possível copiar as dependências do serviço: " + ex.Message;
+        }
+    }
+
     private static string? CopyExecutable(string sourceExePath, out string? previousPath)
     {
         RecoverMissingExecutable(AppInfo.InstalledExePath);
@@ -737,21 +787,21 @@ internal static class ServiceInstaller
     }
 
     /// <summary>Espera o serviço responder PROTEGIDO e sem camada degradada.</summary>
-    private static bool WaitForHealthy(TimeSpan timeout)
+    private static bool WaitForHealthy(TimeSpan timeout, out string lastStatus)
     {
         var deadline = DateTimeOffset.UtcNow + timeout;
+        lastStatus = "<nenhuma resposta>";
+
         while (DateTimeOffset.UtcNow < deadline)
         {
-            var status = PipeClient.Send("STATUS", 2500);
-            if (status.StartsWith("OK PROTECTED", StringComparison.Ordinal)
-                && !status.Contains("DEGRADED", StringComparison.Ordinal))
-            {
-                return true;
-            }
+            lastStatus = PipeClient.Send("STATUS", 2500);
+            if (lastStatus is "OK PROTECTED" or "OK PROTECTED VPN") return true;
 
             Thread.Sleep(700);
         }
 
+        // Sem isso a falha vira "não confirmou as camadas" e ninguém sabe qual camada caiu.
+        Log.Error("Instalação: STATUS não ficou PROTECTED em " + Math.Round(timeout.TotalSeconds) + " s. Última resposta: " + lastStatus);
         return false;
     }
 

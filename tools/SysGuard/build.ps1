@@ -8,9 +8,16 @@ O exe publicado não precisa de .NET instalado no computador de destino. Basta c
 o instalador se eleva (UAC), pede a senha e instala o serviço. O arquivo final é copiado para
 release-out\SysGuard\SysGuard.exe.
 
+O gate inclui o selftest geral, o selftest do Guardion Connect (codec, sub-rede, presença, HKCU e
+socket UDP em loopback) e um smoke da janela da prévia que abre e fecha sozinha. Em sessão sem
+desktop interativo, use -SkipConnectChecks.
+
 .PARAMETER Offline
 Usa somente os pacotes já baixados no cache do NuGet (para ambientes sem internet/SSL). Requer que
 os pacotes e runtime packs já estejam em %USERPROFILE%\.nuget\packages.
+
+.PARAMETER SkipConnectChecks
+Pula o selftest do Connect e o smoke da UI (para máquina sem desktop interativo).
 
 .PARAMETER Version
 Versão a estampar no assembly. Padrão: a versão do .csproj.
@@ -24,6 +31,7 @@ param(
     [switch]$Offline,
     [switch]$SkipTests,
     [switch]$SkipSelfTest,
+    [switch]$SkipConnectChecks,
     [string]$OutputDirectory,
     [string]$Version
 )
@@ -99,6 +107,49 @@ if (-not $SkipSelfTest) {
     }
 
     Write-Host 'Selftest OK.'
+}
+
+if (-not $SkipSelfTest -and -not $SkipConnectChecks) {
+    # Guardion Connect (Fase 0): codec, sub-rede, presença, HKCU (quando gravável) e socket UDP real.
+    Write-Host 'Rodando o selftest do Guardion Connect (descoberta)...'
+    $connectLog = Join-Path $env:LOCALAPPDATA 'SysGuard\Connect\connect.log'
+    $connect = Start-Process -FilePath $exe -ArgumentList @('--connect-preview', '--selftest') -Wait -PassThru
+    if ($connect.ExitCode -ne 0) {
+        if (Test-Path -LiteralPath $connectLog) { Get-Content -LiteralPath $connectLog -Tail 60 }
+        throw "Selftest do Guardion Connect falhou (código $($connect.ExitCode))."
+    }
+
+    Write-Host 'Selftest do Connect OK.'
+
+    # Smoke da UI: constrói a janela da prévia e fecha sozinha. Precisa de desktop interativo; em
+    # sessão sem desktop use -SkipConnectChecks.
+    Write-Host 'Abrindo a janela da prévia por 2 s (smoke da UI)...'
+    $smoke = Start-Process -FilePath $exe -ArgumentList @('--connect-preview', '--smoke-ui', '--seconds', '2') -Wait -PassThru
+    if ($smoke.ExitCode -ne 0) {
+        if (Test-Path -LiteralPath $connectLog) { Get-Content -LiteralPath $connectLog -Tail 60 }
+        throw "Smoke da UI do Guardion Connect falhou (código $($smoke.ExitCode))."
+    }
+
+    Write-Host 'Smoke da UI OK.'
+
+    # Janela de Dispositivos (Fase 1): identidade + agente + lista de pares. Também abre e fecha sozinha.
+    Write-Host 'Abrindo a janela de Dispositivos por 2 s (smoke da UI)...'
+    $devices = Start-Process -FilePath $exe -ArgumentList @('--connect-agent', '--smoke-ui', '--seconds', '2') -Wait -PassThru
+    if ($devices.ExitCode -ne 0) {
+        if (Test-Path -LiteralPath $connectLog) { Get-Content -LiteralPath $connectLog -Tail 60 }
+        throw "Smoke da janela de Dispositivos do Guardion Connect falhou (código $($devices.ExitCode))."
+    }
+
+    Write-Host 'Smoke da janela de Dispositivos OK.'
+
+    Write-Host 'Abrindo a janela de Transferências por 2 s (smoke da UI)...'
+    $transfers = Start-Process -FilePath $exe -ArgumentList @('--connect-agent', '--transfers', '--smoke-ui', '--seconds', '2') -Wait -PassThru
+    if ($transfers.ExitCode -ne 0) {
+        if (Test-Path -LiteralPath $connectLog) { Get-Content -LiteralPath $connectLog -Tail 60 }
+        throw "Smoke da janela de Transferências falhou (código $($transfers.ExitCode))."
+    }
+
+    Write-Host 'Smoke da janela de Transferências OK.'
 }
 
 $finalDirectory = if ($OutputDirectory) {

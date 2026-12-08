@@ -1,4 +1,5 @@
 using System.Windows.Forms;
+using SysGuard.Connect;
 
 namespace SysGuard;
 
@@ -19,10 +20,37 @@ internal static class Program
                 : isService ? AppInfo.ServiceLogPath
                 : Path.Combine(Path.GetTempPath(), "SysGuard.log"));
 
+            // Qualquer exceção não tratada (inclusive em thread de fundo) tem que virar log + arquivo,
+            // senão o Windows mostra "exceção de software desconhecida" e não sobra rastro.
+            AppDomain.CurrentDomain.UnhandledException += (_, crash) =>
+            {
+                var exception = crash.ExceptionObject as Exception;
+                Log.Error("Exceção não tratada (thread " + Environment.CurrentManagedThreadId + ").", exception);
+                TryWriteCrashReport(exception);
+            };
+            Application.ThreadException += (_, uiCrash) =>
+            {
+                Log.Error("Exceção não tratada na thread de UI.", uiCrash.Exception);
+                TryWriteCrashReport(uiCrash.Exception);
+            };
+
             if (isWatchdog) return WatchdogHost.Run();
             if (isService) return ServiceHost.Run();
 
             ApplicationConfiguration.Initialize();
+
+            // Guardion Connect (Fase 0/1): fluxo próprio, depois de ApplicationConfiguration.Initialize()
+            // para ter DPI e message pump, e antes dos demais modos — `--connect-preview --selftest` é o
+            // selftest do Connect, não o selftest geral. Não chama PipeClient nem GuardEngine e não
+            // depende de a proteção estar instalada.
+            // Diagnóstico do Connect: relatório de portas, identidade, pares e opções, sem abrir a ilha.
+            if (HasFlag(args, "--connect-doctor")) return ConnectDoctorHost.Run(args);
+
+            if (HasFlag(args, "--connect-preview")) return ConnectPreview.Run(args);
+
+            // Agente do Connect: identidade, escuta TCP e janela de Dispositivos. Também isolado do
+            // bloqueador: nenhum caminho de código para PipeClient/GuardEngine.
+            if (HasFlag(args, "--connect-agent") || HasFlag(args, "--send")) return ConnectAgentHost.Run(args);
 
             if (HasFlag(args, "--selftest")) return SelfTest.Run();
             if (HasFlag(args, "--pipetest")) return RunPipeTest(silent: HasFlag(args, "--silent"));
@@ -281,6 +309,22 @@ internal static class Program
         }
 
         return false;
+    }
+
+    /// <summary>Grava o stack completo em %TEMP%\SysGuard-crash.log (o usuário/agente lê daqui).</summary>
+    private static void TryWriteCrashReport(Exception? exception)
+    {
+        try
+        {
+            string path = Path.Combine(Path.GetTempPath(), "SysGuard-crash.log");
+            File.AppendAllText(path,
+                DateTimeOffset.Now.ToString("O") + Environment.NewLine
+                + (exception?.ToString() ?? "sem stack") + Environment.NewLine + new string('-', 60) + Environment.NewLine);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Sem crash log não dá para fazer mais nada aqui.
+        }
     }
 
     private static bool HasFlag(string[] args, string flag) =>

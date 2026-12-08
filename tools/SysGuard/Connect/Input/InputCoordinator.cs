@@ -1,0 +1,618 @@
+using System.Threading.Channels;
+
+namespace SysGuard.Connect;
+
+/// <summary>O que o coordenador precisa mandar para o outro lado (processado fora do gancho).</summary>
+internal enum InputOutbound
+{
+    None,
+    Enter,
+    Move,
+    Button,
+    Key,
+    Wheel,
+    Leave,
+    ReleaseAll,
+    Heartbeat,
+}
+
+/// <summary>Evento de saída já normalizado, drenado numa thread própria.</summary>
+/// <param name="Force">Só no ENTER: captura forçada (Shift na travessia) mesmo com o destino em tela cheia.</param>
+internal readonly record struct InputOutboundEvent(
+    InputOutbound Kind,
+    double X,
+    double Y,
+    InjectButton Button,
+    bool Down,
+    int ScanCode,
+    bool Extended,
+    int WheelDelta,
+    bool Horizontal,
+    bool Force = false,
+    long QueuedAt = 0);
+
+/// <summary>
+/// Junta gancho, <see cref="CaptureController"/>, <see cref="InputSender"/> e o alvo num fluxo só.
+///
+/// O callback do gancho faz o mínimo: atualiza a máquina de estados, decide engolir e **enfileira** o
+/// que precisa sair; uma tarefa separada conversa com a rede. Assim o gancho nunca bloqueia (o Windows
+/// remove hook lento) e a ordem dos eventos é preservada.
+///
+/// Papel <c>Sender</c>: detecta a travessia, pede captura, converte o movimento local em delta
+/// acumulado no monitor de destino e manda teclas/botões enquanto suprime os eventos locais.
+///
+/// Tecla de escape (Ctrl+Alt+Pause, VK 0x13) libera na hora: solta tudo no outro lado e destrava o
+/// local, mesmo com o controle ativo.
+/// </summary>
+internal sealed class InputCoordinator : IDisposable
+{
+    private const int VirtualKeyControl = 0x11;
+    private const int VirtualKeyMenu = 0x12;
+    private const int VirtualKeyShift = 0x10;
+    private const int VirtualKeyPause = 0x13;
+    private const int VirtualKeyCancel = 0x03;
+    private const int VirtualKeyEscape = 0x1B;
+
+    private readonly IPeerTransport _transport;
+    private readonly DisplayLayout _layout;
+    private readonly CaptureController _capture;
+    private readonly InputSender _sender;
+    private readonly Func<long> _nowMs;
+    private readonly bool _dryRun;
+    private readonly Func<int, int, bool>? _anchorPointer;
+    private const int MaxPendingCommands = 128;
+    private const int MaxMoveAgeMs = 75;
+    private static readonly TimeSpan WriteTimeout = TimeSpan.FromMilliseconds(500);
+
+    private readonly object _outboundGate = new();
+    private readonly LinkedList<InputOutboundEvent> _outbound = [];
+    private readonly Channel<bool> _wake = Channel.CreateBounded<bool>(1);
+    private TaskCompletionSource? _releasePending;
+    private bool _leavePending;
+    private long _leaveDeadlineMs;
+    private bool _pulseDue;
+    private bool _closed;
+    private readonly CancellationTokenSource _stop = new();
+    private readonly HashSet<int> _heldKeys = [];
+
+    private Task? _worker;
+    private int _lastLocalX;
+    private int _lastLocalY;
+    private double _remoteX;
+    private double _remoteY;
+    private long _lastPulseQueued;
+    private int _pulsePending;
+    private int _enterQueued;
+    private volatile bool _disconnected;
+    private bool _movedAwayFromReturnEdge;
+
+    public InputCoordinator(
+        IPeerTransport transport,
+        DisplayLayout layout,
+        CaptureOptions? options = null,
+        Func<long>? nowMs = null,
+        bool dryRun = false,
+        Func<int, int, bool>? anchorPointer = null)
+    {
+        _transport = transport ?? throw new ArgumentNullException(nameof(transport));
+        _layout = layout ?? throw new ArgumentNullException(nameof(layout));
+        _capture = new CaptureController(options);
+        _sender = new InputSender(transport);
+        _nowMs = nowMs ?? (() => Environment.TickCount64);
+        _dryRun = dryRun;
+        _anchorPointer = anchorPointer;
+        _lastPulseQueued = _nowMs();
+    }
+
+    public CaptureState State { get { lock (_outboundGate) return _capture.State; } }
+
+    /// <summary>True quando o gancho deve engolir o evento local.</summary>
+    public bool IsSuppressing { get { lock (_outboundGate) return _capture.IsSuppressing; } }
+
+    public string? LastReleaseReason { get { lock (_outboundGate) return _capture.LastReleaseReason; } }
+
+    public string? CaptureRefusal => _sender.CaptureRefusal;
+
+    public bool IsDryRun => _dryRun;
+
+    public bool IsDisconnected => _disconnected;
+
+    /// <summary>Eventos engolidos (diagnóstico).</summary>
+    public long SuppressedEvents { get; private set; }
+
+    public void Start()
+    {
+        lock (_outboundGate)
+        {
+            if (!_closed) _worker ??= Task.Run(() => DrainAsync(_stop.Token));
+        }
+    }
+
+    /// <summary>
+    /// Chamado no callback do gancho de mouse. Devolve <c>true</c> para engolir o evento local.
+    /// Nunca bloqueia: o trabalho de rede fica com a tarefa de drenagem.
+    /// </summary>
+    public bool OnMouse(HookMouseEvent mouse)
+    {
+        lock (_outboundGate) return OnMouseLocked(mouse);
+    }
+
+    private bool OnMouseLocked(HookMouseEvent mouse)
+    {
+        if (mouse.Injected || _disconnected || _closed || _releasePending is not null || _leavePending) return false;
+
+        long now = _nowMs();
+
+        if (!_capture.IsSuppressing)
+        {
+            if (mouse.Message != HookMouseMessage.Move || Volatile.Read(ref _enterQueued) != 0) return false;
+            var action = _capture.OnPointerMoved(_layout, mouse.X, mouse.Y, now);
+            if (action == CaptureAction.None) return false;
+
+            // Travessia detectada: guarda a posição de partida e pede captura.
+            _lastLocalX = mouse.X;
+            _lastLocalY = mouse.Y;
+            var target = _capture.TargetMonitor;
+            if (target is not null)
+            {
+                if (_capture.Options.RemoteEdge == ScreenEdge.None)
+                {
+                    (_remoteX, _remoteY) = EdgeGeometry.ToRelative(target, mouse.X, mouse.Y);
+                }
+                else
+                {
+                    double fraction = _capture.Crossing.Fraction;
+                    (_remoteX, _remoteY) = _capture.Crossing.Edge switch
+                    {
+                        ScreenEdge.Left => (1d, fraction),
+                        ScreenEdge.Right => (0d, fraction),
+                        ScreenEdge.Top => (fraction, 1d),
+                        _ => (fraction, 0d),
+                    };
+                    _movedAwayFromReturnEdge = false;
+                }
+            }
+
+            Volatile.Write(ref _enterQueued, 1);
+            Enqueue(new InputOutboundEvent(InputOutbound.Enter, _remoteX, _remoteY, InjectButton.Left, false, 0, false, 0,
+                false, IsShiftDown()));
+            return false;
+        }
+
+        if (!_capture.IsSuppressing) return false;
+        if (_capture.State == CaptureState.ReturnPending) return true;
+
+        switch (mouse.Message)
+        {
+            case HookMouseMessage.Move:
+                EnqueueMove(mouse);
+                break;
+
+            case HookMouseMessage.XDown or HookMouseMessage.XUp when mouse.XButton is not (1 or 2):
+                return false;
+
+            case HookMouseMessage.LeftDown:
+            case HookMouseMessage.RightDown:
+            case HookMouseMessage.MiddleDown:
+            case HookMouseMessage.XDown:
+                EnqueueButton(mouse, down: true);
+                break;
+
+            case HookMouseMessage.LeftUp:
+            case HookMouseMessage.RightUp:
+            case HookMouseMessage.MiddleUp:
+            case HookMouseMessage.XUp:
+                EnqueueButton(mouse, down: false);
+                break;
+
+            case HookMouseMessage.Wheel:
+            case HookMouseMessage.HWheel:
+                Enqueue(new InputOutboundEvent(
+                    InputOutbound.Wheel, 0, 0, InjectButton.Left, false, 0, false,
+                    mouse.WheelDelta, mouse.Message == HookMouseMessage.HWheel));
+                break;
+        }
+
+        return RecordSuppression();
+    }
+
+    /// <summary>
+    /// Chamado no callback do gancho de teclado. Escape (Ctrl+Alt+Pause) libera o controle na hora.
+    /// </summary>
+    public bool OnKey(HookKeyEvent key)
+    {
+        lock (_outboundGate) return OnKeyLocked(key);
+    }
+
+    private bool OnKeyLocked(HookKeyEvent key)
+    {
+        if (key.Injected || _disconnected || _closed) return false;
+
+        bool escape = key.Down
+                      && key.VirtualKey is VirtualKeyPause or VirtualKeyCancel or VirtualKeyEscape
+                      && IsControlDown()
+                      && IsAltDown();
+
+        if (escape)
+        {
+            _ = EmergencyReleaseAsync("tecla de escape");
+            return false;
+        }
+
+        TrackModifier(key);
+
+        if (!_capture.IsSuppressing) return false;
+        if (_capture.State == CaptureState.ReturnPending) return true;
+
+        Enqueue(new InputOutboundEvent(
+            InputOutbound.Key, 0, 0, InjectButton.Left, key.Down, key.ScanCode, key.Extended, 0, false));
+
+        return RecordSuppression();
+    }
+
+    private bool RecordSuppression()
+    {
+        if (_disconnected || _releasePending is not null) return false;
+        SuppressedEvents++;
+        ConnectPerformance.InputSuppressed();
+        return true;
+    }
+
+    /// <summary>
+    /// Tempo: ACK que não chegou, heartbeat perdido e liberação. Chamar a cada ~100 ms.
+    /// </summary>
+    public async Task TickAsync(CancellationToken token)
+    {
+        Task? release = null;
+        lock (_outboundGate)
+        {
+            long now = _nowMs();
+            var action = _capture.Tick(now);
+            if (action == CaptureAction.ReleaseAll)
+                release = RequestRelease(_capture.LastReleaseReason ?? "tempo");
+            else if (_capture.Options.RemoteEdge != ScreenEdge.None && !_disconnected && !_closed
+                && now - _lastPulseQueued >= 1000 && Interlocked.CompareExchange(ref _pulsePending, 1, 0) == 0)
+            {
+                _lastPulseQueued = now;
+                _pulseDue = true;
+                _wake.Writer.TryWrite(true);
+            }
+        }
+        if (release is not null) await release.WaitAsync(token).ConfigureAwait(false);
+    }
+
+    /// <summary>Resultado do ENTER (a UI/rede chama quando o ACK chega).</summary>
+    public void OnEnterAck(bool accepted)
+    {
+        lock (_outboundGate) _capture.OnEnterAck(accepted, _nowMs());
+    }
+
+    public Task EmergencyReleaseAsync(string reason, CancellationToken token = default)
+    {
+        lock (_outboundGate) return RequestRelease(reason).WaitAsync(token);
+    }
+
+    private Task RequestRelease(string reason)
+    {
+        _capture.EmergencyRelease(reason, _nowMs());
+        _heldKeys.Clear();
+        if (_outbound.First?.Value.Kind == InputOutbound.Enter) _enterQueued = 0;
+        _outbound.Clear();
+        _leavePending = false;
+        if (_disconnected || _closed || _worker is null) return Task.CompletedTask;
+
+        _releasePending ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
+        _wake.Writer.TryWrite(true);
+        return _releasePending.Task;
+    }
+
+    private void EnqueueMove(HookMouseEvent mouse)
+    {
+        var target = _capture.TargetMonitor;
+        if (target is null) return;
+
+        int dx = mouse.X - _lastLocalX;
+        int dy = mouse.Y - _lastLocalY;
+        if (_capture.Options.RemoteEdge == ScreenEdge.None)
+        {
+            _lastLocalX = mouse.X;
+            _lastLocalY = mouse.Y;
+        }
+        else if (dx == 0 && dy == 0)
+        {
+            return;
+        }
+
+        int width = Math.Max(1, target.Bounds.Width);
+        int height = Math.Max(1, target.Bounds.Height);
+
+        _remoteX = Math.Clamp(_remoteX + (dx / (double)width), 0, 1);
+        _remoteY = Math.Clamp(_remoteY + (dy / (double)height), 0, 1);
+
+        Enqueue(new InputOutboundEvent(InputOutbound.Move, _remoteX, _remoteY, InjectButton.Left, false, 0, false, 0, false));
+        if (_capture.Options.RemoteEdge == ScreenEdge.None) return;
+
+        double distanceFromReturnEdge = _capture.Crossing.Edge switch
+        {
+            ScreenEdge.Left => 1 - _remoteX,
+            ScreenEdge.Right => _remoteX,
+            ScreenEdge.Top => 1 - _remoteY,
+            _ => _remoteY,
+        };
+        _movedAwayFromReturnEdge |= distanceFromReturnEdge > _capture.Options.ReturnThreshold;
+        if (_movedAwayFromReturnEdge
+            && _capture.OnRemotePosition(_remoteX, _remoteY, _nowMs()) == CaptureAction.SendLeave)
+        {
+            // O ponteiro local volta já. Feche a captura remota após os comandos pendentes
+            // que ainda couberem no prazo, descartando o movimento solto ao final.
+            if (_outbound.Last?.Value.Kind == InputOutbound.Move) _outbound.RemoveLast();
+            _capture.OnLeave(_nowMs());
+            _leavePending = true;
+            _leaveDeadlineMs = _nowMs() + (long)WriteTimeout.TotalMilliseconds;
+            _wake.Writer.TryWrite(true);
+        }
+    }
+
+    private void EnqueueButton(HookMouseEvent mouse, bool down)
+    {
+        var button = mouse.Message switch
+        {
+            HookMouseMessage.LeftDown or HookMouseMessage.LeftUp => InjectButton.Left,
+            HookMouseMessage.RightDown or HookMouseMessage.RightUp => InjectButton.Right,
+            HookMouseMessage.XDown or HookMouseMessage.XUp => mouse.XButton == 1 ? InjectButton.X1 : InjectButton.X2,
+            _ => InjectButton.Middle,
+        };
+
+        Enqueue(new InputOutboundEvent(InputOutbound.Button, _remoteX, _remoteY, button, down, 0, false, 0, false));
+    }
+
+    private void Enqueue(InputOutboundEvent item)
+    {
+        if (_disconnected || _closed) return;
+
+        if (item.Kind == InputOutbound.Move)
+        {
+            item = item with { QueuedAt = _nowMs() };
+            if (_outbound.Last is { Value.Kind: InputOutbound.Move } last)
+            {
+                last.Value = item;
+                ConnectPerformance.MoveDiscarded();
+                return;
+            }
+        }
+
+        if (_outbound.Count >= MaxPendingCommands)
+        {
+            if (item.Kind == InputOutbound.Move)
+            {
+                ConnectPerformance.MoveDiscarded();
+                return;
+            }
+
+            _ = RequestRelease("fila de controle saturada");
+            return;
+        }
+        _outbound.AddLast(item);
+        _wake.Writer.TryWrite(true);
+    }
+
+    private bool TryDequeue(out InputOutboundEvent item)
+    {
+        lock (_outboundGate)
+        {
+            item = default;
+            if (_disconnected || _closed) return false;
+            if (_releasePending is not null)
+            {
+                item = item with { Kind = InputOutbound.ReleaseAll };
+                return true;
+            }
+            if (_leavePending && (_outbound.Count == 0 || _nowMs() >= _leaveDeadlineMs))
+            {
+                _outbound.Clear();
+                item = item with { Kind = InputOutbound.Leave };
+                return true;
+            }
+            if (_pulseDue && !_leavePending)
+            {
+                _pulseDue = false;
+                item = item with { Kind = InputOutbound.Heartbeat };
+                return true;
+            }
+            while (_outbound.First is { } node)
+            {
+                item = node.Value;
+                _outbound.RemoveFirst();
+                ConnectPerformance.InputQueueDepth(_outbound.Count + 1);
+                if (item.Kind != InputOutbound.Move) return true;
+
+                long age = Math.Max(0, _nowMs() - item.QueuedAt);
+                ConnectPerformance.InputMoveAge(age);
+                if (age <= MaxMoveAgeMs) return true;
+                ConnectPerformance.MoveDiscarded();
+            }
+            if (!_leavePending) return false;
+            item = item with { Kind = InputOutbound.Leave };
+            return true;
+        }
+    }
+
+    private async Task DrainAsync(CancellationToken token)
+    {
+        try
+        {
+            while (!_disconnected && await _wake.Reader.WaitToReadAsync(token).ConfigureAwait(false))
+            {
+                _wake.Reader.TryRead(out _);
+                while (TryDequeue(out var item))
+                {
+                    if (item.Kind is InputOutbound.Enter or InputOutbound.Heartbeat)
+                    {
+                        await DispatchAsync(item, token).ConfigureAwait(false);
+                        continue;
+                    }
+
+                    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    deadline.CancelAfter(WriteTimeout);
+                    await DispatchAsync(item, deadline.Token).ConfigureAwait(false);
+                    deadline.Token.ThrowIfCancellationRequested();
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or OperationCanceledException)
+        {
+            if (!token.IsCancellationRequested)
+                Disconnect("canal de controle encerrado");
+        }
+        finally
+        {
+            lock (_outboundGate)
+            {
+                _releasePending?.TrySetResult();
+                _releasePending = null;
+            }
+        }
+    }
+
+    private void Disconnect(string reason)
+    {
+        lock (_outboundGate)
+        {
+            _disconnected = true;
+            _capture.EmergencyRelease(reason, _nowMs());
+            _heldKeys.Clear();
+            _outbound.Clear();
+        }
+
+        // Uma leitura ou escrita interrompida torna o fluxo inadequado para outra captura.
+        _transport.Dispose();
+    }
+
+    private async Task DispatchAsync(InputOutboundEvent item, CancellationToken token)
+    {
+        switch (item.Kind)
+        {
+            case InputOutbound.Enter:
+            {
+                try
+                {
+                    var ackStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+                    bool accepted = await _sender.TryEnterAsync(item.X, item.Y, _capture.Options.EnterTimeout, token, item.Force)
+                        .ConfigureAwait(false);
+                    ConnectPerformance.InputAck(System.Diagnostics.Stopwatch.GetElapsedTime(ackStarted).TotalMilliseconds);
+                    if (_sender.ChannelFailed)
+                    {
+                        Disconnect("canal sem confirmação de captura");
+                        break;
+                    }
+                    if (accepted && _capture.State == CaptureState.EnterPending && _anchorPointer is not null
+                        && _capture.SourceMonitor is { } monitor)
+                    {
+                        _lastLocalX = monitor.Bounds.Left + monitor.Bounds.Width / 2;
+                        _lastLocalY = monitor.Bounds.Top + monitor.Bounds.Height / 2;
+                        accepted = _anchorPointer(_lastLocalX, _lastLocalY);
+                    }
+                    OnEnterAck(accepted);
+                    if (IsSuppressing)
+                        ConnectLog.Info("Connect: controle remoto iniciado no par.");
+                    else
+                    {
+                        using var releaseDeadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+                        releaseDeadline.CancelAfter(WriteTimeout);
+                        if (!await _sender.EmergencyReleaseAsync(releaseDeadline.Token).ConfigureAwait(false))
+                            Disconnect("canal encerrado durante a liberação");
+                    }
+                }
+                finally
+                {
+                    Volatile.Write(ref _enterQueued, 0);
+                }
+                break;
+            }
+
+            case InputOutbound.Move:
+                await _sender.SendMoveAsync(item.X, item.Y, token).ConfigureAwait(false);
+                break;
+
+            case InputOutbound.Button:
+                await _sender.SendButtonAsync(item.Button, item.Down, item.X, item.Y, token).ConfigureAwait(false);
+                break;
+
+            case InputOutbound.Key:
+                await _sender.SendKeyAsync(item.ScanCode, item.Down, item.Extended, token).ConfigureAwait(false);
+                break;
+
+            case InputOutbound.Wheel:
+                await _sender.SendWheelAsync(item.WheelDelta, item.Horizontal, token).ConfigureAwait(false);
+                break;
+
+            case InputOutbound.Leave:
+                await _sender.LeaveAsync("ponteiro voltou pela borda", token).ConfigureAwait(false);
+                lock (_outboundGate) _leavePending = false;
+                ConnectLog.Info("Connect: controle devolvido pela borda.");
+                break;
+
+            case InputOutbound.Heartbeat:
+                try
+                {
+                    if (await _sender.PulseAsync(token).ConfigureAwait(false))
+                    {
+                        lock (_outboundGate) _capture.OnHeartbeat(_nowMs());
+                    }
+                    else
+                    {
+                        Disconnect("heartbeat perdido");
+                    }
+                }
+                finally
+                {
+                    Volatile.Write(ref _pulsePending, 0);
+                }
+                break;
+
+            case InputOutbound.ReleaseAll:
+                if (!await _sender.EmergencyReleaseAsync(token).ConfigureAwait(false))
+                    Disconnect("canal encerrado durante a liberação");
+                lock (_outboundGate)
+                {
+                    _releasePending?.TrySetResult();
+                    _releasePending = null;
+                }
+                break;
+        }
+    }
+
+    private bool IsControlDown() => _heldKeys.Contains(VirtualKeyControl) || _heldKeys.Contains(0xA2) || _heldKeys.Contains(0xA3);
+
+    private bool IsAltDown() => _heldKeys.Contains(VirtualKeyMenu) || _heldKeys.Contains(0xA4) || _heldKeys.Contains(0xA5);
+
+    /// <summary>Shift na travessia = captura forçada (o destino aceita mesmo em tela cheia por 10 s).</summary>
+    private bool IsShiftDown() => _heldKeys.Contains(VirtualKeyShift) || _heldKeys.Contains(0xA0) || _heldKeys.Contains(0xA1);
+
+    private void TrackModifier(HookKeyEvent key)
+    {
+        if (key.VirtualKey is VirtualKeyControl or VirtualKeyMenu or VirtualKeyShift or 0xA0 or 0xA1 or 0xA2 or 0xA3 or 0xA4 or 0xA5)
+        {
+            if (key.Down) _heldKeys.Add(key.VirtualKey);
+            else _heldKeys.Remove(key.VirtualKey);
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_outboundGate)
+        {
+            if (_closed) return;
+            _closed = true;
+            _capture.EmergencyRelease("coordenador encerrado", _nowMs());
+            _outbound.Clear();
+        }
+        _stop.Cancel();
+        _wake.Writer.TryComplete();
+
+        try { _worker?.Wait(TimeSpan.FromSeconds(2)); } catch (AggregateException) { /* fim */ }
+
+        _sender.Dispose();
+        try { _stop.Dispose(); } catch (ObjectDisposedException) { /* já descartado */ }
+    }
+}

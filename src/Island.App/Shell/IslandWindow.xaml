@@ -23,7 +23,9 @@
                 Width="124"
                 Height="36"
                 CornerRadius="18"
-                Background="{StaticResource IslandBlackBrush}">
+                Background="{StaticResource IslandBlackBrush}"
+                BorderBrush="{StaticResource IslandOutlineBrush}"
+                BorderThickness="1">
             <Grid x:Name="ContentHost" ClipToBounds="True">
                 <views:CompactView x:Name="CompactLayer" />
                 <views:VolumeView x:Name="VolumeLayer" Visibility="Collapsed" />

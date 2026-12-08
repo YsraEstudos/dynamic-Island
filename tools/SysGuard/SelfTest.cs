@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Text;
+using SysGuard.Connect;
 
 namespace SysGuard;
 
@@ -14,6 +15,8 @@ internal static class SelfTest
     public static int Run()
     {
         Log.Init(Path.Combine(Path.GetTempPath(), "SysGuard-selftest.log"));
+        // O Connect tem log próprio (a rotação do Log é um caminho estático por processo).
+        ConnectLog.Init(ConnectPaths.LogPath);
         Log.Info($"Selftest do SysGuard versão {AppInfo.Version}.");
         int failures = 0;
 
@@ -532,6 +535,10 @@ internal static class SelfTest
 
             return PipeRoundTrip();
         });
+
+        // Guardion Connect (Fase 0): codec, sub-rede, presença, HKCU e um socket UDP real em loopback.
+        // Nada aqui toca no estado do bloqueador.
+        ConnectSelfTest.RunChecks(Check);
 
         Log.Info(failures == 0 ? "SELFTEST OK" : $"SELFTEST FALHOU ({failures} falha(s))");
         return failures == 0 ? 0 : 1;

@@ -69,10 +69,6 @@ public partial class IslandWindow : System.Windows.Window
 
     // Edge the island is docked to. The only source for alignment, layer, shape and placement.
     private DockEdge _dock = DockEdge.None;
-    // Dock thresholds in DIP (scaled by the monitor's DPI). Leaving an edge needs a longer move than entering it.
-    private const double DockEnterDip = 48.0;
-    private const double DockLeaveDip = 96.0;
-    private const double DockMarginDip = 8.0;
 
     public IslandWindow(IslandViewModel vm, MonitorService monitors, Func<IslandSettings> settings,
         Action<IslandSettings>? saveSettings = null, Func<UpdateInfo?>? availableUpdate = null)
@@ -123,7 +119,7 @@ public partial class IslandWindow : System.Windows.Window
             OnOutsideIslandClick);
 
         // The saved dock is aligned first, so the first mode is shown already in its docked form.
-        ApplyDock(DockFrom(initial));
+        ApplyDock(EffectiveDock(initial));
         ApplyMode(vm.Mode, instant: true);
         if (vm.Suspended) _transitions.SnapRootOpacity(0.0);
         RootGrid.IsHitTestVisible = !vm.Suspended;
@@ -245,14 +241,27 @@ public partial class IslandWindow : System.Windows.Window
         if (hwnd != IntPtr.Zero) OverlayWindowService.KeepOnTop(hwnd);
     }
 
-    /// <summary>The dock the saved settings ask for. A dock only exists with a custom position.</summary>
-    private static DockEdge DockFrom(IslandSettings settings) =>
-        settings.UseCustomPosition ? settings.Dock : DockEdge.None;
+    /// <summary>
+    /// The dock in force for these settings: the saved one only while its custom position sits on the chosen
+    /// monitor. A position saved on another (or a vanished) monitor is cleared and persisted once, so the
+    /// island can never be stranded where the user is not looking; the applier's follow-up pass sees the
+    /// cleared settings and does not save again.
+    /// </summary>
+    private DockEdge EffectiveDock(IslandSettings settings)
+    {
+        IReadOnlyList<MonitorInfo> monitors = _monitors.GetMonitors();
+        if (IslandPlacement.NeedsCustomReset(settings, monitors)
+            && IslandPlacement.NeedsCustomReset(_settings(), monitors))
+        {
+            _saveSettings?.Invoke(IslandPlacement.WithoutCustomPosition(_settings()));
+        }
+        return IslandPlacement.EffectiveDock(settings, monitors);
+    }
 
     /// <summary>Follows the dock in the settings. A drag owns the dock while it runs; its result is saved on release.</summary>
     private void SyncDock(IslandSettings settings)
     {
-        DockEdge dock = DockFrom(settings);
+        DockEdge dock = EffectiveDock(settings);
         if (!_dragging && dock != _dock) SetDock(dock, instant: false);
     }
 
@@ -560,101 +569,32 @@ public partial class IslandWindow : System.Windows.Window
         // A drag moves the window itself; a DPI change during it must not snap the window back to the saved spot.
         if (_dragging) return;
 
-        if (settings.UseCustomPosition)
+        IReadOnlyList<MonitorInfo> monitors = _monitors.GetMonitors();
+        DockEdge dock = EffectiveDock(settings);
+        if (IslandPlacement.CustomPositionUsable(settings, monitors)
+            && IslandPlacement.MonitorAt(monitors, settings.PositionX, settings.PositionY) is { } saved)
         {
-            // Docked: PositionY is the island's centre and PositionX only picks the monitor.
-            bool docked = _dock != DockEdge.None;
-            if (FindMonitor(settings.PositionX, settings.PositionY, nearest: docked) is { } saved)
+            // Usable means the saved point sits on the chosen monitor. Docked: PositionY is the island's
+            // centre and PositionX only picks the monitor.
+            if (dock == DockEdge.None)
             {
-                if (docked) PlaceDocked(settings.PositionY, saved, _dock);
-                else PlaceIsland(settings.PositionX, settings.PositionY, saved, settings);
-                return;
+                var placed = IslandPlacement.PlaceAtPoint(
+                    settings.PositionX, settings.PositionY, saved, Width,
+                    Math.Max(IslandShape.ActualWidth, settings.CompactWidth), settings.CompactHeight);
+                Left = placed.LeftDip;
+                Top = placed.TopDip;
             }
+            else
+            {
+                var placed = IslandPlacement.PlaceDocked(settings.PositionY, saved, dock, Width, Height);
+                Left = placed.LeftDip;
+                Top = placed.TopDip;
+            }
+            return;
         }
 
-        MonitorInfo monitor = _monitors.GetMonitor(settings.MonitorIndex);
-        double scale = monitor.DpiScale > 0.0 ? monitor.DpiScale : 1.0;
-
-        double centreX = (monitor.X + monitor.Width / 2.0) / scale;
-        Left = centreX - Width / 2.0;
-        Top = monitor.Y / scale + settings.TopMargin;
-    }
-
-    /// <summary>
-    /// Moves the window so the island's top-centre lands on a physical point, clamped so the compact island stays inside
-    /// the monitor. Returns the clamped point. The island grows from its centre, so the current width is used for the clamp.
-    /// </summary>
-    private (int X, int Y) PlaceIsland(int x, int y, MonitorInfo monitor, IslandSettings settings)
-    {
-        double scale = monitor.DpiScale > 0.0 ? monitor.DpiScale : 1.0;
-        double shapeWidth = Math.Max(IslandShape.ActualWidth, settings.CompactWidth) * scale;
-        double shapeHeight = settings.CompactHeight * scale;
-
-        double centreX = ClampRange(x, monitor.X + shapeWidth / 2.0, monitor.X + monitor.Width - shapeWidth / 2.0);
-        double top = ClampRange(y, monitor.Y, monitor.Y + monitor.Height - shapeHeight);
-
-        Left = centreX / scale - Width / 2.0;
-        Top = top / scale;
-        return ((int)Math.Round(centreX), (int)Math.Round(top));
-    }
-
-    /// <summary>
-    /// Puts the window flush against a monitor edge, with the island centred vertically on a physical Y. The centre is
-    /// clamped so the whole window stays on the monitor. Returns the clamped centre.
-    /// </summary>
-    private int PlaceDocked(int centreY, MonitorInfo monitor, DockEdge dock)
-    {
-        double scale = monitor.DpiScale > 0.0 ? monitor.DpiScale : 1.0;
-        double halfHeight = Height / 2.0 * scale;
-        double centre = ClampRange(centreY, monitor.Y + halfHeight, monitor.Y + monitor.Height - halfHeight);
-
-        Left = dock == DockEdge.Right
-            ? (monitor.X + monitor.Width) / scale - Width - DockMarginDip
-            : monitor.X / scale + DockMarginDip;
-        Top = centre / scale - Height / 2.0;
-        return (int)Math.Round(centre);
-    }
-
-    /// <summary>
-    /// The edge a pointer at a physical point docks to, or None. Only the monitor under the pointer counts. An edge is
-    /// entered within DockEnterDip and left only beyond DockLeaveDip, so the island does not flicker at the threshold.
-    /// </summary>
-    private DockEdge DetectDock(double cursorX, double cursorY, MonitorInfo monitor, double scale)
-    {
-        bool onMonitor = cursorX >= monitor.X && cursorX < monitor.X + monitor.Width
-            && cursorY >= monitor.Y && cursorY < monitor.Y + monitor.Height;
-        if (!onMonitor) return DockEdge.None;
-
-        double leftLimit = (_dock == DockEdge.Left ? DockLeaveDip : DockEnterDip) * scale;
-        double rightLimit = (_dock == DockEdge.Right ? DockLeaveDip : DockEnterDip) * scale;
-        if (cursorX - monitor.X < leftLimit) return DockEdge.Left;
-        if (monitor.X + monitor.Width - cursorX < rightLimit) return DockEdge.Right;
-        return DockEdge.None;
-    }
-
-    private static double ClampRange(double value, double min, double max) =>
-        max < min ? (min + max) / 2.0 : Math.Clamp(value, min, max);
-
-    /// <summary>The monitor whose rectangle holds a physical point, or with nearest the closest one when none does.</summary>
-    private MonitorInfo? FindMonitor(int x, int y, bool nearest)
-    {
-        MonitorInfo? closest = null;
-        long closestDistance = long.MaxValue;
-        foreach (MonitorInfo m in _monitors.GetMonitors())
-        {
-            if (x >= m.X && x < m.X + m.Width && y >= m.Y && y < m.Y + m.Height) return m;
-            if (!nearest) continue;
-
-            long dx = Math.Max(0, Math.Max(m.X - x, x - (m.X + m.Width - 1)));
-            long dy = Math.Max(0, Math.Max(m.Y - y, y - (m.Y + m.Height - 1)));
-            long distance = dx * dx + dy * dy;
-            if (distance < closestDistance)
-            {
-                closestDistance = distance;
-                closest = m;
-            }
-        }
-        return closest;
+        MonitorInfo monitor = IslandPlacement.ChosenMonitor(monitors, settings.MonitorIndex);
+        (Left, Top) = IslandPlacement.TopCenter(monitor, Width, settings.TopMargin);
     }
 
     /// <summary>Pointer position in physical screen pixels, the same space as the saved position.</summary>
@@ -690,11 +630,12 @@ public partial class IslandWindow : System.Windows.Window
 
         (double cursorX, double cursorY) = CursorScreen();
         RecordDragSample(cursorX, cursorY);
-        MonitorInfo pointerMonitor = FindMonitor((int)Math.Round(cursorX), (int)Math.Round(cursorY), nearest: true)
-            ?? _monitors.GetMonitor(0);
-        double scale = pointerMonitor.DpiScale > 0.0 ? pointerMonitor.DpiScale : 1.0;
+        IReadOnlyList<MonitorInfo> monitors = _monitors.GetMonitors();
+        MonitorInfo pointerMonitor = IslandPlacement.NearestMonitor(monitors, (int)Math.Round(cursorX), (int)Math.Round(cursorY))
+            ?? IslandPlacement.ChosenMonitor(monitors, 0);
+        double scale = IslandPlacement.ScaleOf(pointerMonitor);
 
-        DockEdge dock = DetectDock(cursorX, cursorY, pointerMonitor, scale);
+        DockEdge dock = IslandPlacement.DetectDock(cursorX, cursorY, pointerMonitor, _dock);
         if (dock != _dock)
         {
             // Docking or undocking moves the island's centre to the pointer, so it does not jump away from it.
@@ -707,16 +648,23 @@ public partial class IslandWindow : System.Windows.Window
         if (_dock != DockEdge.None)
         {
             // Docked: the window stays on its edge and only the centre follows the pointer's Y.
-            _dragX = (int)Math.Round(ClampRange(cursorX, pointerMonitor.X, pointerMonitor.X + pointerMonitor.Width - 1.0));
-            _dragY = PlaceDocked((int)Math.Round(cursorY), pointerMonitor, _dock);
+            _dragX = (int)Math.Round(IslandPlacement.ClampRange(cursorX, pointerMonitor.X, pointerMonitor.X + pointerMonitor.Width - 1.0));
+            var docked = IslandPlacement.PlaceDocked((int)Math.Round(cursorY), pointerMonitor, _dock, Width, Height);
+            Left = docked.LeftDip;
+            Top = docked.TopDip;
+            _dragY = docked.CentreY;
         }
         else
         {
             // Keep the pointer at the same spot on the island: the top-centre follows the pointer minus the grab offset.
             int x = (int)Math.Round(cursorX - _grabX);
             int y = (int)Math.Round(cursorY - _grabY);
-            MonitorInfo monitor = FindMonitor(x, y, nearest: true) ?? _monitors.GetMonitor(0);
-            (_dragX, _dragY) = PlaceIsland(x, y, monitor, _settings());
+            MonitorInfo monitor = IslandPlacement.NearestMonitor(monitors, x, y) ?? IslandPlacement.ChosenMonitor(monitors, 0);
+            var placed = IslandPlacement.PlaceAtPoint(x, y, monitor, Width,
+                Math.Max(IslandShape.ActualWidth, _settings().CompactWidth), _settings().CompactHeight);
+            Left = placed.LeftDip;
+            Top = placed.TopDip;
+            (_dragX, _dragY) = (placed.CentreX, placed.TopY);
         }
         _dragMoved = true;
     }
@@ -803,9 +751,10 @@ public partial class IslandWindow : System.Windows.Window
             // A throw upward minimises the island, after its position is saved. Already Mini: nothing to do.
             (double releaseX, double releaseY) = CursorScreen();
             RecordDragSample(releaseX, releaseY);
-            MonitorInfo releaseMonitor = FindMonitor((int)Math.Round(releaseX), (int)Math.Round(releaseY), nearest: true)
-                ?? _monitors.GetMonitor(0);
-            double releaseScale = releaseMonitor.DpiScale > 0.0 ? releaseMonitor.DpiScale : 1.0;
+            IReadOnlyList<MonitorInfo> releaseMonitors = _monitors.GetMonitors();
+            MonitorInfo releaseMonitor = IslandPlacement.NearestMonitor(releaseMonitors, (int)Math.Round(releaseX), (int)Math.Round(releaseY))
+                ?? IslandPlacement.ChosenMonitor(releaseMonitors, 0);
+            double releaseScale = IslandPlacement.ScaleOf(releaseMonitor);
             if (_vm.Mode != IslandMode.Mini && IsThrowUp(releaseScale))
             {
                 _vm.MinimizeCommand.Execute(null);
@@ -835,14 +784,30 @@ public partial class IslandWindow : System.Windows.Window
         _dragSamples.Clear();
     }
 
-    private void SaveDragPosition() =>
-        _saveSettings?.Invoke(_settings() with
+    /// <summary>
+    /// Saves the drop point — unless it landed off the chosen monitor. The island lives on the chosen monitor,
+    /// so a drop anywhere else clears the custom spot instead of stranding the island there unseen.
+    /// </summary>
+    private void SaveDragPosition()
+    {
+        IslandSettings settings = _settings();
+        IReadOnlyList<MonitorInfo> monitors = _monitors.GetMonitors();
+        MonitorInfo chosen = IslandPlacement.ChosenMonitor(monitors, settings.MonitorIndex);
+        if (IslandPlacement.MonitorAt(monitors, _dragX, _dragY) is { } at && at.Equals(chosen))
         {
-            UseCustomPosition = true,
-            Dock = _dock,
-            PositionX = _dragX,
-            PositionY = _dragY,
-        });
+            _saveSettings?.Invoke(settings with
+            {
+                UseCustomPosition = true,
+                Dock = _dock,
+                PositionX = _dragX,
+                PositionY = _dragY,
+            });
+        }
+        else
+        {
+            _saveSettings?.Invoke(IslandPlacement.WithoutCustomPosition(settings));
+        }
+    }
 
     /// <summary>Keeps the last <see cref="ThrowBufferMs"/> of a drag's pointer positions.</summary>
     private void RecordDragSample(double cursorX, double cursorY)
@@ -876,7 +841,7 @@ public partial class IslandWindow : System.Windows.Window
 
     /// <summary>"Reset position" was chosen: the island returns to the top-centre of the chosen monitor.</summary>
     private void OnResetPositionRequested() =>
-        _saveSettings?.Invoke(_settings() with { UseCustomPosition = false, Dock = DockEdge.None });
+        _saveSettings?.Invoke(IslandPlacement.WithoutCustomPosition(_settings()));
 
     private System.Windows.UIElement LayerFor(IslandMode mode)
     {

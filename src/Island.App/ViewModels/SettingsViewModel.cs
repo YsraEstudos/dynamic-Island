@@ -156,7 +156,9 @@ public sealed class SettingsViewModel : ObservableObject
 
             if (SetProperty(ref _selectedMonitorIndex, value))
             {
-                Commit(s => s with { MonitorIndex = value });
+                // Picking a monitor means "the island lives there": drop any custom spot/dock saved elsewhere,
+                // otherwise the choice would have no effect while a custom position exists.
+                Commit(s => s with { MonitorIndex = value, UseCustomPosition = false, Dock = DockEdge.None });
             }
         }
     }

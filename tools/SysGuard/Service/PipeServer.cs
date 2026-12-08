@@ -50,13 +50,25 @@ internal sealed class PipeServer : IDisposable
                 server = CreateServer();
                 await server.WaitForConnectionAsync(_stop.Token).ConfigureAwait(false);
 
-                using var reader = new StreamReader(server, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, BufferSize, leaveOpen: true);
                 using var writer = new StreamWriter(server, new UTF8Encoding(false), BufferSize, leaveOpen: true) { AutoFlush = true };
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
                 timeout.CancelAfter(ReadTimeoutMs);
 
-                string? request = await reader.ReadLineAsync(timeout.Token).ConfigureAwait(false);
-                if (request is null) continue;
+                // Com teto: um cliente da sessão não pode enviar bytes sem newline e estourar a memória
+                // deste processo (SYSTEM).
+                var (status, request) = await BoundedLineReader
+                    .ReadLineAsync(server, BoundedLineReader.DefaultMaxBytes, timeout.Token)
+                    .ConfigureAwait(false);
+
+                if (status == BoundedLineStatus.TooLong)
+                {
+                    Log.Info("Pipe: requisição acima do teto de bytes; conexão recusada.");
+                    await writer.WriteLineAsync("ERR TOO LONG".AsMemory(), timeout.Token).ConfigureAwait(false);
+                    await writer.FlushAsync(timeout.Token).ConfigureAwait(false);
+                    continue;
+                }
+
+                if (status == BoundedLineStatus.EndOfStream) continue;
 
                 string response = SafeHandle(request);
                 await writer.WriteLineAsync(response.AsMemory(), timeout.Token).ConfigureAwait(false);

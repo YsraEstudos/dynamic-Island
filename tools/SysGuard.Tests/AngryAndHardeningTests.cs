@@ -1012,9 +1012,22 @@ public sealed class SystemStateHostsTests
 
 public sealed class ServiceWatchdogTests
 {
+    private static bool ProcedureInProgress()
+    {
+        try
+        {
+            return File.Exists(AppInfo.InstallLockPath) || File.Exists(AppInfo.PendingDeletePath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     [Fact]
     public void Starts_a_stopped_service()
     {
+        if (ProcedureInProgress()) { Console.WriteLine("SKIP vigia: instalação/desinstalação em andamento."); return; }
         var runner = new RecordingCommandRunner { Result = new CommandResult(0, "STATE : 1  STOPPED") };
         Assert.True(ServiceWatchdog.EnsureRunning(runner, AppInfo.ServiceName));
         Assert.Equal(2, runner.Calls.Count);
@@ -1024,6 +1037,7 @@ public sealed class ServiceWatchdogTests
     [Fact]
     public void Does_not_start_a_running_service()
     {
+        if (ProcedureInProgress()) { Console.WriteLine("SKIP vigia: instalação/desinstalação em andamento."); return; }
         var runner = new RecordingCommandRunner { Result = new CommandResult(0, "STATE : 4  RUNNING") };
         Assert.True(ServiceWatchdog.EnsureRunning(runner, AppInfo.ServiceName));
         Assert.Single(runner.Calls);

@@ -7,7 +7,7 @@ using WinForms = System.Windows.Forms;
 namespace Island.App.Shell;
 
 /// <summary>
-/// Notification-area icon with a context menu (Settings, Pause island, Quit).
+/// Notification-area icon with a context menu (Settings, Reset position, Pause island, Quit).
 /// Must be created and disposed on the UI thread.
 /// </summary>
 public sealed class TrayIconService : IDisposable
@@ -15,6 +15,7 @@ public sealed class TrayIconService : IDisposable
     private const int IconSize = 32;
 
     private readonly Action _openSettings;
+    private readonly Action _resetPosition;
     private readonly Action<bool> _setPaused;
     private readonly Action _exit;
     private readonly WinForms.NotifyIcon _notifyIcon;
@@ -25,9 +26,10 @@ public sealed class TrayIconService : IDisposable
     private bool _isPaused;
     private bool _disposed;
 
-    public TrayIconService(Action openSettings, Action<bool> setPaused, Action exit)
+    public TrayIconService(Action openSettings, Action resetPosition, Action<bool> setPaused, Action exit)
     {
         _openSettings = openSettings ?? throw new ArgumentNullException(nameof(openSettings));
+        _resetPosition = resetPosition ?? throw new ArgumentNullException(nameof(resetPosition));
         _setPaused = setPaused ?? throw new ArgumentNullException(nameof(setPaused));
         _exit = exit ?? throw new ArgumentNullException(nameof(exit));
 
@@ -38,6 +40,9 @@ public sealed class TrayIconService : IDisposable
         var settingsItem = new WinForms.ToolStripMenuItem("Settings…");
         settingsItem.Click += (_, _) => _openSettings();
 
+        var resetItem = new WinForms.ToolStripMenuItem("Reset position");
+        resetItem.Click += (_, _) => _resetPosition();
+
         _pauseItem = new WinForms.ToolStripMenuItem("Pause island") { CheckOnClick = false };
         _pauseItem.Click += (_, _) => OnPauseClicked();
 
@@ -46,6 +51,7 @@ public sealed class TrayIconService : IDisposable
 
         _menu = new WinForms.ContextMenuStrip();
         _menu.Items.Add(settingsItem);
+        _menu.Items.Add(resetItem);
         _menu.Items.Add(_pauseItem);
         _menu.Items.Add(new WinForms.ToolStripSeparator());
         _menu.Items.Add(quitItem);

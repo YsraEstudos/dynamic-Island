@@ -1,0 +1,38 @@
+GUARDION CONNECT — RELEASE DE 02/12/2026 COM CORREÇÃO DA PAUSA DO CONTROLE
+
+Atualização no NOTEWANESSA
+1. Feche o Guardion Connect antigo.
+2. Extraia todos os arquivos deste ZIP juntos em C:\GuardionConnect.
+   Se a pasta já existir, substitua os arquivos quando solicitado.
+3. Abra "1 - Abrir Guardion Connect.bat".
+   O pareamento salvo pertence ao usuário e deve continuar disponível.
+
+Requer .NET 10 Desktop Runtime na arquitetura do Windows.
+Download oficial: https://dotnet.microsoft.com/download/dotnet/10.0
+
+Conferência nos dois PCs
+- Na mesma rede, selecione o par salvo. Use Conectar para clipboard e controle.
+- Se o par não estiver salvo, abra a janela de pareamento no PC que recebe
+  o pedido e confira o código de seis dígitos nos dois lados.
+- Arquivos: autorize o envio no remetente e o recebimento no destinatário.
+  No destinatário, ligue também "Receber arquivos (Downloads)".
+  Escolha Pasta (ZIP) no botão Enviar arquivo. O ZIP chega em Downloads
+  com o nome e a estrutura da pasta. A build anterior pode recebê-lo.
+  O envio abre a própria conexão depois da seleção.
+- Clipboard: ligue "Clipboard do Connect" e autorize clipboard para o par
+  nas duas máquinas. Teste texto, HTML e uma imagem nas duas direções.
+- Controle: no destino, ligue "Aceitar controle remoto" e dê a autorização
+  ao par. No outro PC, clique em "Controlar o outro PC" e escolha
+  Esquerda ou Direita. Encoste o cursor na borda externa escolhida. Para sair, cruze a borda de retorno ou pressione Ctrl+Alt+Pause
+  ou Ctrl+Alt+Esc no computador que iniciou o controle.
+
+O bloqueador é instalado à parte pelo assistente de proteção.
+Este pacote passou por autotestes e testes locais. A conferência entre
+YSR-PC e NOTEWANESSA usa o mesmo pareamento e protocolo da build anterior.
+Atualize os dois PCs para usar a verificação de captura no destino e os
+atalhos de emergência no computador que inicia o controle.
+
+Quando o destino pausar o controle em tela cheia, o remetente mostra
+o motivo. Afaste o mouse da borda antes de tentar novamente. Uma janela
+com barra de título maximizada permite o controle normalmente.
+

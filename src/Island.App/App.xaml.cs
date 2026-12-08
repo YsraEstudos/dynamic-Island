@@ -474,6 +474,7 @@ public partial class App : System.Windows.Application
 
         _tray = new TrayIconService(
             openSettings: () => OpenSettings(holder, applier, monitors),
+            resetPosition: () => applier.Apply(IslandPlacement.WithoutCustomPosition(holder.Current)),
             setPaused: paused => coordinator.Post(new IslandEvent.PausedChanged(paused)),
             exit: RequestQuit);
 

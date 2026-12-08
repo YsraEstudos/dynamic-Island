@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Windows.Forms;
+using SysGuard.Connect;
 
 namespace SysGuard;
 
@@ -17,8 +18,12 @@ internal sealed class TrayApplication : ApplicationContext
     private readonly ToolStripMenuItem _changeItem;
     private readonly ToolStripMenuItem _uninstallItem;
     private readonly ToolStripMenuItem _repairItem;
+    private readonly ToolStripMenuItem _connectItem;
+    private readonly ToolStripMenuItem _devicesItem;
     private readonly WindowGuard _windowGuard;
     private readonly System.Windows.Forms.Timer _refreshTimer;
+    private DiscoveryPreviewForm? _connectForm;
+    private DevicesForm? _devicesForm;
     private int _refreshing;
     private bool _available;
     private bool _protected = true;
@@ -38,11 +43,15 @@ internal sealed class TrayApplication : ApplicationContext
         _changeItem = new ToolStripMenuItem("Alterar senha...");
         _uninstallItem = new ToolStripMenuItem("Desinstalar...");
         _repairItem = new ToolStripMenuItem("Reparar instalação (administrador)...") { Visible = false };
+        _connectItem = new ToolStripMenuItem("Guardion Connect (prévia)...");
+        _devicesItem = new ToolStripMenuItem("Guardion Connect — Dispositivos...");
 
         _toggleItem.Click += (_, _) => ToggleProtection();
         _changeItem.Click += (_, _) => ChangePassword();
         _uninstallItem.Click += (_, _) => Uninstall();
         _repairItem.Click += (_, _) => Repair();
+        _connectItem.Click += (_, _) => OpenConnectPreview();
+        _devicesItem.Click += (_, _) => OpenConnectDevices();
 
         _menu = new ContextMenuStrip();
         _menu.Items.Add(_statusItem);
@@ -52,6 +61,10 @@ internal sealed class TrayApplication : ApplicationContext
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(_uninstallItem);
         _menu.Items.Add(_repairItem);
+        // O Connect não depende de _available: fica visível mesmo com o serviço de proteção fora.
+        _menu.Items.Add(new ToolStripSeparator());
+        _menu.Items.Add(_devicesItem);
+        _menu.Items.Add(_connectItem);
         _menu.Opening += (_, _) => RefreshStatusAsync();
 
         _icon = TrayIconFactory.Create();
@@ -84,6 +97,10 @@ internal sealed class TrayApplication : ApplicationContext
         {
             _refreshTimer.Dispose();
             _windowGuard.Dispose();
+            _connectForm?.Dispose();
+            _connectForm = null;
+            _devicesForm?.Dispose();
+            _devicesForm = null;
             _notifyIcon.Visible = false;
             _notifyIcon.Dispose();
             _menu.Dispose();
@@ -282,6 +299,90 @@ internal sealed class TrayApplication : ApplicationContext
 
         if (code != InstallFlow.Canceled)
             MessageBox.Show("Não foi possível reparar a instalação.", AppInfo.AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+    }
+
+    /// <summary>
+    /// Abre a janela de Dispositivos do Guardion Connect (agente + pareamento). A identidade é carregada
+    /// sob demanda e descartada quando a janela fecha; nada disso passa pelo serviço de proteção.
+    /// </summary>
+    private void OpenConnectDevices()
+    {
+        try
+        {
+            ConnectLog.Init(ConnectPaths.LogPath);
+
+            if (_devicesForm is { IsDisposed: false })
+            {
+                _devicesForm.Activate();
+                return;
+            }
+
+            var store = new IdentityStore();
+            var identity = store.LoadOrCreate(out bool created, out var identityError);
+            if (identity is null)
+            {
+                MessageBox.Show(
+                    "Não foi possível obter a identidade do Guardion Connect.\n\n" + identityError,
+                    AppInfo.AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            if (created) ConnectLog.Info("Connect: identidade criada em " + store.Directory + ".");
+
+            var form = new DevicesForm(new ConnectSettings(), identity, new PeerStore());
+            form.FormClosed += (_, _) =>
+            {
+                _devicesForm = null;
+                identity.Dispose();
+                form.Dispose();
+            };
+            _devicesForm = form;
+            form.Show();
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Falha ao abrir a janela de Dispositivos do Guardion Connect.", ex);
+            MessageBox.Show(
+                "Não foi possível abrir a janela de Dispositivos.\n\n" + ex.Message,
+                AppInfo.AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    /// <summary>
+    /// Abre a prévia do Guardion Connect. Não passa por <see cref="PipeClient"/> nem por
+    /// <see cref="_available"/>: a descoberta é independente do estado da proteção e o item do menu
+    /// continua visível com o serviço fora. Nada da descoberta entra no timer de 5 s.
+    /// </summary>
+    private void OpenConnectPreview()
+    {
+        try
+        {
+            ConnectLog.Init(ConnectPaths.LogPath);
+
+            if (_connectForm is { IsDisposed: false })
+            {
+                _connectForm.Activate();
+                return;
+            }
+
+            var form = new DiscoveryPreviewForm(new ConnectSettings());
+            form.FormClosed += (_, _) =>
+            {
+                _connectForm = null;
+                form.Dispose();
+            };
+            _connectForm = form;
+            form.Show();
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Falha ao abrir a prévia do Guardion Connect.", ex);
+            MessageBox.Show(
+                "Não foi possível abrir a prévia do Guardion Connect.\n\n" + ex.Message,
+                AppInfo.AppName,
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
     }
 
     /// <summary>Trata "OK"/"OK PARTIAL"/"ERR ..." e mostra a mensagem adequada.</summary>

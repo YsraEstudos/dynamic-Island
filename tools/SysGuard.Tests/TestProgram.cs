@@ -37,7 +37,8 @@ internal static class TestProgram
                     try
                     {
                         object? instance = method.IsStatic ? null : Activator.CreateInstance(type);
-                        method.Invoke(instance, arguments);
+                        if (method.Invoke(instance, arguments) is Task task)
+                            task.GetAwaiter().GetResult();
                         passed++;
                         Console.WriteLine("PASS " + label);
                     }
