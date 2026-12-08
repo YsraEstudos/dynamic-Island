@@ -69,6 +69,32 @@ public sealed class FcmPhoneBlockNotifier : IPhoneBlockNotifier
     })
     { Timeout = TimeSpan.FromSeconds(15) };
 
+    /// <summary>
+    /// The Firebase project id of the FCM key file, or null when the file is missing or broken. It is the only field
+    /// the token-sync topic needs, and it is not secret inside the file (the private key stays protected); reading it
+    /// here keeps the token-sync listener independent from a send.
+    /// </summary>
+    public static string? ReadProjectId(string? keyPath = null)
+    {
+        string path = keyPath ?? DefaultKeyPath;
+        try
+        {
+            if (!File.Exists(path)) return null;
+            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(path, Encoding.UTF8));
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                   && doc.RootElement.TryGetProperty("project_id", out JsonElement project)
+                   && project.ValueKind == JsonValueKind.String
+                   && !string.IsNullOrWhiteSpace(project.GetString())
+                ? project.GetString()
+                : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
+
+
     public async Task<PhoneBlockOutcome> NotifyAsync(TimeSpan duration, string fcmToken, TimeSpan adultDuration = default,
         CancellationToken ct = default)
     {

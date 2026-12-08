@@ -157,6 +157,12 @@ public static class ServiceRegistration
             // Ack stream of the phone (ntfy topic derived from the FCM token). Only the real app confirms blocks with it.
             s.AddSingleton(sp => new PhoneBlockAckListener(PhoneBlockAckListener.CreateHttpClient(),
                 log: sp.GetService<ILogger<PhoneBlockAckListener>>()));
+            // Token sync: the phone publishes its (rotating) FCM token under a topic derived from the Firebase project
+            // id, so reinstalling the app no longer needs the token to be copied into the settings by hand.
+            s.AddSingleton(sp => new PhoneTokenSyncListener(
+                PhoneTokenSyncListener.CreateHttpClient(),
+                FcmPhoneBlockNotifier.ReadProjectId() ?? string.Empty,
+                log: sp.GetService<ILogger<PhoneTokenSyncListener>>()));
         }
 
         s.AddSingleton<SettingsApplier>();

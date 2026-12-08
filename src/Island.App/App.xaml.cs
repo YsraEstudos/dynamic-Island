@@ -58,6 +58,7 @@ public partial class App : System.Windows.Application
     private AngryLiveStateWriter? _liveState;
     private PomodoroContinuity? _pomodoroContinuity;
     private PhoneBlockAckListener? _ackListener;
+    private PhoneTokenSyncListener? _phoneTokenSync;
     private SettingsTamperWatch? _settingsTamperWatch;
     private readonly PhoneBlockTracker _phoneTracker = new();
     private string? _lastPhoneNotice;
@@ -242,6 +243,22 @@ public partial class App : System.Windows.Application
         var phone = sp.GetRequiredService<IPhoneBlockNotifier>();
         _ackListener = sp.GetService<PhoneBlockAckListener>();
         if (_ackListener is not null) _ackListener.AckReceived += OnPhoneAckReceived;
+
+        // The phone publishes its FCM token whenever the app starts (a reinstall always creates a new one). Applying it
+        // here is what keeps the block working without anyone copying the token into the settings again.
+        _phoneTokenSync = sp.GetService<PhoneTokenSyncListener>();
+        if (_phoneTokenSync is not null)
+        {
+            _phoneTokenSync.TokenReceived += token => Dispatcher.BeginInvoke(() =>
+            {
+                if (string.Equals(holder.Current.PhoneFcmToken, token, StringComparison.Ordinal)) return;
+                Log.Information("Phone FCM token synced from the device");
+                applier.Apply(holder.Current with { PhoneFcmToken = token });
+                _ackListener?.Start(token);
+            });
+            _phoneTokenSync.Start();
+        }
+
         bool wasActive = false;
         bool wasLocked = false;
         bool wasBreakRunning = false;
@@ -878,6 +895,7 @@ public partial class App : System.Windows.Application
         _liveState?.Dispose();
         _ackListener?.AckReceived -= OnPhoneAckReceived;
         _ackListener?.Dispose();
+        _phoneTokenSync?.Dispose();
         _settingsTamperWatch?.Dispose();
         _hotkey?.Dispose();
         _quickNotesHotkey?.Dispose();
