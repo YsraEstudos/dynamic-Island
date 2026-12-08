@@ -46,8 +46,8 @@ internal static class AppInfo
     public static string ServiceRegistryPathFor(string serviceName) =>
         $@"SYSTEM\CurrentControlSet\Services\{serviceName}";
 
-    /// <summary>Caminho do executável instalado (o exe se copia para cá na instalação).</summary>
-    public static string InstalledExePath => Path.Combine(ProgramDataDirectory, AppName + ".exe");
+    /// <summary>Caminho do executável de serviço instalado (o exe fundido se copia para cá na instalação; é daqui que o SCM roda --service/--watchdog-service).</summary>
+    public static string InstalledExePath => Path.Combine(ProgramDataDirectory, "DynamicIsland.exe");
 
     /// <summary>Pasta de dados, acessível somente a SYSTEM e Administradores.</summary>
     public static string ProgramDataDirectory =>

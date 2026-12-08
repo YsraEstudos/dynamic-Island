@@ -1,16 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <AssemblyName>SysGuard</AssemblyName>
     <RootNamespace>SysGuard</RootNamespace>
-    <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.1.4</Version>
     <AssemblyTitle>SysGuard</AssemblyTitle>
     <Product>SysGuard</Product>
     <Description>System protection service.</Description>
@@ -25,6 +22,7 @@
   <ItemGroup>
     <EmbeddedResource Include="blocklist-source.txt" LogicalName="SysGuard.Resources.blocklist.txt" Condition="Exists('blocklist-source.txt')" />
     <InternalsVisibleTo Include="SysGuard.Tests" />
+    <InternalsVisibleTo Include="DynamicIsland" />
   </ItemGroup>
 
 </Project>

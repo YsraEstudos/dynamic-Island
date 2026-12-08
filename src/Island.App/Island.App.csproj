@@ -12,6 +12,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Island.Core\Island.Core.csproj" />
     <ProjectReference Include="..\Island.Windows\Island.Windows.csproj" />
+    <ProjectReference Include="..\SysGuard\SysGuard.csproj" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.0" />
     <PackageReference Include="Microsoft.Extensions.Logging" Version="10.0.0" />

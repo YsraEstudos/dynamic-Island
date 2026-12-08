@@ -46,6 +46,7 @@ public partial class App : System.Windows.Application
     private PomodoroTransitionWindow? _pomodoroTransitionWindow;
     private SettingsWindow? _settingsWindow;
     private TrayIconService? _tray;
+    private SysGuardHost? _sysGuard;
     private DispatcherTimer? _demoTimer;
     private GlobalHotkey? _hotkey;
     private QuickNotesHotkeyController? _quickNotesHotkey;
@@ -72,6 +73,13 @@ public partial class App : System.Windows.Application
         if (GuardianHost.IsGuardianInvocation(e.Args))
         {
             Environment.Exit(GuardianHost.Run(e.Args));
+            return;
+        }
+
+        // Fusão com o SysGuard: os modos de serviço/Connect/setup rodam no mesmo exe, sem janela da ilha.
+        if (SysGuard.SysGuardEntry.HasMode(e.Args))
+        {
+            Environment.Exit(SysGuard.SysGuardEntry.Run(e.Args));
             return;
         }
 
@@ -472,11 +480,22 @@ public partial class App : System.Windows.Application
         if (!demo) sp.GetRequiredService<CaptureHotkeys>().Start();
         if (demo && soak is null && !smoke) StartDemo(sp);
 
+        _sysGuard = new SysGuardHost(coordinator, enabled: !demo);
         _tray = new TrayIconService(
             openSettings: () => OpenSettings(holder, applier, monitors),
             resetPosition: () => applier.Apply(IslandPlacement.WithoutCustomPosition(holder.Current)),
             setPaused: paused => coordinator.Post(new IslandEvent.PausedChanged(paused)),
-            exit: RequestQuit);
+            exit: RequestQuit,
+            openConnectDevices: () => _sysGuard?.OpenDevices(),
+            openConnectPreview: () => _sysGuard?.OpenPreview(),
+            openConnectDoctor: () => _sysGuard?.OpenDoctor(),
+            toggleProtection: () => _sysGuard?.ToggleProtection(),
+            changePassword: () => _sysGuard?.ChangePassword(),
+            uninstallProtection: () => _sysGuard?.UninstallProtection(),
+            repairProtection: () => _sysGuard?.RepairProtection(),
+            protectionMenuOpening: () => _sysGuard?.RefreshProtectionStatus());
+        _sysGuard.AttachTray(_tray);
+        _ = _sysGuard.StartAsync();
 
         SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
         SystemEvents.SessionSwitch += OnSessionSwitch;
@@ -920,6 +939,7 @@ public partial class App : System.Windows.Application
         _settingsTamperWatch?.Dispose();
         _hotkey?.Dispose();
         _quickNotesHotkey?.Dispose();
+        _sysGuard?.Dispose();
         _tray?.Dispose();
         _quickNotesWindowManager?.CloseForShutdown();
         _settingsWindow?.CloseForShutdown();

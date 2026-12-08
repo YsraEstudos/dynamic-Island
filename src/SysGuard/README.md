@@ -320,16 +320,16 @@ automática. Não ative em rede pública.
 
 Projetos em `tools/` (fora da solução do Dynamic Island, de propósito):
 
-- `tools/SysGuard/` — app (WinForms mínimo + dois hosts de serviço + P/Invoke).
-- `tools/SysGuard.Tests/` — testes unitários; roda com `dotnet test` fora do sandbox, ou
-  `dotnet run --project tools/SysGuard.Tests` (runner próprio para ambientes restritos).
+- `src/SysGuard/` — app (WinForms mínimo + dois hosts de serviço + P/Invoke).
+- `src/SysGuard.Tests/` — testes unitários; roda com `dotnet test` fora do sandbox, ou
+  `dotnet run --project src/SysGuard.Tests` (runner próprio para ambientes restritos).
 
 Publicar o exe:
 
 ```powershell
-pwsh -NoProfile -File tools/SysGuard/build.ps1
+pwsh -NoProfile -File src/SysGuard/build.ps1
 # ambiente sem internet/SSL, usando o cache local do NuGet:
-pwsh -NoProfile -File tools/SysGuard/build.ps1 -Offline
+pwsh -NoProfile -File src/SysGuard/build.ps1 -Offline
 ```
 
 O script roda os testes, publica `win-x64` self-contained single-file, roda o selftest do exe e
@@ -348,7 +348,7 @@ recusados** e que **parar o serviço principal (`sc stop`) não desliga a prote�
 e desinstala no final:
 
 ```powershell
-pwsh -NoProfile -File tools/SysGuard/verify-install.ps1 -Password "teste-123456"
+pwsh -NoProfile -File src/SysGuard/verify-install.ps1 -Password "teste-123456"
 ```
 
 Ele mexe de verdade no Windows da máquina onde roda (é o teste de instalação). Em caso de falha no

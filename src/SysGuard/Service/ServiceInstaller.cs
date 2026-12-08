@@ -264,8 +264,11 @@ internal static class ServiceInstaller
 
     public static void WriteRunKey()
     {
+        // Fusão: quem sobe no logon é a UI do Dynamic Island (o exe em execução neste setup elevado),
+        // não a cópia de serviço em ProgramData. A bandeja é a da ilha, já com o Connect mesclado.
+        string uiExe = Environment.ProcessPath ?? AppInfo.InstalledExePath;
         using var key = Registry.LocalMachine.CreateSubKey(AppInfo.RunKeyPath, writable: true);
-        key?.SetValue(AppInfo.RunValueName, $"\"{AppInfo.InstalledExePath}\" --tray");
+        key?.SetValue(AppInfo.RunValueName, $"\"{uiExe}\"");
         Log.Info("Início automático registrado.");
     }
 

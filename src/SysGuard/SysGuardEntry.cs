@@ -3,12 +3,20 @@ using SysGuard.Connect;
 
 namespace SysGuard;
 
-internal static class Program
+internal static class SysGuardEntry
 {
-    private const string TrayMutexName = @"Local\SysGuard.Tray";
+    /// <summary>Flags que ligam um modo próprio do SysGuard (serviço, Connect, setup...). O hospedeiro chama <see cref="Run"/> quando qualquer um deles está presente; sem flag, o processo sobe como Dynamic Island normal.</summary>
+    private static readonly string[] ModeFlags =
+    [
+        "--service", "--watchdog-service", "--connect-doctor", "--connect-preview", "--connect-agent",
+        "--send", "--selftest", "--pipetest", "--setup", "--force-uninstall", "--status", "--uninstall",
+    ];
 
-    [STAThread]
-    private static int Main(string[] args)
+    /// <summary>True quando os argumentos pedem um modo do SysGuard em vez da ilha.</summary>
+    internal static bool HasMode(string[] args) =>
+        ModeFlags.Any(flag => HasFlag(args, flag));
+
+    internal static int Run(string[] args)
     {
         bool isService = HasFlag(args, "--service");
         bool isWatchdog = HasFlag(args, "--watchdog-service");
@@ -37,10 +45,10 @@ internal static class Program
             if (isWatchdog) return WatchdogHost.Run();
             if (isService) return ServiceHost.Run();
 
-            ApplicationConfiguration.Initialize();
+            // Sem ApplicationConfiguration.Initialize(): esta biblioteca é hospedada pelo Dynamic Island
+            // (WPF já inicializa DPI/pump) e o gerador do WinForms só roda em projeto WinExe.
 
-            // Guardion Connect (Fase 0/1): fluxo próprio, depois de ApplicationConfiguration.Initialize()
-            // para ter DPI e message pump, e antes dos demais modos — `--connect-preview --selftest` é o
+            // Guardion Connect (Fase 0/1): fluxo próprio, antes dos demais modos — `--connect-preview --selftest` é o
             // selftest do Connect, não o selftest geral. Não chama PipeClient nem GuardEngine e não
             // depende de a proteção estar instalada.
             // Diagnóstico do Connect: relatório de portas, identidade, pares e opções, sem abrir a ilha.
@@ -58,7 +66,7 @@ internal static class Program
             if (HasFlag(args, "--status")) return RunStatus(silent: HasFlag(args, "--silent"));
             if (HasFlag(args, "--uninstall")) return RunUninstall(args, silent: HasFlag(args, "--silent"));
 
-            return RunTray(skipInstallCheck: HasFlag(args, "--tray-standalone"));
+            return 2; // Sem flag de modo: quem chama é o hospedeiro (a ilha), que nem devia ter entrado aqui.
         }
         catch (Exception ex)
         {
@@ -83,112 +91,8 @@ internal static class Program
         }
     }
 
-    private static int RunTray(bool skipInstallCheck)
-    {
-        // Instalação/atualização acontece antes do mutex da bandeja: assim, rodar um exe novo com a
-        // versão antiga já em execução ainda oferece a atualização (o mutex só evita duas bandejas).
-        if (!skipInstallCheck)
-        {
-            if (!ScService.IsInstalled())
-            {
-                int code = InstallFlow.RunSetupElevated(repair: false);
-                if (code != 0)
-                {
-                    if (code == InstallFlow.Canceled)
-                        MessageBox.Show(
-                            "A proteção não foi ativada.",
-                            AppInfo.AppName,
-                            MessageBoxButtons.OK,
-                            MessageBoxIcon.Information);
-                    return 0;
-                }
-            }
-            else if (!ScService.IsInstalled(AppInfo.WatchdogServiceName))
-            {
-                // Instalação antiga (ou gêmeo removido): repara para instalar o vigia que reinicia o serviço.
-                var installWatchdog = MessageBox.Show(
-                    "O serviço de proteção está sem o vigia que o reinicia sozinho. Reparar a instalação com esta versão? A senha é mantida.",
-                    AppInfo.AppName,
-                    MessageBoxButtons.YesNo,
-                    MessageBoxIcon.Warning);
-                if (installWatchdog == DialogResult.Yes)
-                {
-                    int code = InstallFlow.RunSetupElevated(repair: true);
-                    if (code != 0)
-                    {
-                        if (code != InstallFlow.Canceled)
-                            MessageBox.Show(
-                                "Não foi possível reparar a instalação.",
-                                AppInfo.AppName,
-                                MessageBoxButtons.OK,
-                                MessageBoxIcon.Error);
-                        return 0;
-                    }
-                }
-            }
-            else if (!WaitForService(TimeSpan.FromSeconds(20)))
-            {
-                var repair = MessageBox.Show(
-                    "O serviço de proteção não está respondendo. Reparar a instalação com esta versão? A senha é mantida.",
-                    AppInfo.AppName,
-                    MessageBoxButtons.YesNo,
-                    MessageBoxIcon.Warning);
-                if (repair == DialogResult.Yes)
-                {
-                    int code = InstallFlow.RunSetupElevated(repair: true);
-                    if (code != 0)
-                    {
-                        if (code != InstallFlow.Canceled)
-                            MessageBox.Show(
-                                "Não foi possível reparar a instalação.",
-                                AppInfo.AppName,
-                                MessageBoxButtons.OK,
-                                MessageBoxIcon.Error);
-                        return 0;
-                    }
-                }
-            }
-            else if (BinaryDiffersFromInstalled())
-            {
-                var update = MessageBox.Show(
-                    "Já existe uma instalação do SysGuard neste computador. Atualizar/reparar com esta versão? A senha é mantida.",
-                    AppInfo.AppName,
-                    MessageBoxButtons.YesNo,
-                    MessageBoxIcon.Question);
-                if (update == DialogResult.Yes)
-                {
-                    int code = InstallFlow.RunSetupElevated(repair: true);
-                    if (code != 0)
-                    {
-                        if (code != InstallFlow.Canceled)
-                            MessageBox.Show(
-                                "Não foi possível atualizar a instalação.",
-                                AppInfo.AppName,
-                                MessageBoxButtons.OK,
-                                MessageBoxIcon.Error);
-                        return 0;
-                    }
-
-                    MessageBox.Show(
-                        "Atualização concluída; a senha foi mantida. Reinicie o computador para concluir a troca.",
-                        AppInfo.AppName,
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Information);
-                    return 0;
-                }
-            }
-        }
-
-        using var mutex = new Mutex(initiallyOwned: true, TrayMutexName, out bool created);
-        if (!created) return 0;
-
-        using var application = new TrayApplication();
-        Application.Run(application);
-        return 0;
-    }
-
     /// <summary>True quando este exe (rodando de outro caminho) é diferente do exe instalado.</summary>
-    private static bool BinaryDiffersFromInstalled()
+    internal static bool BinaryDiffersFromInstalled()
     {
         try
         {
@@ -207,7 +111,7 @@ internal static class Program
         }
     }
 
-    private static bool SameContent(string first, string second)
+    internal static bool SameContent(string first, string second)
     {
         var firstInfo = new FileInfo(first);
         var secondInfo = new FileInfo(second);
@@ -299,7 +203,7 @@ internal static class Program
     }
 
     /// <summary>Espera o serviço responder ao PING (no logon ele pode estar começando).</summary>
-    private static bool WaitForService(TimeSpan timeout)
+    internal static bool WaitForService(TimeSpan timeout)
     {
         var deadline = DateTimeOffset.UtcNow + timeout;
         while (DateTimeOffset.UtcNow < deadline)

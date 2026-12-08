@@ -7,7 +7,9 @@ using WinForms = System.Windows.Forms;
 namespace Island.App.Shell;
 
 /// <summary>
-/// Notification-area icon with a context menu (Settings, Reset position, Pause island, Quit).
+/// Notification-area icon with a context menu (Settings, Reset position, Pause island, SysGuard protection and
+/// Guardion Connect actions, Quit). One tray for the fused app: the SysGuard items are the old SysGuard tray's,
+/// hosted by <see cref="SysGuardHost"/> in this same process.
 /// Must be created and disposed on the UI thread.
 /// </summary>
 public sealed class TrayIconService : IDisposable
@@ -21,17 +23,27 @@ public sealed class TrayIconService : IDisposable
     private readonly WinForms.NotifyIcon _notifyIcon;
     private readonly WinForms.ContextMenuStrip _menu;
     private readonly WinForms.ToolStripMenuItem _pauseItem;
+    private readonly WinForms.ToolStripMenuItem _protectionStatusItem;
+    private readonly WinForms.ToolStripMenuItem _toggleProtectionItem;
+    private readonly WinForms.ToolStripMenuItem _changePasswordItem;
+    private readonly WinForms.ToolStripMenuItem _uninstallProtectionItem;
+    private readonly WinForms.ToolStripMenuItem _repairProtectionItem;
+    private readonly Action? _protectionMenuOpening;
     private readonly Drawing.Icon _icon;
     private readonly IntPtr _iconHandle;
     private bool _isPaused;
     private bool _disposed;
 
-    public TrayIconService(Action openSettings, Action resetPosition, Action<bool> setPaused, Action exit)
+    public TrayIconService(Action openSettings, Action resetPosition, Action<bool> setPaused, Action exit,
+        Action? openConnectDevices = null, Action? openConnectPreview = null, Action? openConnectDoctor = null,
+        Action? toggleProtection = null, Action? changePassword = null, Action? uninstallProtection = null,
+        Action? repairProtection = null, Action? protectionMenuOpening = null)
     {
         _openSettings = openSettings ?? throw new ArgumentNullException(nameof(openSettings));
         _resetPosition = resetPosition ?? throw new ArgumentNullException(nameof(resetPosition));
         _setPaused = setPaused ?? throw new ArgumentNullException(nameof(setPaused));
         _exit = exit ?? throw new ArgumentNullException(nameof(exit));
+        _protectionMenuOpening = protectionMenuOpening;
 
         // Icon: GDI handle owned by us; Icon.FromHandle does not own it, so DestroyIcon runs in Dispose.
         _iconHandle = CreateIconHandle();
@@ -49,12 +61,41 @@ public sealed class TrayIconService : IDisposable
         var quitItem = new WinForms.ToolStripMenuItem("Quit");
         quitItem.Click += (_, _) => _exit();
 
+        // SysGuard side of the fusion: protection status/actions and Guardion Connect, in this same tray.
+        _protectionStatusItem = new WinForms.ToolStripMenuItem("Proteção do SysGuard: verificando...") { Enabled = false };
+        _toggleProtectionItem = new WinForms.ToolStripMenuItem("Desativar proteção do SysGuard...") { Visible = false };
+        _toggleProtectionItem.Click += (_, _) => toggleProtection?.Invoke();
+        _changePasswordItem = new WinForms.ToolStripMenuItem("Alterar senha do SysGuard...") { Visible = false };
+        _changePasswordItem.Click += (_, _) => changePassword?.Invoke();
+        _uninstallProtectionItem = new WinForms.ToolStripMenuItem("Desinstalar proteção do SysGuard...") { Visible = false };
+        _uninstallProtectionItem.Click += (_, _) => uninstallProtection?.Invoke();
+        _repairProtectionItem = new WinForms.ToolStripMenuItem("Reparar instalação do SysGuard (administrador)...") { Visible = false };
+        _repairProtectionItem.Click += (_, _) => repairProtection?.Invoke();
+
+        var devicesItem = new WinForms.ToolStripMenuItem("Guardion Connect — Dispositivos...");
+        devicesItem.Click += (_, _) => openConnectDevices?.Invoke();
+        var previewItem = new WinForms.ToolStripMenuItem("Guardion Connect (prévia)...");
+        previewItem.Click += (_, _) => openConnectPreview?.Invoke();
+        var doctorItem = new WinForms.ToolStripMenuItem("Diagnóstico do Connect...");
+        doctorItem.Click += (_, _) => openConnectDoctor?.Invoke();
+
         _menu = new WinForms.ContextMenuStrip();
         _menu.Items.Add(settingsItem);
         _menu.Items.Add(resetItem);
         _menu.Items.Add(_pauseItem);
         _menu.Items.Add(new WinForms.ToolStripSeparator());
+        _menu.Items.Add(_protectionStatusItem);
+        _menu.Items.Add(_toggleProtectionItem);
+        _menu.Items.Add(_changePasswordItem);
+        _menu.Items.Add(_uninstallProtectionItem);
+        _menu.Items.Add(_repairProtectionItem);
+        _menu.Items.Add(new WinForms.ToolStripSeparator());
+        _menu.Items.Add(devicesItem);
+        _menu.Items.Add(previewItem);
+        _menu.Items.Add(doctorItem);
+        _menu.Items.Add(new WinForms.ToolStripSeparator());
         _menu.Items.Add(quitItem);
+        _menu.Opening += (_, _) => _protectionMenuOpening?.Invoke();
 
         _notifyIcon = new WinForms.NotifyIcon
         {
@@ -118,6 +159,32 @@ public sealed class TrayIconService : IDisposable
         {
             DestroyIcon(_iconHandle);
         }
+    }
+
+    /// <summary>Updates the SysGuard protection status line. Must run on the UI thread.</summary>
+    public void SetProtectionStatus(string text)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _protectionStatusItem.Text = text;
+    }
+
+    /// <summary>Shows/hides the SysGuard protection actions to match service availability. Must run on the UI thread.</summary>
+    public void SetProtectionActions(string toggleText, bool available)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _toggleProtectionItem.Text = toggleText;
+        _toggleProtectionItem.Visible = available;
+        _changePasswordItem.Visible = available;
+        _uninstallProtectionItem.Visible = available;
+        _repairProtectionItem.Visible = !available;
     }
 
     private void OnPauseClicked()
