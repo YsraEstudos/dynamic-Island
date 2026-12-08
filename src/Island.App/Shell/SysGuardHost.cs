@@ -125,7 +125,7 @@ public sealed class SysGuardHost : IDisposable
                         Notify("SysGuard", "Instalação reparada.");
                 }
             }
-            else if (SysGuardEntry.BinaryDiffersFromInstalled())
+            else if (SysGuardEntry.BinaryDiffersFromInstalled() || !ServiceImageIsCurrent())
             {
                 if (WpfMessageBox.Show(
                         "Já existe uma instalação do SysGuard neste computador. Atualizar/reparar com esta versão? A senha é mantida.",
@@ -142,6 +142,28 @@ public sealed class SysGuardHost : IDisposable
         catch (Exception ex)
         {
             Serilog.Log.Error(ex, "SysGuard protection install check failed");
+        }
+    }
+
+    /// <summary>
+    /// True when the protection service already runs from the fused copy in ProgramData. Installations from
+    /// the standalone SysGuard era still point at the old SysGuard.exe there; those count as "needs repair"
+    /// so the first fused launch migrates the service image to DynamicIsland.exe. Unreadable registry means
+    /// "don't insist" — never prompt-loop over a check that cannot be confirmed.
+    /// </summary>
+    private static bool ServiceImageIsCurrent()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(AppInfo.ServiceRegistryPath);
+            var imagePath = key?.GetValue("ImagePath") as string;
+            return string.IsNullOrEmpty(imagePath)
+                || imagePath.Contains(AppInfo.InstalledExePath, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "SysGuard: não foi possível ler a imagem do serviço");
+            return true;
         }
     }
 
