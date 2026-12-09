@@ -823,7 +823,14 @@ internal sealed class ConnectAgent : IDisposable
             using var sinkLifetime = sink as IDisposable;
             using var receiver = new InputReceiver(channel, sink);
             var result = await receiver.RunAcceptedAsync(epoch, x, y, CanControl, token).ConfigureAwait(false);
-            if (!result.Ok) throw new IOException(result.Error);
+            if (!result.Ok)
+            {
+                // Avisa o controlador para soltar o mouse local na hora. Sem isto, a sessão morre
+                // em silêncio aqui (pausa/revogação) e o emissor pode seguir suprimindo o ponteiro
+                // local enquanto o heartbeat de transporte responde — mouse preso até o canal cair.
+                await TrySendAsync(channel, ConnectKinds.ReleaseAll, InputProtocol.BuildReleaseAll(), token).ConfigureAwait(false);
+                throw new IOException(result.Error);
+            }
             return epoch;
         }
         finally

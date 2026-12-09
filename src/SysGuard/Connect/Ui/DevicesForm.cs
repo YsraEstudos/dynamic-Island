@@ -667,7 +667,7 @@ internal sealed class DevicesForm : Form
                 }
 
                 _inputChannel = channel;
-                _inputCoordinator = new InputCoordinator(channel, DisplayLayout.Enumerate(), options, anchorPointer: SetCursorPos);
+                _inputCoordinator = new InputCoordinator(channel, DisplayLayout.Enumerate(), options, anchorPointer: SetCursorPos, isPaused: () => _agent.IsPaused);
                 _inputCoordinator.Start();
                 ConnectLog.Info("Connect: canal de controle pronto para '" + peerName + "'.");
                 if (!_busy)

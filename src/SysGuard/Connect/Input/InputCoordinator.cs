@@ -60,6 +60,7 @@ internal sealed class InputCoordinator : IDisposable
     private readonly Func<long> _nowMs;
     private readonly bool _dryRun;
     private readonly Func<int, int, bool>? _anchorPointer;
+    private readonly Func<bool>? _isPaused;
     private const int MaxPendingCommands = 128;
     private const int MaxMoveAgeMs = 75;
     private static readonly TimeSpan WriteTimeout = TimeSpan.FromMilliseconds(500);
@@ -92,7 +93,8 @@ internal sealed class InputCoordinator : IDisposable
         CaptureOptions? options = null,
         Func<long>? nowMs = null,
         bool dryRun = false,
-        Func<int, int, bool>? anchorPointer = null)
+        Func<int, int, bool>? anchorPointer = null,
+        Func<bool>? isPaused = null)
     {
         _transport = transport ?? throw new ArgumentNullException(nameof(transport));
         _layout = layout ?? throw new ArgumentNullException(nameof(layout));
@@ -101,6 +103,7 @@ internal sealed class InputCoordinator : IDisposable
         _nowMs = nowMs ?? (() => Environment.TickCount64);
         _dryRun = dryRun;
         _anchorPointer = anchorPointer;
+        _isPaused = isPaused;
         _lastPulseQueued = _nowMs();
     }
 
@@ -267,15 +270,27 @@ internal sealed class InputCoordinator : IDisposable
         lock (_outboundGate)
         {
             long now = _nowMs();
-            var action = _capture.Tick(now);
-            if (action == CaptureAction.ReleaseAll)
-                release = RequestRelease(_capture.LastReleaseReason ?? "tempo");
-            else if (_capture.Options.RemoteEdge != ScreenEdge.None && !_disconnected && !_closed
-                && now - _lastPulseQueued >= 1000 && Interlocked.CompareExchange(ref _pulsePending, 1, 0) == 0)
+            if (_capture.IsSuppressing && _isPaused?.Invoke() == true)
             {
-                _lastPulseQueued = now;
-                _pulseDue = true;
-                _wake.Writer.TryWrite(true);
+                // Tela cheia neste PC no meio da sessão: devolve o controle na hora. Sem isto, se o
+                // gancho parar de entregar movimento (input bruto de jogo/vídeo em tela cheia), o
+                // ponteiro local fica suprimido para sempre — o heartbeat do canal continuaria
+                // respondendo e nada mais liberaria o mouse deste lado.
+                ConnectLog.Info("Connect: controle devolvido — tela cheia neste PC pausou o Connect.");
+                release = RequestRelease("tela cheia neste PC");
+            }
+            else
+            {
+                var action = _capture.Tick(now);
+                if (action == CaptureAction.ReleaseAll)
+                    release = RequestRelease(_capture.LastReleaseReason ?? "tempo");
+                else if (_capture.Options.RemoteEdge != ScreenEdge.None && !_disconnected && !_closed
+                    && now - _lastPulseQueued >= 1000 && Interlocked.CompareExchange(ref _pulsePending, 1, 0) == 0)
+                {
+                    _lastPulseQueued = now;
+                    _pulseDue = true;
+                    _wake.Writer.TryWrite(true);
+                }
             }
         }
         if (release is not null) await release.WaitAsync(token).ConfigureAwait(false);

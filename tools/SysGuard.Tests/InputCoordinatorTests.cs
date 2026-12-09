@@ -15,7 +15,7 @@ public sealed class InputCoordinatorTests
         public long Now { get; set; } = 1_000;
 
         public Rig(Func<int, bool>? epochAllowed = null, bool dryRun = false,
-            Func<IPeerTransport, IPeerTransport>? wrap = null)
+            Func<IPeerTransport, IPeerTransport>? wrap = null, Func<bool>? paused = null)
         {
             var primary = new DisplayInfo("A", new PixelRect(0, 0, 1920, 1080), new PixelRect(0, 0, 1920, 1040), true, 96);
             var secondary = new DisplayInfo("B", new PixelRect(1920, 0, 3840, 1080), new PixelRect(1920, 0, 3840, 1040), false, 96);
@@ -27,7 +27,7 @@ public sealed class InputCoordinatorTests
             Receiver = new InputReceiver(receiveSide, Sink, epochAllowed);
             ReceiverRun = Receiver.RunAsync(CancellationToken.None);
 
-            Coordinator = new InputCoordinator(wrap?.Invoke(sendSide) ?? sendSide, Layout, nowMs: () => Now, dryRun: dryRun);
+            Coordinator = new InputCoordinator(wrap?.Invoke(sendSide) ?? sendSide, Layout, nowMs: () => Now, dryRun: dryRun, isPaused: paused);
             Coordinator.Start();
         }
 
@@ -298,5 +298,20 @@ public sealed class InputCoordinatorTests
         Thread.Sleep(100);
         Assert.Equal(CaptureState.Local, rig.Coordinator.State);
         Assert.Empty(rig.Sink.Events);
+    }
+
+    [Fact]
+    public void Fullscreen_pause_on_this_side_releases_local_control()
+    {
+        bool paused = false;
+        using var rig = new Rig(paused: () => paused);
+        Assert.False(rig.Coordinator.OnMouse(Move(1919, 540)));
+        Assert.True(SpinWait.SpinUntil(() => rig.Coordinator.IsSuppressing, TimeSpan.FromSeconds(5)));
+
+        paused = true;   // tela cheia neste PC no meio da sessão (vídeo/jogo): devolve o mouse local
+        rig.Coordinator.TickAsync(CancellationToken.None).GetAwaiter().GetResult();
+
+        Assert.False(rig.Coordinator.IsSuppressing);
+        Assert.True(SpinWait.SpinUntil(() => rig.Sink.ReleaseAllCount >= 1, TimeSpan.FromSeconds(5)));
     }
 }
