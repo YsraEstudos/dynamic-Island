@@ -501,7 +501,7 @@ public sealed class SysGuardHost : IDisposable
         {
             var password = PasswordDialog.AskPassword(null, AppInfo.AppName, "Digite a senha para desativar a proteção:");
             if (password is null) return;
-            response = await Task.Run(() => PipeClient.SendEncoded("UNLOCK", 8000, password));
+            response = await Task.Run(() => PipeClient.SendEncoded("UNLOCK", 180000, password));
             HandleResponse(response, "Proteção desativada.",
                 "Proteção desativada, mas parte das configurações não pôde ser restaurada. Reinicie o computador.");
         }
@@ -553,7 +553,7 @@ public sealed class SysGuardHost : IDisposable
         var password = PasswordDialog.AskPassword(null, AppInfo.AppName, "Digite a senha para desinstalar:");
         if (password is null) return;
 
-        string response = await Task.Run(() => PipeClient.SendEncoded("UNINSTALL", 8000, password));
+        string response = await Task.Run(() => PipeClient.SendEncoded("UNINSTALL", 180000, password));
         if (response != "OK")
         {
             HandleResponse(response, null);

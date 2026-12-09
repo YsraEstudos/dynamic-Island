@@ -14,6 +14,7 @@ namespace SysGuard;
 internal sealed class PipeServer : IDisposable
 {
     private const int ReadTimeoutMs = 10_000;
+    private const int WriteTimeoutMs = 30_000;
     private const int BufferSize = 4096;
     private const int MaxInstances = 4;
 
@@ -71,8 +72,14 @@ internal sealed class PipeServer : IDisposable
                 if (status == BoundedLineStatus.EndOfStream) continue;
 
                 string response = SafeHandle(request);
-                await writer.WriteLineAsync(response.AsMemory(), timeout.Token).ConfigureAwait(false);
-                await writer.FlushAsync(timeout.Token).ConfigureAwait(false);
+
+                // A escrita não reutiliza o token da leitura: o handler pode demorar muito mais
+                // que ReadTimeoutMs (ex.: restauração do hosts repetindo até a trava soltar), e um
+                // token já cancelado silenciaria a resposta mesmo com o cliente ainda esperando.
+                using var writeTimeout = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+                writeTimeout.CancelAfter(WriteTimeoutMs);
+                await writer.WriteLineAsync(response.AsMemory(), writeTimeout.Token).ConfigureAwait(false);
+                await writer.FlushAsync(writeTimeout.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {

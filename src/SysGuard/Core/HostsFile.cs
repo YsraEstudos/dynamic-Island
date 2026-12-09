@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Text;
+using System.Threading;
 
 namespace SysGuard;
 
@@ -88,8 +90,10 @@ internal static class HostsFile
         File.WriteAllBytes(backupPath, bytes);
     }
 
-    /// <summary>Aplica o bloco de bloqueio. Devolve false (e não lança) em erro de I/O.</summary>
-    public static bool TryApply(string hostsPath, string backupPath, IReadOnlyList<string> sectionLines, out string? error)
+    /// <summary>Aplica o bloco de bloqueio. Devolve false (e não lança) em erro de I/O.
+    /// Travas transitórias (antivírus/DNS segurando o arquivo) são repetidas até o orçamento
+    /// de repetição; o padrão é curto porque a reaplicação periódica do serviço tenta de novo.</summary>
+    public static bool TryApply(string hostsPath, string backupPath, IReadOnlyList<string> sectionLines, out string? error, TimeSpan? retryBudget = null)
     {
         error = null;
         try
@@ -99,7 +103,7 @@ internal static class HostsFile
                 ? File.ReadAllText(backupPath, Encoding.UTF8)
                 : string.Empty;
             var content = Compose(original, sectionLines);
-            WritePreservingAttributes(hostsPath, Encoding.UTF8.GetBytes(content));
+            WritePreservingAttributes(hostsPath, Encoding.UTF8.GetBytes(content), retryBudget ?? TimeSpan.FromSeconds(15));
             return true;
         }
         catch (Exception ex)
@@ -110,22 +114,24 @@ internal static class HostsFile
         }
     }
 
-    /// <summary>Volta o hosts ao original guardado (ou só remove o bloco, se o backup sumiu).</summary>
-    public static bool TryRestore(string hostsPath, string backupPath, out string? error)
+    /// <summary>Volta o hosts ao original guardado (ou só remove o bloco, se o backup sumiu).
+    /// O orçamento de repetição padrão é longo: este é o caminho do desbloqueio/desinstalação,
+    /// onde o usuário está esperando e uma trava transitória não pode abortar a operação.</summary>
+    public static bool TryRestore(string hostsPath, string backupPath, out string? error, TimeSpan? retryBudget = null)
     {
         error = null;
         try
         {
             if (File.Exists(backupPath))
             {
-                WritePreservingAttributes(hostsPath, File.ReadAllBytes(backupPath));
+                WritePreservingAttributes(hostsPath, File.ReadAllBytes(backupPath), retryBudget ?? TimeSpan.FromSeconds(120));
                 return true;
             }
 
             if (!File.Exists(hostsPath)) return true;
             var content = File.ReadAllText(hostsPath, Encoding.UTF8);
             if (!HasSection(content)) return true;
-            WritePreservingAttributes(hostsPath, Encoding.UTF8.GetBytes(StripSection(content)));
+            WritePreservingAttributes(hostsPath, Encoding.UTF8.GetBytes(StripSection(content)), retryBudget ?? TimeSpan.FromSeconds(120));
             return true;
         }
         catch (Exception ex)
@@ -137,11 +143,16 @@ internal static class HostsFile
     }
 
     /// <summary>
-    /// Grava preservando atributos. Tenta troca atômica (temp + move), que é o caminho normal; se o
-    /// rename for negado — antivírus/CFA segurando o arquivo, por exemplo — reescreve **no lugar**, que
-    /// só precisa de permissão de escrita no arquivo. O hosts é pequeno; reescrever não perde nada.
+    /// Grava preservando atributos, repetindo enquanto outro processo segurar o arquivo.
+    /// Cada tentativa usa a troca atômica (temp + move), que é o caminho normal; se o rename for
+    /// negado — antivírus/CFA segurando o arquivo, por exemplo — reescreve **no lugar**, que só
+    /// precisa de permissão de escrita no arquivo. O hosts é pequeno; reescrever não perde nada.
+    /// Travas transitórias são o caso comum em desbloqueio (visto em log de campo: a restauração
+    /// falhava na hora e a operação abortava, mesmo a trava se soltando segundos depois), por isso
+    /// a repetição com espera exponencial até estourar o orçamento — a última exceção então sobe
+    /// para quem chamou decidir (abortar ou tentar no próximo ciclo).
     /// </summary>
-    private static void WritePreservingAttributes(string path, byte[] bytes)
+    private static void WritePreservingAttributes(string path, byte[] bytes, TimeSpan retryBudget)
     {
         var directory = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
@@ -150,7 +161,39 @@ internal static class HostsFile
         var existed = File.Exists(path);
         if (existed) attributes = File.GetAttributes(path);
 
-        if (existed && (attributes & FileAttributes.ReadOnly) != 0)
+        var stopwatch = Stopwatch.StartNew();
+        var loggedAtomicFailure = false;
+        var retried = false;
+        var delayMs = 100;
+        while (true)
+        {
+            try
+            {
+                TryWriteOnce(path, bytes, attributes, existed, ref loggedAtomicFailure);
+                if (retried) Log.Info("Hosts gravado após nova tentativa (arquivo estava ocupado por outro processo).");
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                var remaining = retryBudget - stopwatch.Elapsed;
+                if (remaining <= TimeSpan.Zero)
+                {
+                    try { File.Delete(path + ".sysguard.tmp"); } catch { }
+                    throw;
+                }
+
+                retried = true;
+                var sleepMs = (int)Math.Min(delayMs, Math.Max(1, remaining.TotalMilliseconds));
+                Thread.Sleep(sleepMs);
+                delayMs = Math.Min(delayMs * 2, 2000);
+            }
+        }
+    }
+
+    private static void TryWriteOnce(string path, byte[] bytes, FileAttributes attributes, bool existed, ref bool loggedAtomicFailure)
+    {
+        if (existed && (attributes & FileAttributes.ReadOnly) != 0
+            && (File.GetAttributes(path) & FileAttributes.ReadOnly) != 0)
             File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
 
         try
@@ -164,7 +207,11 @@ internal static class HostsFile
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                Log.Info("Troca atômica do hosts falhou; reescrevendo no lugar: " + ex.Message);
+                if (!loggedAtomicFailure)
+                {
+                    Log.Info("Troca atômica do hosts falhou; reescrevendo no lugar: " + ex.Message);
+                    loggedAtomicFailure = true;
+                }
             }
 
             using var stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite);

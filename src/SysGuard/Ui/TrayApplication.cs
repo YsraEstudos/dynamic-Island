@@ -214,7 +214,7 @@ internal sealed class TrayApplication : ApplicationContext
                 null, AppInfo.AppName, "Digite a senha para desativar a proteção:");
             if (password is null) return;
 
-            string response = PipeClient.SendEncoded("UNLOCK", 8000, password);
+            string response = PipeClient.SendEncoded("UNLOCK", 180000, password);
             if (HandleResponse(
                     response,
                     "Proteção desativada.",
@@ -271,7 +271,7 @@ internal sealed class TrayApplication : ApplicationContext
             null, AppInfo.AppName, "Digite a senha para desinstalar:");
         if (password is null) return;
 
-        string response = PipeClient.SendEncoded("UNINSTALL", 8000, password);
+        string response = PipeClient.SendEncoded("UNINSTALL", 180000, password);
         if (response != "OK")
         {
             HandleResponse(response, null);

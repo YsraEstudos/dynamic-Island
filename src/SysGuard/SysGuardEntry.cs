@@ -156,7 +156,7 @@ internal static class SysGuardEntry
         string? password = SetupRunner.DecodeOption(args, "--password");
         if (password is null) return 5;
 
-        string response = PipeClient.SendEncoded("UNINSTALL", 8000, password);
+        string response = PipeClient.SendEncoded("UNINSTALL", 180000, password);
         int code = response == "OK" ? 0
             : response.StartsWith("ERR AUTH", StringComparison.Ordinal) ? 5
             : response.StartsWith("ERR LOCKOUT", StringComparison.Ordinal) ? 6

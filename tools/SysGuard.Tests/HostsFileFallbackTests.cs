@@ -57,4 +57,60 @@ public sealed class HostsFileFallbackTests
             TestPaths.TryDelete(directory);
         }
     }
+
+    [Fact]
+    public void Hosts_restore_retries_until_the_file_is_released()
+    {
+        var directory = TestPaths.NewDirectory();
+        try
+        {
+            string hosts = Path.Combine(directory, "hosts");
+            string backup = Path.Combine(directory, "hosts.original");
+            File.WriteAllText(backup, "127.0.0.1 localhost\n");
+            File.WriteAllText(hosts, "127.0.0.1 localhost\n0.0.0.0 bloqueado.test\n");
+
+            // Trava total (leitura sem escrita nem delete) por ~600 ms: é o caso do antivírus/DNS
+            // segurando o hosts na hora do desbloqueio, que abortava a operação inteira.
+            using var holder = new FileStream(hosts, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var releaser = Task.Run(() =>
+            {
+                Thread.Sleep(600);
+                holder.Dispose();
+            });
+
+            bool ok = HostsFile.TryRestore(hosts, backup, out var error, TimeSpan.FromSeconds(10));
+            releaser.Wait();
+
+            Assert.True(ok, error);
+            Assert.Equal("127.0.0.1 localhost\n", File.ReadAllText(hosts));
+        }
+        finally
+        {
+            TestPaths.TryDelete(directory);
+        }
+    }
+
+    [Fact]
+    public void Hosts_restore_gives_up_after_the_retry_budget()
+    {
+        var directory = TestPaths.NewDirectory();
+        try
+        {
+            string hosts = Path.Combine(directory, "hosts");
+            string backup = Path.Combine(directory, "hosts.original");
+            File.WriteAllText(backup, "127.0.0.1 localhost\n");
+            File.WriteAllText(hosts, "127.0.0.1 localhost\n0.0.0.0 bloqueado.test\n");
+
+            using var holder = new FileStream(hosts, FileMode.Open, FileAccess.Read, FileShare.Read);
+
+            bool ok = HostsFile.TryRestore(hosts, backup, out var error, TimeSpan.FromMilliseconds(300));
+
+            Assert.False(ok);
+            Assert.False(string.IsNullOrEmpty(error));
+        }
+        finally
+        {
+            TestPaths.TryDelete(directory);
+        }
+    }
 }
