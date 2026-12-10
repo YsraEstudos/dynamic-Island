@@ -146,26 +146,70 @@ public static class GuardianHost
     /// </summary>
     private static void LogIslandExitCode(Process? watched, int pid)
     {
+        if (watched is not null && TryGetExitCode(watched, out int watchedCode))
+        {
+            Log.Write($"island pid {pid} exited with code 0x{watchedCode:X8} ({watchedCode})");
+            return;
+        }
+
         Process? fallback = null;
         try
         {
-            fallback = watched is null ? OpenWatchedProcess(pid) : null;
-            Process? source = watched ?? fallback;
-            if (source is null)
+            fallback = watched ?? OpenWatchedProcess(pid);
+            if (fallback is null)
             {
                 Log.Write($"island pid {pid} gone; exit code unavailable (no handle)");
                 return;
             }
 
-            int code = source.ExitCode;
-            Log.Write($"island pid {pid} exited with code 0x{code:X8} ({code})");
+            if (TryGetExitCode(fallback, out int code))
+                Log.Write($"island pid {pid} exited with code 0x{code:X8} ({code})");
+            else
+                Log.Write($"island pid {pid} gone; exit code unavailable");
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
             Log.Write($"island pid {pid} gone; exit code unavailable ({ex.GetType().Name})");
         }
-        finally { fallback?.Dispose(); }
+        finally
+        {
+            if (!ReferenceEquals(fallback, watched)) fallback?.Dispose();
+        }
     }
+
+    /// <summary>
+    /// Lê o código de saída de um processo já encerrado. O objeto <see cref="Process"/> só conhece o
+    /// código depois de um <see cref="Process.WaitForExit()"/> nele mesmo — ler <see cref="Process.ExitCode"/>
+    /// direto lançava InvalidOperationException mesmo com o handle válido (morte de 2026-12-10 11:01).
+    /// Por isso: WaitForExit(0) primeiro; se ainda assim falhar, GetExitCodeProcess pelo handle cru.
+    /// STILL_ACTIVE (259) significa "ainda rodando" (pid reciclado) e conta como indisponível.
+    /// </summary>
+    internal static bool TryGetExitCode(Process process, out int code)
+    {
+        code = 0;
+        try
+        {
+            process.WaitForExit(0);
+            code = process.ExitCode;
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+
+        try
+        {
+            if (GetExitCodeProcess(process.Handle, out uint raw) && raw != 259)
+            {
+                code = unchecked((int)raw);
+                return true;
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+
+        return false;
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetExitCodeProcess(IntPtr hProcess, out uint exitCode);
 
     /// <summary>Abre (sem dispor na chamada) um handle para o pid; null quando o processo não existe mais.</summary>
     private static Process? OpenWatchedProcess(int pid)
