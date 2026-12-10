@@ -34,7 +34,8 @@ public sealed class JsonTampermonkeyWatchdogStore(string path, ILogger<JsonTampe
                     file.PreviousColorFilter.FilterType,
                     file.PreviousColorFilter.HotkeyEnabled,
                     file.PreviousColorFilter.Configuration ?? string.Empty),
-                file.LastHeartbeatUtc);
+                file.LastHeartbeatUtc,
+                file.Source ?? string.Empty);
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
@@ -52,6 +53,7 @@ public sealed class JsonTampermonkeyWatchdogStore(string path, ILogger<JsonTampe
             {
                 PreviousMuted = state.PreviousMuted,
                 LastHeartbeatUtc = state.LastHeartbeatUtc,
+                Source = state.Source,
                 PreviousColorFilter = new ColorFilterFile
                 {
                     Active = state.PreviousColorFilter.Active,
@@ -80,6 +82,7 @@ public sealed class JsonTampermonkeyWatchdogStore(string path, ILogger<JsonTampe
     {
         public bool PreviousMuted { get; set; }
         public DateTimeOffset? LastHeartbeatUtc { get; set; }
+        public string? Source { get; set; }
         public ColorFilterFile? PreviousColorFilter { get; set; }
     }
 

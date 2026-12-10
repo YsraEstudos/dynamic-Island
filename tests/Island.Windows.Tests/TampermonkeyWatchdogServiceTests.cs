@@ -53,7 +53,7 @@ public class TampermonkeyWatchdogServiceTests
             harness.Colors,
             harness.Scheduler,
             clock: () => harness.Now,
-            hasBrowsablePage: () => harness.Browsable,
+            hasBrowsablePageForSource: _ => harness.Browsable,
             store: harness.Store);
         harness.Service = service;
         service.ScriptMissing += () => harness.MissingCount++;
@@ -158,7 +158,7 @@ public class TampermonkeyWatchdogServiceTests
     public void Persisted_punishment_is_reapplied_on_start_and_restored_by_a_heartbeat()
     {
         var previousColors = new ColorFilterState(Active: false, FilterType: 3, HotkeyEnabled: 0, Configuration: string.Empty);
-        var store = new FakeStore(new TampermonkeyWatchdogState(PreviousMuted: false, PreviousColorFilter: previousColors, LastHeartbeatUtc: T0));
+        var store = new FakeStore(new TampermonkeyWatchdogState(PreviousMuted: false, PreviousColorFilter: previousColors, LastHeartbeatUtc: T0, Source: "edge-x9"));
         Harness h = Create(store);
 
         h.Service.Start();
@@ -168,7 +168,12 @@ public class TampermonkeyWatchdogServiceTests
             Assert.Equal(1, h.Colors.ApplyInvertedCount);
             Assert.True(h.Service.IsPunished);
 
-            h.Service.OnHeartbeatReceived();
+            // A heartbeat from another instance does not lift this instance's punishment.
+            h.Service.OnHeartbeatReceived("chrome-other1");
+            Assert.True(h.Volume.Current.IsMuted);
+            Assert.NotNull(h.Store.Saved);
+
+            h.Service.OnHeartbeatReceived("edge-x9");
 
             Assert.False(h.Volume.Current.IsMuted);
             Assert.Equal(previousColors, h.Colors.LastRestored);
@@ -176,8 +181,39 @@ public class TampermonkeyWatchdogServiceTests
         }
     }
 
+    [Fact]
+    public void One_silent_instance_punishes_while_another_keeps_pinging()
+    {
+        Harness h = Create();
+        using var _ = h.Service;
+
+        h.Service.OnHeartbeatReceived("edge-inst1");
+        h.Now = T0.AddSeconds(100);
+        h.Service.OnHeartbeatReceived("chrome-inst2");
+
+        // Edge goes silent from here; Chrome keeps pinging every 30 s (fresh at the Edge deadline).
+        h.Now = T0.AddSeconds(150);
+        h.Service.OnHeartbeatReceived("chrome-inst2");
+        h.Now = T0.AddSeconds(180);
+        h.Service.OnHeartbeatReceived("chrome-inst2");
+        h.Scheduler.Advance(TimeSpan.FromSeconds(180));
+
+        Assert.True(h.Volume.Current.IsMuted);
+        Assert.Equal("edge-inst1", h.Store.Saved!.Source);
+        Assert.Equal(1, h.MissingCount);
+
+        // Chrome pinging again does not restore; the Edge instance returning does.
+        h.Service.OnHeartbeatReceived("chrome-inst2");
+        Assert.True(h.Volume.Current.IsMuted);
+
+        h.Service.OnHeartbeatReceived("edge-inst1");
+        Assert.False(h.Volume.Current.IsMuted);
+        Assert.Null(h.Store.Saved);
+    }
+
     [Theory]
     [InlineData("GET /heartbeat?k=dynamic-island-guard-v1-9f27c4b8 HTTP/1.1", true)]
+    [InlineData("GET /heartbeat?k=dynamic-island-guard-v1-9f27c4b8&src=edge-ab12 HTTP/1.1", true)]
     [InlineData("GET /heartbeat?k=wrong HTTP/1.1", false)]
     [InlineData("POST /heartbeat?k=dynamic-island-guard-v1-9f27c4b8 HTTP/1.1", false)]
     [InlineData("GET /other?k=dynamic-island-guard-v1-9f27c4b8 HTTP/1.1", false)]
@@ -185,6 +221,19 @@ public class TampermonkeyWatchdogServiceTests
     public void IsValidHeartbeat_requires_the_shared_token_on_the_heartbeat_path(string firstLine, bool expected)
     {
         Assert.Equal(expected, TampermonkeyWatchdogService.IsValidHeartbeat(firstLine + "\r\nHost: 127.0.0.1\r\n\r\n"));
+    }
+
+    [Theory]
+    [InlineData("GET /heartbeat?k=dynamic-island-guard-v1-9f27c4b8&src=edge-ab12 HTTP/1.1", true, "edge-ab12")]
+    [InlineData("GET /heartbeat?k=dynamic-island-guard-v1-9f27c4b8 HTTP/1.1", false, "")]
+    [InlineData("GET /heartbeat?src=chrome-zz99&k=dynamic-island-guard-v1-9f27c4b8 HTTP/1.1", true, "chrome-zz99")]
+    [InlineData("GET /heartbeat?k=dynamic-island-guard-v1-9f27c4b8&src=bad%20source HTTP/1.1", false, "")]
+    public void TryGetSource_extracts_and_normalizes_the_instance(string firstLine, bool expectedFound, string expectedSource)
+    {
+        bool found = TampermonkeyWatchdogService.TryGetSource(firstLine + "\r\nHost: 127.0.0.1\r\n\r\n", out string source);
+
+        Assert.Equal(expectedFound, found);
+        Assert.Equal(expectedSource, source);
     }
 
     [Theory]

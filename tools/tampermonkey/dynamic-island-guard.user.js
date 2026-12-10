@@ -1,12 +1,14 @@
 // ==UserScript==
 // @name         Dynamic Island Guard
 // @namespace    dynamic-island
-// @version      1.1.0
+// @version      1.2.0
 // @description  Sempre ativo (sem depender do modo Angry): quando a conta LOGADA no X é a bloqueada, troca automaticamente para a outra conta adicionada (sem fechar a aba); se não houver outra conta, bloqueia a página. Fecha qualquer página adulta pelo domínio/link/título, e avisa o Dynamic Island por heartbeat local a cada 30s. Se este script for excluído, o Dynamic Island percebe e pune (mudo + cores invertidas).
 // @match        *://*/*
 // @run-at       document-start
 // @noframes
 // @grant        GM_xmlhttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
 // @connect      127.0.0.1
 // ==/UserScript==
 
@@ -39,6 +41,22 @@
 
     function normalizeHandle(value) {
         return String(value || '').trim().replace(/^@+/, '').toLowerCase();
+    }
+
+    // Navegador pelo user-agent, para o heartbeat se identificar (edge/chrome/firefox/opera).
+    function detectBrowser(ua) {
+        var s = String(ua || '');
+        if (/Edg\//.test(s)) return 'edge';
+        if (/OPR\/|Opera/.test(s)) return 'opera';
+        if (/Firefox\//.test(s)) return 'firefox';
+        if (/Chrome\//.test(s)) return 'chrome';
+        return 'browser';
+    }
+
+    // URL do heartbeat com a fonte (navegador-instância) que está pingando.
+    function heartbeatUrlFor(instance) {
+        var src = String(instance || '');
+        return HEARTBEAT_URL + (src ? '&src=' + encodeURIComponent(src) : '');
     }
 
     function tokensOf(text) {
@@ -214,7 +232,9 @@
             findSwitchTarget: findSwitchTarget,
             isBlockedAccount: isBlockedAccount,
             BLOCKED_HANDLE: BLOCKED_HANDLE,
-            HEARTBEAT_URL: HEARTBEAT_URL
+            HEARTBEAT_URL: HEARTBEAT_URL,
+            detectBrowser: detectBrowser,
+            heartbeatUrlFor: heartbeatUrlFor
         };
     }
 
@@ -229,13 +249,36 @@
     var switchPollTimer = null;
     var switchWatchTimer = null;
     var SWITCH_STORAGE_KEY = 'di-guard-switch-attempt';
+    var instanceIdCache = null;
+
+    // Instância fixa deste navegador/perfil: gerada uma vez e guardada no armazenamento do
+    // Tampermonkey, para o Dynamic Island saber qual instalação está pingando (e qual sumiu).
+    function getInstanceId() {
+        if (instanceIdCache) return instanceIdCache;
+        var browser = detectBrowser(window.navigator.userAgent || '');
+        var id = '';
+        try {
+            if (typeof GM_getValue === 'function') {
+                var saved = GM_getValue('dynamic-island-guard-instance', '');
+                if (typeof saved === 'string' && /^[a-z]+-[a-z0-9]+$/.test(saved)) id = saved;
+            }
+        } catch (e) { }
+        if (!id) {
+            id = browser + '-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+            try {
+                if (typeof GM_setValue === 'function') GM_setValue('dynamic-island-guard-instance', id);
+            } catch (e) { }
+        }
+        instanceIdCache = id;
+        return id;
+    }
 
     function ping() {
         try {
             if (typeof GM_xmlhttpRequest !== 'function') return;
             GM_xmlhttpRequest({
                 method: 'GET',
-                url: HEARTBEAT_URL,
+                url: heartbeatUrlFor(getInstanceId()),
                 timeout: 2000,
                 onload: function () { },
                 onerror: function () { },

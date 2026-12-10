@@ -18,7 +18,9 @@ namespace Island.Windows.Focus;
 /// ping arrives (one small request per page every 30 s), and a single scheduled stale check armed by each
 /// ping. There is no polling timer; the 60 s recheck only runs while a stale script is being deferred
 /// because no browsable page is open. The watchdog is armed by the first heartbeat, so it can never punish
-/// before the script was installed.
+/// before the script was installed. Heartbeats are tracked per script instance (the script names its
+/// browser/installation in each ping): one instance going silent punishes even if another keeps pinging,
+/// provided that instance's own browser still has a browsable page open.
 /// </summary>
 public sealed class TampermonkeyWatchdogService : IDisposable
 {
@@ -45,7 +47,7 @@ public sealed class TampermonkeyWatchdogService : IDisposable
     private readonly IColorFilterService _colorFilters;
     private readonly IIslandScheduler _scheduler;
     private readonly Func<DateTimeOffset> _clock;
-    private readonly Func<bool> _hasBrowsablePage;
+    private readonly Func<string, bool> _hasBrowsablePageForSource;
     private readonly ITampermonkeyWatchdogStore? _store;
     private readonly ILogger<TampermonkeyWatchdogService>? _log;
 
@@ -63,7 +65,7 @@ public sealed class TampermonkeyWatchdogService : IDisposable
         IColorFilterService colorFilters,
         IIslandScheduler scheduler,
         Func<DateTimeOffset>? clock = null,
-        Func<bool>? hasBrowsablePage = null,
+        Func<string, bool>? hasBrowsablePageForSource = null,
         ITampermonkeyWatchdogStore? store = null,
         ILogger<TampermonkeyWatchdogService>? log = null)
     {
@@ -71,7 +73,7 @@ public sealed class TampermonkeyWatchdogService : IDisposable
         _colorFilters = colorFilters ?? throw new ArgumentNullException(nameof(colorFilters));
         _scheduler = scheduler ?? throw new ArgumentNullException(nameof(scheduler));
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
-        _hasBrowsablePage = hasBrowsablePage ?? DefaultHasBrowsablePage;
+        _hasBrowsablePageForSource = hasBrowsablePageForSource ?? DefaultHasBrowsablePageForSource;
         _store = store;
         _log = log;
     }
@@ -95,9 +97,9 @@ public sealed class TampermonkeyWatchdogService : IDisposable
         TampermonkeyWatchdogState? persisted = _store?.Load();
         if (persisted is not null)
         {
-            _core.MarkPunished(persisted.LastHeartbeatUtc);
+            _core.MarkPunished(persisted.LastHeartbeatUtc, persisted.Source);
             lock (_gate) _punishment = persisted;
-            _log?.LogWarning("Re-applying the persisted Tampermonkey punishment from a previous run.");
+            _log?.LogWarning("Re-applying the persisted Tampermonkey punishment (source {Source}) from a previous run.", persisted.Source);
             ApplyPunishmentEffects(persisted);
         }
 
@@ -162,7 +164,11 @@ public sealed class TampermonkeyWatchdogService : IDisposable
                     : "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
                 await stream.WriteAsync(Encoding.ASCII.GetBytes(response), timeout.Token);
 
-                if (valid) OnHeartbeatReceived();
+                if (valid)
+                {
+                    TryGetSource(request, out string source);
+                    OnHeartbeatReceived(source);
+                }
             }
             catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException)
             {
@@ -182,17 +188,48 @@ public sealed class TampermonkeyWatchdogService : IDisposable
             && target.Contains($"k={Token}", StringComparison.Ordinal);
     }
 
+    /// <summary>Extracts the script-instance source (<c>src=</c>) from a heartbeat request; "" for legacy scripts that send none.</summary>
+    internal static bool TryGetSource(string? request, out string source)
+    {
+        source = string.Empty;
+        if (string.IsNullOrWhiteSpace(request)) return false;
+        string firstLine = request.Split('\n')[0].Trim();
+        string[] parts = firstLine.Split(' ');
+        if (parts.Length < 2) return false;
+        string target = parts[1];
+        int queryStart = target.IndexOf('?');
+        if (queryStart < 0) return false;
+        foreach (string pair in target[(queryStart + 1)..].Split('&'))
+        {
+            if (!pair.StartsWith("src=", StringComparison.Ordinal)) continue;
+            string raw = Uri.UnescapeDataString(pair["src=".Length..]);
+            source = UserscriptWatchdog.NormalizeSource(raw);
+            return source.Length > 0;
+        }
+        return false;
+    }
+
     // Internal (not private) so tests can drive heartbeats without binding the real loopback port.
-    internal void OnHeartbeatReceived()
+    internal void OnHeartbeatReceived(string? source = null)
     {
         lock (_gate)
         {
             if (_disposed) return;
         }
 
-        bool wasPunished = _core.OnHeartbeat(_clock());
-        ScheduleStaleCheck(UserscriptWatchdog.StaleAfter);
+        bool wasPunished = _core.OnHeartbeat(_clock(), source);
+        ScheduleStaleCheck();
         if (wasPunished) RestorePunishment();
+    }
+
+    // Arms the single stale check for the earliest moment any known instance turns stale —
+    // a fresh ping from another instance must not push that moment out.
+    private void ScheduleStaleCheck()
+    {
+        DateTimeOffset? next = _core.NextStaleCheckUtc;
+        if (next is null) return;
+        TimeSpan delay = next.Value - _clock();
+        ScheduleStaleCheck(delay < TimeSpan.Zero ? TimeSpan.Zero : delay);
     }
 
     private void ScheduleStaleCheck(TimeSpan delay)
@@ -214,26 +251,26 @@ public sealed class TampermonkeyWatchdogService : IDisposable
             if (_disposed) return;
         }
 
-        bool browsable;
-        try
+        bool BrowsableForSource(string source)
         {
-            browsable = _hasBrowsablePage();
-        }
-        catch (Exception ex)
-        {
-            _log?.LogDebug(ex, "Tampermonkey watchdog could not check for an open browser page; not punishing.");
-            browsable = false;
+            try { return _hasBrowsablePageForSource(source); }
+            catch (Exception ex)
+            {
+                _log?.LogDebug(ex, "Tampermonkey watchdog could not check for an open page in source {Source}; not punishing it.", source);
+                return false;
+            }
         }
 
-        if (_core.Evaluate(_clock(), browsable) == UserscriptWatchdogDecision.Punish)
+        if (_core.Evaluate(_clock(), BrowsableForSource, out string staleSource) == UserscriptWatchdogDecision.Punish)
         {
             var state = new TampermonkeyWatchdogState(
                 PreviousMuted: _volume.Current.IsMuted,
                 PreviousColorFilter: _colorFilters.GetState(),
-                LastHeartbeatUtc: _core.LastHeartbeatUtc);
+                LastHeartbeatUtc: _core.LastHeartbeatUtc,
+                Source: staleSource);
             lock (_gate) _punishment = state;
             _store?.Save(state);
-            _log?.LogWarning("Tampermonkey heartbeat stale with a browser page open; applying the punishment (mute + inverted colors).");
+            _log?.LogWarning("Tampermonkey heartbeat stale for source {Source} with a page open in its browser; applying the punishment (mute + inverted colors).", staleSource.Length == 0 ? "(legacy)" : staleSource);
             ApplyPunishmentEffects(state);
             try { ScriptMissing?.Invoke(); }
             catch (Exception ex) { _log?.LogDebug(ex, "ScriptMissing handler threw."); }
@@ -274,14 +311,36 @@ public sealed class TampermonkeyWatchdogService : IDisposable
         catch (Exception ex) { _log?.LogWarning(ex, "Could not restore the master mute state."); }
         try { _colorFilters.Restore(state.PreviousColorFilter); }
         catch (Exception ex) { _log?.LogWarning(ex, "Could not restore the color filter state."); }
-        _log?.LogInformation("Tampermonkey heartbeat is back; punishment lifted and previous sound/color settings restored.");
+        _log?.LogInformation("Tampermonkey heartbeat is back for source {Source}; punishment lifted and previous sound/color settings restored.", state.Source.Length == 0 ? "(legacy)" : state.Source);
     }
 
     /// <summary>
-    /// True only when a top-level browser window shows a normal web page. New-tab, blank, browser-settings
-    /// and extensions pages do not count: no userscript can run there, so they must never punish by themselves.
+    /// True only when a top-level browser window shows a normal web page, in any browser.
+    /// New-tab, blank, browser-settings and extensions pages do not count: no userscript can run
+    /// there, so they must never punish by themselves.
     /// </summary>
-    internal static bool DefaultHasBrowsablePage()
+    internal static bool DefaultHasBrowsablePage() => HasBrowsablePage(TopLevelBrowsers);
+
+    /// <summary>
+    /// The same check restricted to one heartbeat source's browser (<c>edge-…</c> → msedge,
+    /// <c>chrome-…</c> → chrome, …). A source whose browser is completely closed never punishes;
+    /// legacy/unknown sources fall back to any browser having a browsable page.
+    /// </summary>
+    internal static bool DefaultHasBrowsablePageForSource(string? source)
+    {
+        string browser = UserscriptWatchdog.NormalizeSource(source).Split('-')[0];
+        HashSet<string>? processes = browser switch
+        {
+            "edge" => new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "msedge" },
+            "chrome" => new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "chrome" },
+            "firefox" => new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "firefox" },
+            "opera" => new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "opera", "opera_gx" },
+            _ => null,
+        };
+        return processes is null ? DefaultHasBrowsablePage() : HasBrowsablePage(processes);
+    }
+
+    private static bool HasBrowsablePage(HashSet<string> browsers)
     {
         bool sawBrowser = false;
         bool sawTitledBrowser = false;
@@ -289,7 +348,7 @@ public sealed class TampermonkeyWatchdogService : IDisposable
         {
             try
             {
-                if (!TopLevelBrowsers.Contains(process.ProcessName)) continue;
+                if (!browsers.Contains(process.ProcessName)) continue;
                 sawBrowser = true;
 
                 string title;

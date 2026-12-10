@@ -147,8 +147,18 @@ check('isAdultUrl cobre host e caminho/busca', () => {
     assert.strictEqual(guard.isAdultUrl('https://example.com/watch?search=porn'), true);
 });
 
-check('heartbeat aponta para o Dynamic Island local', () => {
+check('detectBrowser identifica Edge, Chrome, Firefox e Opera pelo user-agent', () => {
+    assert.strictEqual(guard.detectBrowser('Mozilla/5.0 ... Chrome/131.0 Safari/537.36 Edg/131.0'), 'edge');
+    assert.strictEqual(guard.detectBrowser('Mozilla/5.0 ... Chrome/131.0 Safari/537.36'), 'chrome');
+    assert.strictEqual(guard.detectBrowser('Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0'), 'firefox');
+    assert.strictEqual(guard.detectBrowser('Mozilla/5.0 ... Chrome/131.0 Safari/537.36 OPR/106.0'), 'opera');
+    assert.strictEqual(guard.detectBrowser('curl/8.0'), 'browser');
+});
+
+check('heartbeat aponta para o Dynamic Island local e carrega a fonte', () => {
     assert.ok(guard.HEARTBEAT_URL.startsWith('http://127.0.0.1:31737/heartbeat'));
+    assert.ok(guard.heartbeatUrlFor('edge-ab12cd34').endsWith('&src=edge-ab12cd34'));
+    assert.strictEqual(guard.heartbeatUrlFor(''), guard.HEARTBEAT_URL);
 });
 
 console.log(`\n${passed} testes passaram.`);

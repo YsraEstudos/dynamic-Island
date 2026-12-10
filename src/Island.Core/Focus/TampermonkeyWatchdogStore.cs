@@ -9,7 +9,8 @@ namespace Island.Core.Focus;
 public sealed record TampermonkeyWatchdogState(
     bool PreviousMuted,
     ColorFilterState PreviousColorFilter,
-    DateTimeOffset? LastHeartbeatUtc);
+    DateTimeOffset? LastHeartbeatUtc,
+    string Source = "");
 
 /// <summary>Loads and clears the persisted watchdog punishment. A missing or unreadable file loads as null.</summary>
 public interface ITampermonkeyWatchdogStore
