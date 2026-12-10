@@ -400,14 +400,17 @@ internal sealed class WindowsClipboardWatcher : IDisposable
         IntPtr handle = GetClipboardData(CfUnicodeText);
         if (handle == IntPtr.Zero) return null;
 
-        ulong chars = GlobalSize(handle).ToUInt64() / sizeof(char);
-        if (chars == 0) return null;
-        int readable = (int)Math.Min(chars, MaxTextChars + 1UL);
+        // Lock antes do GlobalSize: bloco travado não é liberado sob nós entre o Get e o Size
+        // (sondar um HGLOBAL liberado falha a validação de heap dentro do GlobalSize).
         IntPtr pointer = GlobalLock(handle);
         if (pointer == IntPtr.Zero) return null;
 
         try
         {
+            ulong chars = GlobalSize(handle).ToUInt64() / sizeof(char);
+            if (chars == 0) return null;
+            int readable = (int)Math.Min(chars, MaxTextChars + 1UL);
+
             int length = 0;
             while (length < readable && Marshal.ReadInt16(pointer, length * sizeof(char)) != 0) length++;
             if (length == readable) throw new InvalidOperationException("texto do clipboard acima do limite ou sem terminador");

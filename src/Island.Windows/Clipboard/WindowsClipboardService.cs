@@ -35,6 +35,7 @@ public sealed class WindowsClipboardService : IClipboardService
 
     private readonly object _lifecycle = new();
     private readonly object _state = new();   // guards _ownSequence, _lastText, _lastTextTick
+    private readonly object _clipboardIoGate = new();   // serializes clipboard reads and writes in this process
 
     private volatile MessageWindowThread? _window;
     private volatile bool _disposed;
@@ -168,35 +169,47 @@ public sealed class WindowsClipboardService : IClipboardService
         if (_disposed || Volatile.Read(ref _suppressDepth) > 0) return;
 
         ClipboardItem? item = null;
-        for (int attempt = 1; attempt <= ReadAttempts; attempt++)
+        // Serialized with TryWriteOnce (same gate): our own reader and writer must never hold
+        // the clipboard at once, or EmptyClipboard can free a handle the reader is probing.
+        lock (_clipboardIoGate)
         {
-            if (!TryOpenClipboard(IntPtr.Zero))
+            for (int attempt = 1; attempt <= ReadAttempts; attempt++)
             {
-                _logger?.LogDebug("Clipboard is busy; skipping this update.");
-                return;
-            }
+                if (!TryOpenClipboard(IntPtr.Zero))
+                {
+                    _logger?.LogDebug("Clipboard is busy; skipping this update.");
+                    return;
+                }
 
-            bool lockLost = false;
-            try
-            {
-                item = ReadCapturableItem();
-            }
-            catch (ClipboardLockLostException)
-            {
-                lockLost = true;
-            }
-            catch (Exception ex)
-            {
-                _logger?.LogDebug(ex, "Reading the clipboard failed.");
-            }
-            finally
-            {
-                NativeMethods.CloseClipboard();
-            }
+                bool lockLost = false;
+                try
+                {
+                    uint sequenceBefore = NativeMethods.GetClipboardSequenceNumber();
+                    item = ReadCapturableItem();
+                    if (item is not null && NativeMethods.GetClipboardSequenceNumber() != sequenceBefore)
+                    {
+                        // Content changed mid-read (another writer slipped in): discard and re-read.
+                        item = null;
+                        lockLost = true;
+                    }
+                }
+                catch (ClipboardLockLostException)
+                {
+                    lockLost = true;
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogDebug(ex, "Reading the clipboard failed.");
+                }
+                finally
+                {
+                    NativeMethods.CloseClipboard();
+                }
 
-            if (!lockLost) break;
-            _logger?.LogDebug("The clipboard lock was lost while reading (attempt {Attempt}).", attempt);
-            if (attempt < ReadAttempts) Thread.Sleep(OpenRetryDelayMs);
+                if (!lockLost) break;
+                _logger?.LogDebug("The clipboard lock was lost while reading (attempt {Attempt}).", attempt);
+                if (attempt < ReadAttempts) Thread.Sleep(OpenRetryDelayMs);
+            }
         }
 
         // Raised with the clipboard closed, so subscribers never block other apps' clipboard access.
@@ -262,13 +275,12 @@ public sealed class WindowsClipboardService : IClipboardService
         IntPtr handle = GetClipboardDataChecked(format);
         if (handle == IntPtr.Zero) return false;
 
-        ulong size = NativeMethods.GlobalSize(handle);
-        if (size < sizeof(int)) return false;
-
+        // Lock first, size second: a locked block cannot be freed under us (see ReadUnicodeText).
         IntPtr ptr = NativeMethods.GlobalLock(handle);
         if (ptr == IntPtr.Zero) return false;
         try
         {
+            if (NativeMethods.GlobalSize(handle) < sizeof(int)) return false;
             return Marshal.ReadInt32(ptr) == 0;
         }
         finally
@@ -282,11 +294,15 @@ public sealed class WindowsClipboardService : IClipboardService
         IntPtr handle = GetClipboardDataChecked(NativeMethods.CF_UNICODETEXT);
         if (handle == IntPtr.Zero) return null;
 
-        ulong sizeBytes = NativeMethods.GlobalSize(handle);
+        // Lock BEFORE GlobalSize: if the clipboard content is replaced between GetClipboardData
+        // and GlobalLock, the block is freed under us and probing it in GlobalSize fails heap
+        // validation (the 0xC0000374 deaths). A locked block cannot be freed under us.
         IntPtr ptr = NativeMethods.GlobalLock(handle);
         if (ptr == IntPtr.Zero) return null;
         try
         {
+            ulong sizeBytes = NativeMethods.GlobalSize(handle);
+
             // Bounded by the allocation size as well as the cap, in case the terminator is missing.
             int maxChars = (int)Math.Min(sizeBytes / 2, (ulong)MaxTextChars);
             char* chars = (char*)ptr;
@@ -310,23 +326,25 @@ public sealed class WindowsClipboardService : IClipboardService
         IntPtr handle = GetClipboardDataChecked(format);
         if (handle == IntPtr.Zero) return null;
 
-        ulong size = NativeMethods.GlobalSize(handle);
-        if (size < 40 || size > MaxImageBytes) return null;
-
+        // Lock before size (see ReadUnicodeText).
         IntPtr ptr = NativeMethods.GlobalLock(handle);
         if (ptr == IntPtr.Zero) return null;
 
-        byte[] dib;
+        byte[]? dib = null;
         try
         {
-            dib = new byte[(int)size];
-            Marshal.Copy(ptr, dib, 0, dib.Length);
+            ulong size = NativeMethods.GlobalSize(handle);
+            if (size >= 40 && size <= MaxImageBytes)
+            {
+                dib = new byte[(int)size];
+                Marshal.Copy(ptr, dib, 0, dib.Length);
+            }
         }
         finally
         {
             NativeMethods.GlobalUnlock(handle);
         }
-        return ClipboardImageConverter.DibToBmp(dib);
+        return dib is null ? null : ClipboardImageConverter.DibToBmp(dib);
     }
 
     /// <summary>
@@ -381,6 +399,13 @@ public sealed class WindowsClipboardService : IClipboardService
     }
 
     private bool TryWriteOnce((uint Format, byte[] Data)[] formats)
+    {
+        // Same gate as the reader (HandleClipboardUpdate): never hold the clipboard at the
+        // same time as a read in progress on another thread of this process.
+        lock (_clipboardIoGate) return TryWriteOnceLocked(formats);
+    }
+
+    private bool TryWriteOnceLocked((uint Format, byte[] Data)[] formats)
     {
         // Our window becomes the clipboard owner, which the owner check then recognises as ours.
         IntPtr owner = _window?.Handle ?? IntPtr.Zero;
