@@ -29,12 +29,17 @@ internal static class ServiceInstaller
     {
         SystemState? state = null;
         string? previousExe = null;
+        // Só vira true quando os arquivos começam a ser substituídos. Antes disso, uma falha
+        // (ex.: o serviço anterior não parou) não modificou nada — o rollback não pode desfazer
+        // uma instalação que nunca começou (foi assim que um reparo abortado apagou serviços
+        // e a proteção de uma instalação saudável em 2026-12-10).
+        bool arquivosSubstituidos = false;
         bool wasInstalled = ScService.IsInstalled();
         bool watchdogWasInstalled = ScService.IsInstalled(AppInfo.WatchdogServiceName);
         InstallOutcome Fail(string error)
         {
             Log.Error("Instalação: " + error);
-            Rollback(state, wasInstalled, previousExe, watchdogWasInstalled);
+            Rollback(state, wasInstalled, previousExe, watchdogWasInstalled, arquivosSubstituidos);
             TryDeleteFile(AppInfo.InstallLockPath);
             return InstallOutcome.Fail(error);
         }
@@ -53,6 +58,7 @@ internal static class ServiceInstaller
 
             if (PrepareTrustedDirectories(fresh: !wasInstalled) is { } directoryError) return Fail(directoryError);
             if (CopyExecutable(sourceExePath, out previousExe) is { } copyError) return Fail(copyError);
+            arquivosSubstituidos = true;
             if (CopyCompanions(sourceExePath) is { } companionsError) return Fail(companionsError);
             if (!ApplyAcls()) return Fail("Não foi possível proteger as permissões da pasta de instalação.");
 
@@ -141,7 +147,7 @@ internal static class ServiceInstaller
         catch (Exception ex)
         {
             Log.Error("Instalação falhou.", ex);
-            Rollback(state, wasInstalled, previousExe, watchdogWasInstalled);
+            Rollback(state, wasInstalled, previousExe, watchdogWasInstalled, arquivosSubstituidos);
             TryDeleteFile(AppInfo.InstallLockPath);
             return InstallOutcome.Fail(ex.Message);
         }
@@ -813,10 +819,21 @@ internal static class ServiceInstaller
         return false;
     }
 
-    /// <summary>Depois de uma falha: repõe o exe anterior e, se era reparo, tenta religar a instalação anterior.</summary>
-    private static void Rollback(SystemState? state, bool wasInstalled, string? previousExe, bool watchdogWasInstalled)
+    /// <summary>Depois de uma falha: repõe o exe anterior e, se era reparo, tenta religar a instalação anterior.
+    /// Se nenhum arquivo foi substituído, desfazer é não fazer nada (só religar o que estiver parado).</summary>
+    private static void Rollback(SystemState? state, bool wasInstalled, string? previousExe, bool watchdogWasInstalled, bool arquivosSubstituidos)
     {
         PreserveServiceLog();
+        if (!arquivosSubstituidos)
+        {
+            // A instalação não tocou o sistema: instalação anterior intacta, nenhum registro ou
+            // proteção pode ser removido daqui. Se o serviço foi parado no caminho, religa.
+            Log.Info("Rollback: nenhuma alteração foi feita antes da falha; nada a desfazer.");
+            if (wasInstalled) TryRestartExistingService();
+            TryDeleteFile(AppInfo.InstallLockPath);
+            return;
+        }
+
         try
         {
             if (previousExe is not null && File.Exists(previousExe))

@@ -72,6 +72,9 @@ public static class GuardianHost
         using var titleGuard = new GuardianTitleGuard();
         int islandPid = parentPid;
         int exitLoggedPid = 0;
+        // Handle mantido aberto da ilha vigiada: sem ele, o objeto do processo some junto com a
+        // morte e o exit code vira ilegível (GetProcessById por pid lançava ArgumentException).
+        Process? watchedProcess = OpenWatchedProcess(islandPid);
         int missingReads = 0;
         DateTimeOffset relaunchNotBefore = DateTimeOffset.MinValue;
 
@@ -113,15 +116,17 @@ public static class GuardianHost
                 if (islandPid != exitLoggedPid)
                 {
                     exitLoggedPid = islandPid;
-                    LogIslandExitCode(islandPid);
+                    LogIslandExitCode(watchedProcess, islandPid);
                 }
 
                 if (GuardianPolicy.ShouldRelaunch(state, now) && now >= relaunchNotBefore)
                 {
-                    int? launched = RelaunchIsland();
-                    if (launched is { } pid)
+                    Process? launched = RelaunchIsland();
+                    if (launched is not null)
                     {
-                        islandPid = pid;
+                        watchedProcess?.Dispose();
+                        watchedProcess = launched;
+                        islandPid = launched.Id;
                     }
                     else
                     {
@@ -139,22 +144,42 @@ public static class GuardianHost
     /// 1 = TerminateProcess típico de ferramenta externa; 0xE0434352 (−532462766) = exceção .NET não tratada;
     /// 0xC0000005 = access violation nativo. Indisponível quando o pid já foi reciclado ou o processo sumiu.
     /// </summary>
-    private static void LogIslandExitCode(int pid)
+    private static void LogIslandExitCode(Process? watched, int pid)
     {
+        Process? fallback = null;
         try
         {
-            using Process process = Process.GetProcessById(pid);
-            int code = process.ExitCode;
+            fallback = watched is null ? OpenWatchedProcess(pid) : null;
+            Process? source = watched ?? fallback;
+            if (source is null)
+            {
+                Log.Write($"island pid {pid} gone; exit code unavailable (no handle)");
+                return;
+            }
+
+            int code = source.ExitCode;
             Log.Write($"island pid {pid} exited with code 0x{code:X8} ({code})");
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
             Log.Write($"island pid {pid} gone; exit code unavailable ({ex.GetType().Name})");
         }
+        finally { fallback?.Dispose(); }
     }
 
-    /// <summary>Starts the island again (the same executable, no guardian arguments). Returns the new pid or null.</summary>
-    private static int? RelaunchIsland()
+    /// <summary>Abre (sem dispor na chamada) um handle para o pid; null quando o processo não existe mais.</summary>
+    private static Process? OpenWatchedProcess(int pid)
+    {
+        try { return Process.GetProcessById(pid); }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Starts the island again (the same executable, no guardian arguments). Returns the started
+    /// process — handle SEMPRE aberto, para o chamador ler o exit code quando ela morrer — ou null.</summary>
+    private static Process? RelaunchIsland()
     {
         string? executable = Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(executable) || !File.Exists(executable))
@@ -172,7 +197,7 @@ public static class GuardianHost
 
         try
         {
-            using Process? process = Process.Start(startInfo);
+            Process? process = Process.Start(startInfo);
             if (process is null)
             {
                 Log.Write("cannot reopen the island: Process.Start returned null");
@@ -180,7 +205,7 @@ public static class GuardianHost
             }
 
             Log.Write($"island killed during Angry: reopened (pid {process.Id.ToString(CultureInfo.InvariantCulture)})");
-            return process.Id;
+            return process;
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
         {
