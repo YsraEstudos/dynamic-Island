@@ -15,9 +15,11 @@ internal interface IShellRegistry
 }
 
 /// <summary>
-/// Entrada "Enviar pelo Guardion Connect" no menu de contexto de qualquer arquivo
-/// (<c>HKCU\Software\Classes\*\shell\GuardionConnect</c>). O comando chama o exe com <c>--send "%1"</c>;
-/// quem decide para qual par enviar é a janela que abre.
+/// Entrada "Enviar pelo Guardion Connect" no menu de contexto de arquivos
+/// (<c>HKCU\Software\Classes\*\shell\GuardionConnect</c>), de pastas na lista
+/// (<c>...\Directory\shell\GuardionConnect</c>) e do fundo/árvore do Explorer
+/// (<c>...\Folder\shell\GuardionConnect</c>) — as três raízes levam o mesmo verbo.
+/// O comando chama o exe com <c>--send "%1"</c>; quem decide para qual par enviar é a janela que abre.
 /// </summary>
 internal sealed class ShellIntegration
 {
@@ -63,7 +65,14 @@ internal sealed class ShellIntegration
     /// <summary>Argumentos do menu: o Explorer substitui <c>%1</c> pelo arquivo selecionado.</summary>
     public const string Arguments = "--send \"%1\"";
 
-    public static string ResolveExecutable() => Path.Combine(AppContext.BaseDirectory, "SysGuard.exe");
+    /// <summary>
+    /// Exe atual: no app publicado fundido o processo é o <c>DynamicIsland.exe</c>, então
+    /// <see cref="Environment.ProcessPath"/> é a fonte; sem ele, cai para o exe publicado ao lado.
+    /// </summary>
+    public static string ResolveExecutable() =>
+        !string.IsNullOrEmpty(Environment.ProcessPath)
+            ? Environment.ProcessPath
+            : Path.Combine(AppContext.BaseDirectory, "DynamicIsland.exe");
 
     /// <summary>Estado atual para a UI (nunca lança).</summary>
     public static bool IsInstalledForUi()
@@ -79,19 +88,41 @@ internal sealed class ShellIntegration
     }
 }
 
-/// <summary>Leitura/escrita em <c>HKCU\Software\Classes\*\shell\GuardionConnect</c>.</summary>
+/// <summary>
+/// Leitura/escrita do verbo nas três raízes do Explorer: arquivos (<c>*</c>), pasta na lista
+/// (<c>Directory</c>) e fundo/árvore (<c>Folder</c>) — mesmo label, ícone e comando <c>--send "%1"</c>.
+/// </summary>
 internal sealed class WindowsShellRegistry : IShellRegistry
 {
-    private const string MenuKey = @"Software\Classes\*\shell\GuardionConnect";
-    private const string CommandKey = MenuKey + @"\command";
+    // Ordem importa na leitura: arquivos primeiro, depois Directory, depois Folder.
+    private static readonly string[] MenuRoots =
+    [
+        @"Software\Classes\*\shell\GuardionConnect",
+        @"Software\Classes\Directory\shell\GuardionConnect",
+        @"Software\Classes\Folder\shell\GuardionConnect",
+    ];
+
+    /// <summary>Raízes do registro onde o verbo mora (para teste; a leitura segue esta ordem).</summary>
+    internal static IReadOnlyList<string> MenuRootPaths => MenuRoots;
 
     public bool IsInstalled() => ReadCommand() is { Length: > 0 };
 
     public string? ReadCommand()
     {
+        foreach (string root in MenuRoots)
+        {
+            string? command = ReadCommand(root);
+            if (command is { Length: > 0 }) return command;
+        }
+
+        return null;
+    }
+
+    private static string? ReadCommand(string menuRoot)
+    {
         try
         {
-            using var key = Registry.CurrentUser.OpenSubKey(CommandKey, writable: false);
+            using var key = Registry.CurrentUser.OpenSubKey(menuRoot + @"\command", writable: false);
             return key?.GetValue(null) as string;
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
@@ -106,24 +137,29 @@ internal sealed class WindowsShellRegistry : IShellRegistry
         error = null;
         try
         {
-            using var menu = Registry.CurrentUser.CreateSubKey(MenuKey, writable: true);
-            if (menu is null)
+            // O mesmo verbo nas três raízes: arquivo, pasta na lista e fundo/árvore do Explorer.
+            foreach (string root in MenuRoots)
             {
-                error = "chave do menu indisponível";
-                return false;
+                using var menu = Registry.CurrentUser.CreateSubKey(root, writable: true);
+                if (menu is null)
+                {
+                    error = "chave do menu indisponível";
+                    return false;
+                }
+
+                menu.SetValue(null, ShellIntegration.MenuLabel, RegistryValueKind.String);
+                menu.SetValue("Icon", '"' + ShellIntegration.ResolveExecutable() + '"', RegistryValueKind.String);
+
+                using var commandKey = Registry.CurrentUser.CreateSubKey(root + @"\command", writable: true);
+                if (commandKey is null)
+                {
+                    error = "chave do comando indisponível";
+                    return false;
+                }
+
+                commandKey.SetValue(null, command, RegistryValueKind.String);
             }
 
-            menu.SetValue(null, ShellIntegration.MenuLabel, RegistryValueKind.String);
-            menu.SetValue("Icon", '"' + ShellIntegration.ResolveExecutable() + '"', RegistryValueKind.String);
-
-            using var commandKey = Registry.CurrentUser.CreateSubKey(CommandKey, writable: true);
-            if (commandKey is null)
-            {
-                error = "chave do comando indisponível";
-                return false;
-            }
-
-            commandKey.SetValue(null, command, RegistryValueKind.String);
             return true;
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
@@ -138,7 +174,11 @@ internal sealed class WindowsShellRegistry : IShellRegistry
         error = null;
         try
         {
-            Registry.CurrentUser.DeleteSubKeyTree(MenuKey, throwOnMissingSubKey: false);
+            foreach (string root in MenuRoots)
+            {
+                Registry.CurrentUser.DeleteSubKeyTree(root, throwOnMissingSubKey: false);
+            }
+
             return true;
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)

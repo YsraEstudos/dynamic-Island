@@ -166,6 +166,9 @@ public partial class IslandWindow : System.Windows.Window
     /// <summary>"Open Settings" was chosen from the island context menu.</summary>
     public event Action? OpenSettingsRequested;
 
+    /// <summary>Arquivos soltos na ilha devem ser enviados para o outro PC (setor "Enviar para outro PC" do orbit).</summary>
+    public event Action<IReadOnlyList<string>>? SendToPeerRequested;
+
     /// <summary>"Tarefas do foco" was chosen from the island context menu.</summary>
     public event Action? OpenTasksRequested;
 

@@ -7,6 +7,14 @@ internal static class AppInfo
 {
     public const string AppName = "SysGuard";
 
+    /// <summary>
+    /// Versão da parte SysGuard/serviço, INDEPENDENTE da versão da ilha. Sobe manualmente só quando o
+    /// código do serviço muda (o histórico do repo já usa essa linhagem: "SysGuard 1.1.3"). É ela —
+    /// e não o binário — que decide se o serviço instalado precisa de refresh: updates da ilha que só
+    /// tocam a UI não disparam mais reparo do serviço a cada release.
+    /// </summary>
+    public const string ComponentVersion = "1.1.3";
+
     /// <summary>Nome do serviço do Windows (sem espaços, como o SCM exige).</summary>
     public const string ServiceName = "SysGuardSvc";
 
@@ -48,6 +56,23 @@ internal static class AppInfo
 
     /// <summary>Caminho do executável de serviço instalado (o exe fundido se copia para cá na instalação; é daqui que o SCM roda --service/--watchdog-service).</summary>
     public static string InstalledExePath => Path.Combine(ProgramDataDirectory, "DynamicIsland.exe");
+
+    /// <summary>
+    /// Carimbo da versão do componente instalado, na raiz de %ProgramData%\SysGuard — NÃO em state\,
+    /// cujas ACLs são só SYSTEM/Admin: a ilha, como usuário comum, precisa LER este arquivo, e a pasta
+    /// tem RX para Usuários via herança (OI)(CI)RX aplicada em ServiceInstaller.ApplyAcls.
+    /// </summary>
+    public static string ComponentPath => Path.Combine(ProgramDataDirectory, "component.dat");
+
+    /// <summary>
+    /// Puro (testável sem IO): true quando a versão instalada é mais antiga que a atual.
+    /// Instalada null/ilegível ⇒ false — legado sem carimbo é tratado à parte no host.
+    /// </summary>
+    internal static bool ComponentIsNewer(string? installed, string current) =>
+        // global:: porque esta classe tem uma propriedade Version (string): sem qualificar, o nome
+        // resolveria para ela em vez do System.Version.
+        global::System.Version.TryParse(installed, out var i)
+        && global::System.Version.TryParse(current, out var c) && i < c;
 
     /// <summary>Pasta de dados, acessível somente a SYSTEM e Administradores.</summary>
     public static string ProgramDataDirectory =>

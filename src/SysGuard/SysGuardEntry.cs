@@ -111,6 +111,31 @@ internal static class SysGuardEntry
         }
     }
 
+    /// <summary>
+    /// Versão do componente SysGuard instalado (component.dat), ou null quando o arquivo não existe
+    /// (instalação legada, anterior ao carimbo) ou não pôde ser lido por qualquer motivo — inclusive
+    /// ACL. Nunca lança: quem chama decide pelo null.
+    /// </summary>
+    internal static string? InstalledComponentVersion()
+    {
+        try
+        {
+            if (!File.Exists(AppInfo.ComponentPath)) return null;
+
+            string version = File.ReadAllText(AppInfo.ComponentPath).Trim();
+            return string.IsNullOrWhiteSpace(version) ? null : version;
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Falha ao ler a versão do componente instalado.", ex);
+            return null;
+        }
+    }
+
+    /// <summary>True quando o componente SysGuard instalado é mais antigo que o deste exe e pede refresh.</summary>
+    internal static bool ComponentUpdatePending() =>
+        AppInfo.ComponentIsNewer(InstalledComponentVersion(), AppInfo.ComponentVersion);
+
     internal static bool SameContent(string first, string second)
     {
         var firstInfo = new FileInfo(first);

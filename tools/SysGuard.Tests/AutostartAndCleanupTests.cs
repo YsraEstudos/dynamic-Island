@@ -22,6 +22,10 @@ public sealed class ConnectActivationTests
                 Assert.Null(await requests.Reader.ReadAsync(timeout.Token));
                 Assert.True(ConnectActivationPipe.Send(name, file));
                 Assert.Equal(file, await requests.Reader.ReadAsync(timeout.Token));
+                string folder = Path.Combine(temp, "pasta com espaços");
+                Directory.CreateDirectory(folder);
+                Assert.True(ConnectActivationPipe.Send(name, folder));
+                Assert.Equal(folder, await requests.Reader.ReadAsync(timeout.Token));
             }
             finally
             {

@@ -275,14 +275,25 @@ internal static class InstallFlow
     public const int Canceled = 2;
 
     /// <summary>Abre o setup elevado e espera. Devolve o código de saída (0 = sucesso).</summary>
-    public static int RunSetupElevated(bool repair)
+    public static int RunSetupElevated(bool repair) =>
+        RunSetupElevatedWithArguments(repair ? "--setup --repair" : "--setup");
+
+    /// <summary>
+    /// Abre o setup elevado em modo silencioso e espera: repara mantendo a senha. O processo elevado
+    /// cai em RunSetupSilent com password null, ou seja, ServiceInstaller.Install(exe, null).
+    /// É o refresh silencioso do componente: o UAC é o consentimento, sem janela de setup nem modal.
+    /// </summary>
+    public static int RunSetupElevatedSilentRepair() =>
+        RunSetupElevatedWithArguments("--setup --silent");
+
+    private static int RunSetupElevatedWithArguments(string arguments)
     {
         var startInfo = new ProcessStartInfo
         {
             FileName = Environment.ProcessPath ?? Application.ExecutablePath,
             UseShellExecute = true,
             Verb = "runas",
-            Arguments = repair ? "--setup --repair" : "--setup",
+            Arguments = arguments,
         };
 
         try

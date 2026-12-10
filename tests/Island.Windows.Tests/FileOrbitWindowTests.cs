@@ -342,6 +342,38 @@ public sealed class FileOrbitWindowTests
         finally { Directory.Delete(root, true); }
     }
 
+    [Fact]
+    public void Send_to_peer_sector_raises_SendToPeerRequested_with_paths()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "island-send-peer-" + Guid.NewGuid());
+        Directory.CreateDirectory(root);
+        string input = Path.Combine(root, "hello.txt"); File.WriteAllText(input, "oi");
+        try
+        {
+            WpfStaTestHost.Run(_ =>
+            {
+                var window = WpfStaTestHost.KeepOffscreen(new FileOrbitWindow([input], true));
+                try
+                {
+                    window.Show(); window.UpdateLayout();
+                    IReadOnlyList<string>? sent = null;
+                    window.SendToPeerRequested += paths => sent = paths;
+                    var canvas = (Canvas)window.FindName("OrbitCanvas");
+                    var button = canvas.Children.OfType<Button>().Single(b =>
+                        System.Windows.Automation.AutomationProperties.GetName(b) == "Enviar para outro PC");
+                    // Setor extra do radial: não é um FileAction do catálogo.
+                    Assert.False(button.Tag is Island.Core.Files.FileAction);
+                    button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Assert.NotNull(sent);
+                    Assert.Equal([input], sent!);
+                    Assert.False(window.IsVisible);
+                }
+                finally { if (window.IsVisible) window.Close(); }
+            });
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     private static void Pump(int milliseconds)
     {
         var frame = new System.Windows.Threading.DispatcherFrame();

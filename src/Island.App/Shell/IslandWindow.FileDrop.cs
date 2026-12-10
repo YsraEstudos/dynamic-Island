@@ -59,6 +59,7 @@ public partial class IslandWindow
         _fileOrbit?.Close();
         var orbit = new FileOrbitWindow(existing, _settings().ReduceAnimations) { Owner = this };
         orbit.StoreRequested += files => _vm.Shelf.FileTray.Add(files);
+        orbit.SendToPeerRequested += paths => SendToPeerRequested?.Invoke(paths);
         _fileOrbit = orbit;
         // The island fades back in under the menu's own exit motion, so the two windows cross-fade.
         orbit.DismissStarted += () => { if (ReferenceEquals(_fileOrbit, orbit)) ShowIsland(); };

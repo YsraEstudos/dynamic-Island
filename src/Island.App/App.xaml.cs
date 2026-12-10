@@ -67,6 +67,8 @@ public partial class App : System.Windows.Application
 
     protected override async void OnStartup(StartupEventArgs e)
     {
+        RegisterExitTrace(e.Args);
+
         // --guardian <pidPai> <estado>: hidden companion process that reopens the island and keeps the browser title
         // guard when the island is killed during Angry. Handled before any UI, logging or dependency injection, so it
         // never creates a window and never takes the single-instance mutex (the island it watches owns that one).
@@ -103,6 +105,41 @@ public partial class App : System.Windows.Application
         }
     }
 
+    // Rastreio de saída (exit-trace.log): saída limpa (Shutdown/Environment.Exit) dispara ProcessExit;
+    // TerminateProcess externo não dispara nada. Morte SEM linha nova no rastreio = kill externo.
+    private static readonly object ExitTraceGate = new();
+    private static bool _exitTraceRegistered;
+
+    private void RegisterExitTrace(string[] args)
+    {
+        lock (ExitTraceGate)
+        {
+            if (_exitTraceRegistered) return;
+            _exitTraceRegistered = true;
+        }
+
+        string argText = string.Join(' ', args);
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => WriteExitTrace("ProcessExit", argText);
+        SessionEnding += (_, _) => WriteExitTrace("SessionEnding", argText);
+    }
+
+    private static void WriteExitTrace(string kind, string args)
+    {
+        try
+        {
+            string dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DynamicIsland", "logs");
+            Directory.CreateDirectory(dir);
+            string line = $"{DateTimeOffset.Now:o} pid={Environment.ProcessId} {kind} args=[{args}]{Environment.NewLine}";
+            lock (ExitTraceGate) File.AppendAllText(Path.Combine(dir, "exit-trace.log"), line);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException
+                                        or System.Security.SecurityException)
+        {
+            // Rastreio é melhor-esforço: nunca pode derrubar a saída do processo.
+        }
+    }
+
     private async Task StartAsync(StartupEventArgs e)
     {
         // --smoke-test (used by release.ps1): run the real startup with fake services next to a running instance, then
@@ -111,7 +148,12 @@ public partial class App : System.Windows.Application
         if (!smoke)
         {
             _guard = SingleInstanceGuard.TryAcquire("DynamicIsland");
-            if (_guard is null) { Shutdown(); return; }
+            if (_guard is null)
+            {
+                WriteExitTrace("SingleInstanceGuard: outra instância já roda; encerrando ESTA instância", string.Join(' ', e.Args));
+                Shutdown();
+                return;
+            }
         }
 
         // Software rendering: the island is a small layered window, and the GPU path costs far more than it saves.
@@ -185,6 +227,8 @@ public partial class App : System.Windows.Application
         _window.InstallUpdateRequested += () => _ = InstallUpdateAsync(updates, coordinator, angryResume);
         _window.CheckUpdateRequested += () => _ = CheckUpdatesFromMenuAsync(updates, coordinator);
         _window.TaskbarRecreated += () => _tray?.Refresh();
+        // O orbit pede o envio ao outro PC; o handler lê _sysGuard no disparo (criado mais abaixo na inicialização).
+        _window.SendToPeerRequested += paths => _sysGuard?.SendPathsToPeer(paths);
         _window.Show();
 
         volume.Initialize();
@@ -665,6 +709,7 @@ public partial class App : System.Windows.Application
             if (!ConfirmNotLocked()) return;
             if (!await FlushQuickNotesBeforeShutdownAsync()) return;
 
+            Log.Warning("Saída solicitada pelo menu/bandeja");
             Shutdown();
         }
         finally
@@ -713,7 +758,11 @@ public partial class App : System.Windows.Application
                 _quickNotesWindowManager?.SetEditingEnabled(false);
                 return await FlushQuickNotesBeforeShutdownAsync(reopenOnFailure: false) && PrepareForUpdate(angryResume);
             }).Task.Unwrap());
-            if (launched) Shutdown(); // No awaits or fallible notifications after the helper has started.
+            if (launched)
+            {
+                Log.Warning("Saída para instalar a atualização {Tag}", update.Tag);
+                Shutdown(); // No awaits or fallible notifications after the helper has started.
+            }
         }
         catch (Exception ex)
         {

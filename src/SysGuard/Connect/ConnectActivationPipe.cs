@@ -56,7 +56,8 @@ internal static class ConnectActivationPipe
                 if (command.Line.StartsWith("SEND ", StringComparison.Ordinal))
                 {
                     path = command.Line[5..];
-                    if (!Path.IsPathFullyQualified(path) || !File.Exists(path)) continue;
+                    // Arquivo ou pasta: o envio de pasta vira ZIP na outra ponta.
+                    if (!Path.IsPathFullyQualified(path) || (!File.Exists(path) && !Directory.Exists(path))) continue;
                 }
                 else if (!string.Equals(command.Line, "OPEN", StringComparison.Ordinal))
                 {

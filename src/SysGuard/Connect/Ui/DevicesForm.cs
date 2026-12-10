@@ -31,7 +31,8 @@ internal sealed class DevicesForm : Form
     private readonly Button _cancelSendButton;
     private readonly Label _stateLabel;
     private CancellationTokenSource? _sendCts;
-    private string? _pendingSendPath;
+    // Fila de envio: Explorer, arrastar-e-soltar e a ilha podem enfileirar vários itens de uma vez.
+    private readonly List<string> _pendingSendPaths = new();
     private readonly Button _authButton;
     private readonly Button _controlButton;
     private InputHookThread? _inputHooks;
@@ -63,12 +64,21 @@ internal sealed class DevicesForm : Form
     private readonly bool _ownsAgent;
 
     public DevicesForm(ConnectSettings settings, ConnectIdentity identity, PeerStore peers, string? initialFile = null,
-        ConnectAgent? agent = null)
+        ConnectAgent? agent = null, IReadOnlyList<string>? initialPaths = null)
     {
         _settings = settings;
         _identity = identity;
         _peers = peers;
-        _pendingSendPath = string.IsNullOrWhiteSpace(initialFile) ? null : initialFile;
+        if (!string.IsNullOrWhiteSpace(initialFile)) _pendingSendPaths.Add(initialFile);
+        if (initialPaths is not null)
+        {
+            foreach (string path in initialPaths)
+            {
+                if (!string.IsNullOrWhiteSpace(path)
+                    && !_pendingSendPaths.Any(existing => string.Equals(existing, path, StringComparison.OrdinalIgnoreCase)))
+                    _pendingSendPaths.Add(path);
+            }
+        }
         DarkTheme.Attach(this);
 
         Text = "Guardion Connect — dispositivos";
@@ -276,7 +286,7 @@ internal sealed class DevicesForm : Form
         DarkTheme.Apply(_sendOptions);
         _sendButton.Click += (_, _) =>
         {
-            if (_pendingSendPath is not null) SendFile();
+            if (_pendingSendPaths.Count > 0) SendFile();
             else _sendOptions.Show(_sendButton, new Point(0, _sendButton.Height));
         };
         _cancelSendButton = new Button { Text = "Cancelar envio", Size = new Size(120, 30), Enabled = false };
@@ -369,6 +379,10 @@ internal sealed class DevicesForm : Form
         _timer = new System.Windows.Forms.Timer { Interval = 500 };
         _timer.Tick += (_, _) => OnTick();
         _timer.Start();
+
+        // Veio da ilha (SysGuardHost.Send): já entra na fila com a mesma regra de auto-seleção/autoenvio
+        // de QueueSendPaths. O initialFile do Explorer continua só enfileirado, sem autoenvio.
+        if (initialPaths is { Count: > 0 }) QueueSendPaths(initialPaths);
     }
 
     private void OnAgentChanged() => BeginInvokeSafe(RefreshLists);
@@ -384,9 +398,52 @@ internal sealed class DevicesForm : Form
 
     internal void SelectExplorerFile(string path)
     {
-        _pendingSendPath = path;
+        AddPendingSendPath(path);
         _footer.ForeColor = SystemColors.ControlText;
-        _footer.Text = "Arquivo selecionado: " + Path.GetFileName(path) + ". Escolha um destinatário e envie.";
+        _footer.Text = (Directory.Exists(path) ? "Pasta selecionada: " : "Arquivo selecionado: ")
+                       + Path.GetFileName(path) + ". Escolha um destinatário e envie.";
+    }
+
+    // Acrescenta à fila sem duplicar (mesmo caminho, ignorando maiúsculas) e diz se entrou.
+    private bool AddPendingSendPath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        if (_pendingSendPaths.Any(existing => string.Equals(existing, path, StringComparison.OrdinalIgnoreCase))) return false;
+        _pendingSendPaths.Add(path);
+        return true;
+    }
+
+    /// <summary>Enfileira itens vindos da ilha para enviar ao par pinado; com um único par autorizado, envia já.</summary>
+    public void QueueSendPaths(IReadOnlyList<string> paths)
+    {
+        if (paths is null) return;
+        foreach (string path in paths)
+        {
+            if (!File.Exists(path) && !Directory.Exists(path)) continue;
+            AddPendingSendPath(path);
+        }
+
+        if (_pendingSendPaths.Count == 0) return;
+
+        // A mesma regra de SendDroppedAsync: um único par pinado já entra selecionado.
+        if (_pinned.SelectedItems.Count == 0 && _pinned.Items.Count == 1) _pinned.Items[0].Selected = true;
+        UpdateButtons();
+
+        if (_pinned.Items.Count == 1 && _pinned.SelectedItems.Count == 1)
+        {
+            string peerId = (string)_pinned.SelectedItems[0].Tag!;
+            if (_peers.TryGet(peerId, out var peer) && peer?.Authorizations.FileSend == true)
+            {
+                _ = SendFileAsync();
+                return;
+            }
+        }
+
+        _footer.ForeColor = SystemColors.ControlText;
+        _footer.Text = "Selecione o PC que vai receber e clique em \"Enviar arquivo...\" para enviar "
+                       + (_pendingSendPaths.Count == 1
+                           ? "'" + Path.GetFileName(_pendingSendPaths[0]) + "'"
+                           : _pendingSendPaths.Count + " itens") + ".";
     }
 
     protected override void Dispose(bool disposing)
@@ -819,12 +876,14 @@ internal sealed class DevicesForm : Form
         foreach (string path in paths)
         {
             if (_closing) return;
-            bool folder = Directory.Exists(path);
-            if (!folder && !File.Exists(path)) continue;
+            if (!Directory.Exists(path) && !File.Exists(path)) continue;
 
-            _pendingSendPath = path;
-            await SendFileAsync(folder);
-            _pendingSendPath = null;
+            // Um por vez, como antes: entra na fila, o envio consome e o próximo só entra depois.
+            // A derivação de pasta pelo caminho acontece dentro de SendFileAsync.
+            AddPendingSendPath(path);
+            await SendFileAsync();
+            // Se o envio nem começou (ex.: autorização revogada no meio), o item não fica na fila — igual ao pending antigo.
+            _pendingSendPaths.RemoveAll(existing => string.Equals(existing, path, StringComparison.OrdinalIgnoreCase));
         }
     }
 
@@ -978,109 +1037,122 @@ internal sealed class DevicesForm : Form
             return;
         }
 
-        string? chosen;
-        if (_pendingSendPath is not null)
+        // Um item por vez: a fila é consumida na ordem; o diálogo só abre quando não há nada na fila.
+        while (true)
         {
-            // Veio do menu do Explorer: usa uma vez só.
-            chosen = _pendingSendPath;
-            _pendingSendPath = null;
-        }
-        else if (folder)
-        {
-            using var dialog = new FolderBrowserDialog
+            string chosen;
+            bool itemFolder;
+            bool fromQueue = _pendingSendPaths.Count > 0;
+            if (fromQueue)
             {
-                Description = "Escolha a pasta para enviar como ZIP",
-                UseDescriptionForTitle = true,
-                ShowNewFolderButton = false,
-            };
-            if (dialog.ShowDialog(this) != DialogResult.OK) return;
-            chosen = dialog.SelectedPath;
-        }
-        else
-        {
-            using var dialog = new OpenFileDialog
-            {
-                Title = "Enviar arquivo pelo Guardion Connect",
-                CheckFileExists = true,
-                Multiselect = false,
-            };
-
-            if (dialog.ShowDialog(this) != DialogResult.OK) return;
-            chosen = dialog.FileName;
-        }
-
-        SetBusy(folder ? "Compactando a pasta para enviar..." : "Preparando o arquivo para enviar...");
-        using var sendCancellation = new CancellationTokenSource();
-        _sendCts = sendCancellation;
-        var sendToken = sendCancellation.Token;
-        _cancelSendButton.Enabled = true;
-
-        TransferResult result;
-        try
-        {
-            result = await Task.Run(async () =>
-            {
-                using var archive = folder
-                    ? await FolderSendArchive.CreateAsync(chosen, Path.Combine(ConnectPaths.Root, "outgoing"), sendToken).ConfigureAwait(false)
-                    : null;
-                var sender = archive?.CreateSender();
-                if (sender is null && (!FileSender.TryCreate(chosen, out sender, out var error, token: sendToken) || sender is null))
-                    return new TransferResult(TransferOutcome.Failed, null, 0, error, null);
-
-                using var file = sender;
-                string name = file.FileName;
-                long total = file.Size;
-                BeginInvokeSafe(() => SetBusy("Enviando " + name + " (" + total + " bytes)..."));
-                var progress = new Progress<long>(sent => BeginInvokeSafe(() =>
-                {
-                    if (_sendCts != sendCancellation) return;
-                    int percent = (int)Math.Clamp(sent * 100 / total, 0, 100);
-                    _footer.Text = "Enviando " + name + ": " + percent + "% (" + sent + " de " + total + " bytes).";
-                }));
-
-                bool IsSendAuthorized() =>
-                    _peers.TryGet(peerId, out var current) && current?.Authorizations.FileSend == true;
-                return await FileTransferDriver.SendWithRetryAsync(
-                    async (_, token) =>
-                    {
-                        if (!IsSendAuthorized()) return null;
-                        var connection = await _agent.ConnectToPeerAsync(peerId, token).ConfigureAwait(false);
-                        return connection.Channel;
-                    },
-                    file, peerId, new TransferHistoryStore(), progress, token: sendToken,
-                    canSend: IsSendAuthorized).ConfigureAwait(false);
-            }, sendToken);
-        }
-        catch (OperationCanceledException) when (sendToken.IsCancellationRequested)
-        {
-            result = new TransferResult(TransferOutcome.Canceled, null, 0, "cancelado", null);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
-                                      or ArgumentException or NotSupportedException)
-        {
-            result = new TransferResult(TransferOutcome.Failed, null, 0, ex.Message, null);
-        }
-        finally
-        {
-            _sendCts = null;
-            if (!_closing)
-            {
-                _cancelSendButton.Enabled = false;
-                SetBusy(null);
+                // Veio do Explorer, de soltar na janela ou da ilha: consome uma vez só, e a pasta
+                // é derivada do caminho (o parâmetro folder só vale para o diálogo abaixo).
+                chosen = _pendingSendPaths[0];
+                _pendingSendPaths.RemoveAt(0);
+                itemFolder = Directory.Exists(chosen);
             }
-        }
+            else if (folder)
+            {
+                using var dialog = new FolderBrowserDialog
+                {
+                    Description = "Escolha a pasta para enviar como ZIP",
+                    UseDescriptionForTitle = true,
+                    ShowNewFolderButton = false,
+                };
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                chosen = dialog.SelectedPath;
+                itemFolder = true;
+            }
+            else
+            {
+                using var dialog = new OpenFileDialog
+                {
+                    Title = "Enviar arquivo pelo Guardion Connect",
+                    CheckFileExists = true,
+                    Multiselect = false,
+                };
 
-        if (_closing) return;
-        if (_closeAfterSend)
-        {
-            Close();
-            return;
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                chosen = dialog.FileName;
+                itemFolder = false;
+            }
+
+            SetBusy(itemFolder ? "Compactando a pasta para enviar..." : "Preparando o arquivo para enviar...");
+            using var sendCancellation = new CancellationTokenSource();
+            _sendCts = sendCancellation;
+            var sendToken = sendCancellation.Token;
+            _cancelSendButton.Enabled = true;
+
+            TransferResult result;
+            try
+            {
+                result = await Task.Run(async () =>
+                {
+                    using var archive = itemFolder
+                        ? await FolderSendArchive.CreateAsync(chosen, Path.Combine(ConnectPaths.Root, "outgoing"), sendToken).ConfigureAwait(false)
+                        : null;
+                    var sender = archive?.CreateSender();
+                    if (sender is null && (!FileSender.TryCreate(chosen, out sender, out var error, token: sendToken) || sender is null))
+                        return new TransferResult(TransferOutcome.Failed, null, 0, error, null);
+
+                    using var file = sender;
+                    string name = file.FileName;
+                    long total = file.Size;
+                    BeginInvokeSafe(() => SetBusy("Enviando " + name + " (" + total + " bytes)..."));
+                    var progress = new Progress<long>(sent => BeginInvokeSafe(() =>
+                    {
+                        if (_sendCts != sendCancellation) return;
+                        int percent = (int)Math.Clamp(sent * 100 / total, 0, 100);
+                        _footer.Text = "Enviando " + name + ": " + percent + "% (" + sent + " de " + total + " bytes).";
+                    }));
+
+                    bool IsSendAuthorized() =>
+                        _peers.TryGet(peerId, out var current) && current?.Authorizations.FileSend == true;
+                    return await FileTransferDriver.SendWithRetryAsync(
+                        async (_, token) =>
+                        {
+                            if (!IsSendAuthorized()) return null;
+                            var connection = await _agent.ConnectToPeerAsync(peerId, token).ConfigureAwait(false);
+                            return connection.Channel;
+                        },
+                        file, peerId, new TransferHistoryStore(), progress, token: sendToken,
+                        canSend: IsSendAuthorized).ConfigureAwait(false);
+                }, sendToken);
+            }
+            catch (OperationCanceledException) when (sendToken.IsCancellationRequested)
+            {
+                result = new TransferResult(TransferOutcome.Canceled, null, 0, "cancelado", null);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
+                                          or ArgumentException or NotSupportedException)
+            {
+                result = new TransferResult(TransferOutcome.Failed, null, 0, ex.Message, null);
+            }
+            finally
+            {
+                _sendCts = null;
+                if (!_closing)
+                {
+                    _cancelSendButton.Enabled = false;
+                    SetBusy(null);
+                }
+            }
+
+            if (_closing) return;
+            if (_closeAfterSend)
+            {
+                Close();
+                return;
+            }
+            _footer.ForeColor = result.Ok ? Color.DarkGreen : Color.Firebrick;
+            _footer.Text = result.Ok
+                ? "Arquivo enviado: '" + result.FileName + "' (" + result.Bytes + " bytes)."
+                : "Envio não concluído: " + (result.Error ?? "erro");
+            RefreshLists();
+
+            // Item do diálogo não volta ao laço; da fila, o próximo item só sai depois deste.
+            if (!fromQueue || _pendingSendPaths.Count == 0) return;
         }
-        _footer.ForeColor = result.Ok ? Color.DarkGreen : Color.Firebrick;
-        _footer.Text = result.Ok
-            ? "Arquivo enviado: '" + result.FileName + "' (" + result.Bytes + " bytes)."
-            : "Envio não concluído: " + (result.Error ?? "erro");
-        RefreshLists();
     }
 
     private void OnTransportChanged()

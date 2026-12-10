@@ -71,6 +71,7 @@ public static class GuardianHost
         var store = new AngryLiveStateStore(statePath);
         using var titleGuard = new GuardianTitleGuard();
         int islandPid = parentPid;
+        int exitLoggedPid = 0;
         int missingReads = 0;
         DateTimeOffset relaunchNotBefore = DateTimeOffset.MinValue;
 
@@ -109,6 +110,12 @@ public static class GuardianHost
                 titleGuard.SetMode(GuardianPolicy.TitleGuardMode(state, now));
                 titleGuard.EvaluateForeground();
 
+                if (islandPid != exitLoggedPid)
+                {
+                    exitLoggedPid = islandPid;
+                    LogIslandExitCode(islandPid);
+                }
+
                 if (GuardianPolicy.ShouldRelaunch(state, now) && now >= relaunchNotBefore)
                 {
                     int? launched = RelaunchIsland();
@@ -124,6 +131,25 @@ public static class GuardianHost
             }
 
             Thread.Sleep(GuardianPolicy.PollInterval);
+        }
+    }
+
+    /// <summary>
+    /// Registra o código de saída da ilha morta, uma vez por pid: 0 = saída limpa (Shutdown/Environment.Exit);
+    /// 1 = TerminateProcess típico de ferramenta externa; 0xE0434352 (−532462766) = exceção .NET não tratada;
+    /// 0xC0000005 = access violation nativo. Indisponível quando o pid já foi reciclado ou o processo sumiu.
+    /// </summary>
+    private static void LogIslandExitCode(int pid)
+    {
+        try
+        {
+            using Process process = Process.GetProcessById(pid);
+            int code = process.ExitCode;
+            Log.Write($"island pid {pid} exited with code 0x{code:X8} ({code})");
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            Log.Write($"island pid {pid} gone; exit code unavailable ({ex.GetType().Name})");
         }
     }
 

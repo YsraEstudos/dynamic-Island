@@ -68,4 +68,27 @@ public sealed class ShellIntegrationTests
         Assert.Throws<ArgumentException>(() => new ShellIntegration(new MemoryShellRegistry(), " "));
         Assert.Throws<ArgumentException>(() => ShellIntegration.BuildCommand(string.Empty));
     }
+
+    [Fact]
+    public void The_menu_lives_on_files_folders_and_the_explorer_background()
+    {
+        // Três raízes, mesmo verbo: arquivo (*), pasta na lista (Directory) e fundo/árvore (Folder).
+        Assert.Equal(
+            new[]
+            {
+                @"Software\Classes\*\shell\GuardionConnect",
+                @"Software\Classes\Directory\shell\GuardionConnect",
+                @"Software\Classes\Folder\shell\GuardionConnect",
+            },
+            WindowsShellRegistry.MenuRootPaths);
+    }
+
+    [Fact]
+    public void ResolveExecutable_points_at_a_real_executable_name()
+    {
+        string executable = ShellIntegration.ResolveExecutable();
+
+        Assert.False(string.IsNullOrWhiteSpace(executable));
+        Assert.EndsWith(".exe", executable, StringComparison.OrdinalIgnoreCase);
+    }
 }

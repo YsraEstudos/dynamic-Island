@@ -221,6 +221,19 @@ public sealed class InstallerUpgradeTests
         }
     }
 
+    [Fact]
+    public void ComponentIsNewer_is_false_when_no_stamp_was_installed() =>
+        Assert.False(AppInfo.ComponentIsNewer(null, "1.1.3"));
+
+    [Theory]
+    [InlineData("1.1.3", "1.1.3", false)] // igual: em dia, sem refresh
+    [InlineData("1.1.2", "1.1.3", true)] // instalado mais antigo que este exe: pede refresh
+    [InlineData("1.1.4", "1.1.3", false)] // instalado mais novo: não regride
+    [InlineData("ilegivel", "1.1.3", false)] // carimbo corrompido: sem decisão, sem refresh
+    [InlineData("", "1.1.3", false)]
+    public void ComponentIsNewer_compares_installed_with_current(string installed, string current, bool expected) =>
+        Assert.Equal(expected, AppInfo.ComponentIsNewer(installed, current));
+
     private static Process StartInUse(string exePath)
     {
         var startInfo = new ProcessStartInfo

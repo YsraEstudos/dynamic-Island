@@ -85,6 +85,11 @@ internal static class ServiceInstaller
                 $"version={AppInfo.Version}\ninstalled={DateTimeOffset.Now:O}\n",
                 new UTF8Encoding(false));
 
+            // Carimbo da versão do componente SysGuard/serviço (independente da versão da ilha): é ele
+            // que a ilha compara na subida para decidir se precisa de refresh — update só da ilha não
+            // dispara mais reparo do serviço a cada release.
+            File.WriteAllText(AppInfo.ComponentPath, AppInfo.ComponentVersion + "\n", new UTF8Encoding(false));
+
             var create = ScService.Create(Runner, AppInfo.InstalledExePath);
             if (!create.Success)
                 return Fail("Não foi possível criar o serviço: " + create.Output);

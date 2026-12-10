@@ -36,6 +36,35 @@ public sealed class UiConstructionTests
         }
     }
 
+    [Fact]
+    public void The_devices_window_queues_initial_paths_without_duplicates()
+    {
+        var directory = TestPaths.NewDirectory();
+        var root = TestPaths.NewDirectory();
+        try
+        {
+            string file = Path.Combine(root, "nota.txt"); File.WriteAllText(file, "oi");
+            string folder = Path.Combine(root, "pasta"); Directory.CreateDirectory(folder);
+
+            using var identity = ConnectIdentity.CreateNew();
+            var peers = new PeerStore(directory);
+            var settings = new ConnectSettings();
+
+            // initialFile entra na fila; initialPaths acrescenta a pasta e ignora o arquivo repetido.
+            using var form = new DevicesForm(settings, identity, peers, file, null, new[] { folder, file });
+
+            var queued = Assert.IsType<List<string>>(typeof(DevicesForm)
+                .GetField("_pendingSendPaths", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .GetValue(form));
+            Assert.Equal([file, folder], queued);
+        }
+        finally
+        {
+            TestPaths.TryDelete(directory);
+            TestPaths.TryDelete(root);
+        }
+    }
+
     private static IEnumerable<System.Windows.Forms.Control> Descendants(System.Windows.Forms.Control root)
     {
         foreach (System.Windows.Forms.Control child in root.Controls)

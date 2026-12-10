@@ -19,7 +19,7 @@ namespace Island.App.Shell;
 /// for pairing/transfer events. The protection service itself still runs as the SysGuardSvc services
 /// (binaries copied to ProgramData by the installer) — it is the same exe, launched with --service.
 /// </summary>
-public sealed class SysGuardHost : IDisposable
+public sealed partial class SysGuardHost : IDisposable
 {
     private readonly IslandCoordinator _coordinator;
     private readonly bool _enabled;
@@ -125,24 +125,76 @@ public sealed class SysGuardHost : IDisposable
                         Notify("SysGuard", "Instalação reparada.");
                 }
             }
-            else if (SysGuardEntry.BinaryDiffersFromInstalled() || !ServiceImageIsCurrent())
+            else
             {
-                if (WpfMessageBox.Show(
-                        "Já existe uma instalação do SysGuard neste computador. Atualizar/reparar com esta versão? A senha é mantida.",
-                        "Dynamic Island", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
-                {
-                    int code = await Task.Run(() => InstallFlow.RunSetupElevated(repair: true));
-                    if (code == 0)
-                        Notify("SysGuard", "Proteção atualizada para esta versão.");
-                    else if (code != InstallFlow.Canceled)
-                        Notify("SysGuard", "Não foi possível atualizar a instalação.");
-                }
+                // Serviço instalado, vigia presente e respondendo: diferença de binário da ilha sozinha
+                // NÃO abre mais nada. Só a versão do componente SysGuard (independente da ilha) pede
+                // refresh — silencioso, uma única vez por versão do componente (ver helper).
+                await RefreshComponentIfPendingAsync();
             }
         }
         catch (Exception ex)
         {
             Serilog.Log.Error(ex, "SysGuard protection install check failed");
         }
+    }
+
+    /// <summary>
+    /// Refresh silencioso do componente SysGuard quando ele está desatualizado (ou é legado sem
+    /// component.dat e o binário difere do instalado: ganha UM refresh para carimbar a versão).
+    /// Sem MessageBox: o UAC do setup elevado silencioso é o consentimento. O marcador em
+    /// %LocalAppData%\DynamicIsland é gravado com a versão atual ANTES de lançar — se o usuário
+    /// cancelar o UAC ou o reparo falhar, foi decisão dele e não se tenta de novo nesta versão
+    /// do componente (sem nag a cada subida). Imagem de serviço antiga sozinha (era SysGuard.exe),
+    /// com binário e componente em dia, é só um aviso no log: o serviço está respondendo.
+    /// </summary>
+    private async Task RefreshComponentIfPendingAsync()
+    {
+        bool pending = SysGuardEntry.ComponentUpdatePending()
+            || (SysGuardEntry.InstalledComponentVersion() is null && SysGuardEntry.BinaryDiffersFromInstalled());
+        if (!pending)
+        {
+            if (!ServiceImageIsCurrent())
+                Serilog.Log.Warning("SysGuard: imagem do serviço é da era antiga (SysGuard.exe), mas binário e componente estão em dia; seguindo sem reparo");
+            return;
+        }
+
+        string markerDirectory = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DynamicIsland");
+        string markerPath = Path.Combine(markerDirectory, "sysguard-component-refresh.dat");
+
+        string? attempted = null;
+        try
+        {
+            if (File.Exists(markerPath)) attempted = File.ReadAllText(markerPath).Trim();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Serilog.Log.Warning(ex, "SysGuard: não foi possível ler o marcador de refresh do componente");
+        }
+
+        if (string.Equals(attempted, AppInfo.ComponentVersion, StringComparison.Ordinal))
+        {
+            Serilog.Log.Information("SysGuard: refresh do componente já tentado nesta versão; não tentando de novo");
+            return;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(markerDirectory);
+            File.WriteAllText(markerPath, AppInfo.ComponentVersion + "\n");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Sem marcador, a próxima subida tentaria de novo — mas o refresh ainda roda agora.
+            Serilog.Log.Warning(ex, "SysGuard: não foi possível gravar o marcador de refresh do componente");
+        }
+
+        int code = await Task.Run(() => InstallFlow.RunSetupElevatedSilentRepair());
+        if (code == 0)
+            Notify("SysGuard", "Proteção atualizada para esta versão.");
+        else
+            Serilog.Log.Warning("SysGuard: refresh silencioso do componente terminou com código {Code}; sem nova tentativa nesta versão do componente", code);
     }
 
     /// <summary>
@@ -250,7 +302,7 @@ public sealed class SysGuardHost : IDisposable
     }
 
     /// <summary>Opens (or reuses) the Guardion Connect Devices window on its own WinForms STA thread.</summary>
-    public void OpenDevices()
+    public void OpenDevices(IReadOnlyList<string>? initialSendPaths = null)
     {
         if (_disposed) return;
         InitLog();
@@ -263,6 +315,9 @@ public sealed class SysGuardHost : IDisposable
                 {
                     existing.BeginInvoke(new Action(() =>
                     {
+                        // Janela já aberta: os itens entram na fila dela em vez de abrir outra.
+                        if (initialSendPaths is { Count: > 0 })
+                            (existing as DevicesForm)?.QueueSendPaths(initialSendPaths);
                         if (existing.WindowState == WinForms.FormWindowState.Minimized)
                             existing.WindowState = WinForms.FormWindowState.Normal;
                         existing.Activate();
@@ -284,7 +339,7 @@ public sealed class SysGuardHost : IDisposable
             var identity = _identity!;
             var peers = _peers;
             var agent = _agent;
-            var thread = new Thread(() => RunDevicesForm(settings, identity, peers, agent))
+            var thread = new Thread(() => RunDevicesForm(settings, identity, peers, agent, initialSendPaths))
             {
                 IsBackground = true,
                 Name = "SysGuard.Devices",
@@ -301,11 +356,12 @@ public sealed class SysGuardHost : IDisposable
         }
     }
 
-    private void RunDevicesForm(ConnectSettings settings, ConnectIdentity identity, PeerStore peers, ConnectAgent? agent)
+    private void RunDevicesForm(ConnectSettings settings, ConnectIdentity identity, PeerStore peers, ConnectAgent? agent,
+        IReadOnlyList<string>? initialSendPaths = null)
     {
         try
         {
-            var form = new DevicesForm(settings, identity, peers, null, agent);
+            var form = new DevicesForm(settings, identity, peers, null, agent, initialSendPaths);
             lock (_formsLock) _devicesForm = form;
             form.FormClosed += (_, _) =>
             {

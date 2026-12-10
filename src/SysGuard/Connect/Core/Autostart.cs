@@ -146,6 +146,12 @@ internal sealed class AutostartManager
         return string.IsNullOrWhiteSpace(arguments) ? quoted : quoted + " " + arguments.Trim();
     }
 
-    /// <summary>Executável desta máquina quando o app está publicado ao lado de <c>AppContext.BaseDirectory</c>.</summary>
-    public static string ResolveExecutable() => Path.Combine(AppContext.BaseDirectory, "SysGuard.exe");
+    /// <summary>
+    /// Exe atual: no app publicado fundido o processo é o <c>DynamicIsland.exe</c>, então
+    /// <see cref="Environment.ProcessPath"/> é a fonte; sem ele, cai para o exe publicado ao lado.
+    /// </summary>
+    public static string ResolveExecutable() =>
+        !string.IsNullOrEmpty(Environment.ProcessPath)
+            ? Environment.ProcessPath
+            : Path.Combine(AppContext.BaseDirectory, "DynamicIsland.exe");
 }

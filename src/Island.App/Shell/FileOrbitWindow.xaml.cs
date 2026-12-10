@@ -21,9 +21,13 @@ public partial class FileOrbitWindow : Window
     private string _destination;
     private string? _results;
     private bool _closeAfterCancel;
+    // Tag do setor radial que não é um FileAction do catálogo (enviar ao outro PC).
+    private const string SendToPeerTag = "send-to-peer";
     public bool IsRunning => _cancellation is not null;
     public Point RevealOrigin { get; set; } = new(260, 260);
     public event Action<IReadOnlyList<string>>? StoreRequested;
+    /// <summary>O usuário escolheu enviar os itens ao outro PC (setor "Enviar para outro PC").</summary>
+    public event Action<IReadOnlyList<string>>? SendToPeerRequested;
     /// <summary>The exit motion started: the island behind the menu can fade back in while the menu fades out.</summary>
     public event Action? DismissStarted;
 
@@ -64,11 +68,13 @@ public partial class FileOrbitWindow : Window
     private void BuildOrbit()
     {
         var actions = FileActionCatalog.For(_paths);
+        // O setor extra "Enviar para outro PC" entra no total radial, mas não é um FileAction do catálogo.
+        int total = actions.Count + 1;
         for (int i = 0; i < actions.Count; i++)
         {
             FileAction action = actions[i];
             var button = new RadialSectorButton { Tag = action, Width = 520, Height = 520,
-                Sector = RadialSectorButton.CreateSector(i, actions.Count), Angle = i * 360d / actions.Count,
+                Sector = RadialSectorButton.CreateSector(i, total), Angle = i * 360d / total,
                 Accent = AccentFor(action),
                 ToolTip = FileActionCatalog.Label(action) + "\n" + Help(action), Style = (Style)FindResource("OrbitActionStyle") };
             button.Content = FileOrbitActionVisuals.Create(button, action);
@@ -82,6 +88,80 @@ public partial class FileOrbitWindow : Window
             button.LostKeyboardFocus += (_, _) => { if (!button.IsMouseOver) Hover(button, false); };
             OrbitCanvas.Children.Add(button);
         }
+
+        var sendButton = new RadialSectorButton { Tag = SendToPeerTag, Width = 520, Height = 520,
+            Sector = RadialSectorButton.CreateSector(actions.Count, total), Angle = actions.Count * 360d / total,
+            Accent = System.Windows.Media.Color.FromRgb(0x63, 0xE6, 0xBE),
+            ToolTip = "Enviar para o outro PC pelo Guardion Connect\nPastas vão compactadas em ZIP", Style = (Style)FindResource("OrbitActionStyle") };
+        sendButton.Content = CreateSendToPeerVisual(sendButton);
+        System.Windows.Automation.AutomationProperties.SetName(sendButton, "Enviar para outro PC");
+        Canvas.SetLeft(sendButton, 0); Canvas.SetTop(sendButton, 0);
+        sendButton.Click += (_, _) => { SendToPeerRequested?.Invoke(_paths); Close(); };
+        AttachActionDrop(sendButton, null, () => { SendToPeerRequested?.Invoke(_paths); Close(); });
+        sendButton.MouseEnter += (_, _) => HoverSendToPeer(sendButton, true);
+        sendButton.MouseLeave += (_, _) => HoverSendToPeer(sendButton, false);
+        sendButton.GotKeyboardFocus += (_, _) => HoverSendToPeer(sendButton, true);
+        sendButton.LostKeyboardFocus += (_, _) => { if (!sendButton.IsMouseOver) HoverSendToPeer(sendButton, false); };
+        OrbitCanvas.Children.Add(sendButton);
+    }
+
+    // Mesmo layout dos setores do catálogo (FileOrbitActionVisuals.Create): glifo + rótulo em duas linhas,
+    // sem um FileAction próprio — por isso o conteúdo é montado aqui.
+    private static FrameworkElement CreateSendToPeerVisual(RadialSectorButton button)
+    {
+        var content = new Canvas { Width = 520, Height = 520, IsHitTestVisible = false };
+        NameScope.SetNameScope(content, new NameScope());
+        var shape = new System.Windows.Shapes.Path
+        {
+            Name = "SectorShape", Data = button.Sector, Fill = new SolidColorBrush(System.Windows.Media.Color.FromRgb(25, 27, 32)),
+            Stroke = new SolidColorBrush(System.Windows.Media.Color.FromRgb(25, 27, 32)), StrokeThickness = 10,
+            StrokeLineJoin = PenLineJoin.Round
+        };
+        content.RegisterName("SectorShape", shape); content.Children.Add(shape);
+        var icon = new System.Windows.Shapes.Path
+        {
+            Name = "ActionGlyph", Data = Geometry.Parse("M21,3 L10,14 M21,3 L14,21 L11,14 L3,11 Z"), Width = 31.2, Height = 31.2,
+            Stretch = Stretch.Uniform, StrokeThickness = 1.65, StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round,
+            RenderTransformOrigin = new Point(.5, .5)
+        };
+        icon.SetBinding(System.Windows.Shapes.Path.StrokeProperty, new System.Windows.Data.Binding("Foreground") { Source = button });
+        content.RegisterName("ActionGlyph", icon);
+        var position = RadialSectorButton.Polar(button.Angle, 164);
+        Canvas.SetLeft(icon, position.X - 15.6); Canvas.SetTop(icon, position.Y - 15.6); content.Children.Add(icon);
+        var label = new TextBlock
+        {
+            Name = "ActionLabel", Text = "Enviar para\notro PC", FontSize = 16, FontWeight = FontWeights.SemiBold,
+            TextAlignment = TextAlignment.Center, Width = 130, Height = 50
+        };
+        label.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding("Foreground") { Source = button });
+        var caption = RadialSectorButton.Polar(button.Angle, 206);
+        if (Math.Abs(Math.Sin(button.Angle * Math.PI / 180)) > .9)
+            caption = new Point(position.X, position.Y + 36);
+        Canvas.SetLeft(label, caption.X - 65); Canvas.SetTop(label, caption.Y - 25);
+        content.RegisterName("ActionLabel", label); content.Children.Add(label);
+        return content;
+    }
+
+    // Hover próprio do setor de envio: o Hover() do radial só conhece FileAction do catálogo.
+    private void HoverSendToPeer(RadialSectorButton button, bool on)
+    {
+        if (_closingAnimation) return;
+        if (button.Content is FrameworkElement content && content.FindName("SectorShape") is System.Windows.Shapes.Path shape)
+        {
+            var color = on ? button.Accent : System.Windows.Media.Color.FromRgb(25, 27, 32);
+            shape.Fill = shape.Stroke = new SolidColorBrush(color);
+        }
+        if (on)
+        {
+            HubTitle.Text = "Enviar"; HubDetail.Text = "para o outro PC";
+            HubRing.Stroke = new SolidColorBrush(button.Accent);
+            button.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(11, 12, 16));
+            HintText.Text = "↓   Enviar para outro PC";
+            HintPill.BorderBrush = new SolidColorBrush(button.Accent);
+            AnimateHint(true);
+        }
+        else { button.ClearValue(System.Windows.Controls.Control.ForegroundProperty); ResetHub(); }
     }
 
     private void SetDetailsPresentation(bool details)

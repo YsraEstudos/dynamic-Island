@@ -125,6 +125,19 @@ internal static class UpdateRules
             "  if ($LASTEXITCODE -ge 8) { throw ('robocopy failed with code ' + $LASTEXITCODE) }",
             "  Log 'installed'",
             "} catch { Log $_.Exception.Message }",
+            // Refresh único do serviço SysGuard em instalação LEGADA (sem component.dat), antes do relaunch e em
+            // try/catch próprio: falha aqui jamais pode impedir o relaunch. Installs novos já nascem com
+            // component.dat; bumps futuros do componente são aplicados silenciosamente pelo host na subida
+            // seguinte (uma vez, via marcador) — este bloco existe só para carimbar o legado uma vez.
+            "try {",
+            "  if (Get-Service -Name 'SysGuardSvc' -ErrorAction SilentlyContinue) {",
+            "    $comp = Join-Path $env:ProgramData 'SysGuard\\component.dat'",
+            "    if (-not (Test-Path -LiteralPath $comp)) {",
+            $"      $sg = Start-Process -FilePath {Quote(exePath)} -ArgumentList '--setup','--silent' -Verb RunAs -Wait -PassThru",
+            "      Log ('sysguard refresh exit ' + $sg.ExitCode)",
+            "    }",
+            "  }",
+            "} catch { Log ('sysguard refresh: ' + $_.Exception.Message) }",
             "try {",
             $"  Start-Process -FilePath {Quote(exePath)}",
             "  Log 'relaunched'",

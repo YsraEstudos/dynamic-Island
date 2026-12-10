@@ -55,7 +55,9 @@ public partial class FileOrbitWindow
         Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => { if (IsVisible) Activate(); }));
     }
 
-    private void AttachActionDrop(Button button, FileAction? action)
+    // immediate = ação instantânea ao soltar (Bandeja usa o padrão sem immediate; o setor de envio
+    // passa o próprio delegate para disparar SendToPeerRequested em vez de guardar na bandeja).
+    private void AttachActionDrop(Button button, FileAction? action, Action? immediate = null)
     {
         button.AllowDrop = true;
         button.DragEnter += (_, e) =>
@@ -64,11 +66,17 @@ public partial class FileOrbitWindow
             button.Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(49, 75, 59));
             button.BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(166, 244, 197));
             Hover(button, true);
+            if (immediate is not null && button.Content is FrameworkElement content
+                && content.FindName("SectorShape") is System.Windows.Shapes.Path shape)
+                shape.Fill = shape.Stroke = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x63, 0xE6, 0xBE));
         };
         button.DragLeave += (_, _) =>
         {
             button.ClearValue(Control.BackgroundProperty); button.ClearValue(Control.BorderBrushProperty);
             Hover(button, false);
+            if (immediate is not null && button.Content is FrameworkElement content
+                && content.FindName("SectorShape") is System.Windows.Shapes.Path shape)
+                shape.Fill = shape.Stroke = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(25, 27, 32));
         };
         button.DragOver += (_, e) =>
         {
@@ -80,6 +88,7 @@ public partial class FileOrbitWindow
             if (!e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop) || !IsDragPreview) return;
             e.Handled = true; CompleteDrop();
             if (action is { } chosen) PickAction(button, chosen);
+            else if (immediate is not null) immediate();
             else { StoreRequested?.Invoke(_paths); Close(); }
         };
     }

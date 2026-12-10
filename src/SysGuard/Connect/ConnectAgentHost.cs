@@ -56,9 +56,9 @@ internal static class ConnectAgentHost
         if (HasFlag(args, "--send"))
         {
             file = ValueOf(args, "--send");
-            if (string.IsNullOrWhiteSpace(file) || !File.Exists(file))
+            if (string.IsNullOrWhiteSpace(file) || (!File.Exists(file) && !Directory.Exists(file)))
             {
-                Write("Connect: --send precisa de um arquivo existente.");
+                Write("Connect: --send precisa de um arquivo ou pasta existente.");
                 return ExitFailure;
             }
             file = Path.GetFullPath(file);
