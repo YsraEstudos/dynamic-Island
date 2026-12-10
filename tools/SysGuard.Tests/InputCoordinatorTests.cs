@@ -15,11 +15,12 @@ public sealed class InputCoordinatorTests
         public long Now { get; set; } = 1_000;
 
         public Rig(Func<int, bool>? epochAllowed = null, bool dryRun = false,
-            Func<IPeerTransport, IPeerTransport>? wrap = null, Func<bool>? paused = null)
+            Func<IPeerTransport, IPeerTransport>? wrap = null, Func<bool>? paused = null,
+            CaptureOptions? options = null, Func<int, int, bool>? anchor = null, bool singleMonitor = false)
         {
             var primary = new DisplayInfo("A", new PixelRect(0, 0, 1920, 1080), new PixelRect(0, 0, 1920, 1040), true, 96);
             var secondary = new DisplayInfo("B", new PixelRect(1920, 0, 3840, 1080), new PixelRect(1920, 0, 3840, 1040), false, 96);
-            Layout = DisplayLayout.Create([primary, secondary]);
+            Layout = DisplayLayout.Create(singleMonitor ? [primary] : [primary, secondary]);
 
             var (sendSide, receiveSide) = MemoryTransportPair.Create();
             Remote = sendSide;
@@ -27,7 +28,7 @@ public sealed class InputCoordinatorTests
             Receiver = new InputReceiver(receiveSide, Sink, epochAllowed);
             ReceiverRun = Receiver.RunAsync(CancellationToken.None);
 
-            Coordinator = new InputCoordinator(wrap?.Invoke(sendSide) ?? sendSide, Layout, nowMs: () => Now, dryRun: dryRun, isPaused: paused);
+            Coordinator = new InputCoordinator(wrap?.Invoke(sendSide) ?? sendSide, Layout, options, nowMs: () => Now, dryRun: dryRun, anchorPointer: anchor, isPaused: paused);
             Coordinator.Start();
         }
 
@@ -313,5 +314,66 @@ public sealed class InputCoordinatorTests
 
         Assert.False(rig.Coordinator.IsSuppressing);
         Assert.True(SpinWait.SpinUntil(() => rig.Sink.ReleaseAllCount >= 1, TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public void Suppressed_moves_reanchor_the_pointer_in_external_edge_mode()
+    {
+        var anchors = new List<(int X, int Y)>();
+        using var rig = new Rig(
+            options: new CaptureOptions { RemoteEdge = ScreenEdge.Right },
+            anchor: (x, y) => { lock (anchors) anchors.Add((x, y)); return true; },
+            singleMonitor: true);
+        Assert.False(rig.Coordinator.OnMouse(Move(1919, 540)));
+        Assert.True(SpinWait.SpinUntil(() => rig.Coordinator.IsSuppressing, TimeSpan.FromSeconds(5)));
+        lock (anchors) anchors.Clear();
+
+        // Depois da âncora inicial do ACK, cada movimento suprimido recoloca o ponteiro nela:
+        // é o que faz o próximo delta ser o delta DESTE evento, não um deslocamento acumulado.
+        rig.Coordinator.OnMouse(Move(1010, 540));
+
+        lock (anchors) Assert.Contains((960, 540), anchors);
+    }
+
+    [Fact]
+    public void Pushing_back_out_without_entering_still_returns_control()
+    {
+        using var rig = new Rig(
+            options: new CaptureOptions { RemoteEdge = ScreenEdge.Right },
+            anchor: (_, _) => true,
+            singleMonitor: true);
+        Assert.False(rig.Coordinator.OnMouse(Move(1919, 540)));
+        Assert.True(SpinWait.SpinUntil(() => rig.Coordinator.IsSuppressing, TimeSpan.FromSeconds(5)));
+
+        // Nunca penetra no monitor remoto (o estimador continua em 0): são só empurrões para a
+        // esquerda além da borda — somados passam de 10% da largura e disparam o retorno.
+        for (int i = 0; i < 6; i++)
+            rig.Coordinator.OnMouse(Move(900, 540));
+
+        Assert.True(SpinWait.SpinUntil(() => !rig.Coordinator.IsSuppressing, TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public void Stuck_pointer_with_hook_events_but_no_progress_is_released()
+    {
+        using var rig = new Rig(
+            options: new CaptureOptions { RemoteEdge = ScreenEdge.Right },
+            anchor: (_, _) => true,
+            singleMonitor: true);
+        Assert.False(rig.Coordinator.OnMouse(Move(1919, 540)));
+        Assert.True(SpinWait.SpinUntil(() => rig.Coordinator.IsSuppressing, TimeSpan.FromSeconds(5)));
+
+        // Usuário lutando: eventos do gancho continuam chegando (delta zero), mas o estimador
+        // remoto não sai do lugar. O dead-man devolve o controle mesmo com o heartbeat saudável.
+        for (int i = 0; i < 25; i++)
+        {
+            rig.Now += 1000;
+            rig.Coordinator.OnMouse(Move(960, 540));
+            rig.Coordinator.TickAsync(CancellationToken.None).GetAwaiter().GetResult();
+            Thread.Sleep(20);
+        }
+
+        Assert.True(SpinWait.SpinUntil(() => !rig.Coordinator.IsSuppressing, TimeSpan.FromSeconds(5)));
+        Assert.Contains("sem progresso", rig.Coordinator.LastReleaseReason);
     }
 }

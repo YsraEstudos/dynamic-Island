@@ -98,6 +98,11 @@ internal sealed class InputCoordinator : IDisposable
     private long _snapMovesCoalesced;
     private long _snapMovesStaleDropped;
     private long _snapMovesZeroDelta;
+    private double _outwardPushPx;
+    private double _progressX;
+    private double _progressY;
+    private long _progressMs;
+    private bool _progressInit;
 
     public InputCoordinator(
         IPeerTransport transport,
@@ -187,6 +192,7 @@ internal sealed class InputCoordinator : IDisposable
                         _ => (fraction, 0d),
                     };
                     _movedAwayFromReturnEdge = false;
+                    _outwardPushPx = 0;
                 }
             }
 
@@ -315,7 +321,8 @@ internal sealed class InputCoordinator : IDisposable
                     _wake.Writer.TryWrite(true);
                 }
             }
-            WriteSuppressSampleLocked(now);
+            Task? sampleRelease = WriteSuppressSampleLocked(now);
+            if (sampleRelease is not null) release = sampleRelease;
         }
         if (release is not null) await release.WaitAsync(token).ConfigureAwait(false);
     }
@@ -326,9 +333,42 @@ internal sealed class InputCoordinator : IDisposable
     /// estimador de posição remota, a idade do heartbeat, a idade do último evento do gancho e o
     /// fluxo de movimentos (enfileirados × coalescidos × descartados por idade × delta zero).
     /// </summary>
-    private void WriteSuppressSampleLocked(long now)
+    private Task? WriteSuppressSampleLocked(long now)
     {
-        if (!_capture.IsSuppressing || now - _lastTraceSampleMs < 2000) return;
+        if (!_capture.IsSuppressing)
+        {
+            _progressInit = false;
+            return null;
+        }
+
+        if (!_progressInit)
+        {
+            _progressInit = true;
+            _progressX = _remoteX;
+            _progressY = _remoteY;
+            _progressMs = now;
+        }
+
+        double progress = Math.Abs(_remoteX - _progressX) + Math.Abs(_remoteY - _progressY);
+        if (progress >= 0.003)
+        {
+            _progressX = _remoteX;
+            _progressY = _remoteY;
+            _progressMs = now;
+        }
+
+        if (now - _lastTraceSampleMs < 2000)
+        {
+            // Rede de segurança anti-armadilha: suprimindo, com o gancho recebendo eventos (o usuário
+            // está lutando para sair) mas o estimador remoto sem progresso por 20 s, devolve o
+            // controle na marra. Heartbeat saudável não salva ninguém aqui — foi assim que o mouse
+            // ficou preso no outro PC com o canal vivo. Quem só está lendo a tela (sem eventos do
+            // gancho) nunca dispara isto.
+            if (now - _progressMs >= 20_000 && now - _lastHookCallbackMs <= 2000)
+                return RequestRelease("ponteiro travado sem progresso na borda remota");
+            return null;
+        }
+
         _lastTraceSampleMs = now;
 
         long enq = Interlocked.Read(ref _movesEnqueued);
@@ -356,6 +396,7 @@ internal sealed class InputCoordinator : IDisposable
         _snapMovesCoalesced = coa;
         _snapMovesStaleDropped = stale;
         _snapMovesZeroDelta = zero;
+        return null;
     }
 
     /// <summary>Resultado do ENTER (a UI/rede chama quando o ACK chega).</summary>
@@ -411,6 +452,13 @@ internal sealed class InputCoordinator : IDisposable
         _remoteX = Math.Clamp(_remoteX + (dx / (double)width), 0, 1);
         _remoteY = Math.Clamp(_remoteY + (dy / (double)height), 0, 1);
 
+        // Reancora DEPOIS de medir o delta (modo borda externa): o próximo evento do gancho sai
+        // da âncora outra vez, então dx/dy é sempre o delta DESTE evento. Sem isto, o delta vira
+        // deslocamento acumulado desde a captura — strokes longos somam offsets inteiros no
+        // estimador, o cursor remoto cola no canto e a borda de retorno nunca é alcançada.
+        if (_capture.Options.RemoteEdge != ScreenEdge.None)
+            _anchorPointer?.Invoke(_lastLocalX, _lastLocalY);
+
         Enqueue(new InputOutboundEvent(InputOutbound.Move, _remoteX, _remoteY, InjectButton.Left, false, 0, false, 0, false));
         if (_capture.Options.RemoteEdge == ScreenEdge.None) return;
 
@@ -421,7 +469,27 @@ internal sealed class InputCoordinator : IDisposable
             ScreenEdge.Top => 1 - _remoteY,
             _ => _remoteY,
         };
-        _movedAwayFromReturnEdge |= distanceFromReturnEdge > _capture.Options.ReturnThreshold;
+        if (distanceFromReturnEdge > _capture.Options.ReturnThreshold)
+        {
+            _movedAwayFromReturnEdge = true;
+            _outwardPushPx = 0;
+        }
+        else
+        {
+            // Cruzou e já quer voltar (nunca penetrou além da faixa): empurrar contra a borda de
+            // retorno acumula até valer como "foi e voltou". Sem isto, quem entra e tenta sair
+            // na hora fica preso na borda de entrada para sempre.
+            double push = _capture.Crossing.Edge switch
+            {
+                ScreenEdge.Left => dx,
+                ScreenEdge.Right => -dx,
+                ScreenEdge.Top => dy,
+                _ => -dy,
+            };
+            _outwardPushPx = push > 0 ? _outwardPushPx + push : 0;
+            if (_outwardPushPx > Math.Max(width, height) * 0.10)
+                _movedAwayFromReturnEdge = true;
+        }
         if (_movedAwayFromReturnEdge
             && _capture.OnRemotePosition(_remoteX, _remoteY, _nowMs()) == CaptureAction.SendLeave)
         {
