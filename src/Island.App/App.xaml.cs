@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using Island.App.Audio;
@@ -148,6 +149,18 @@ public partial class App : System.Windows.Application
         if (!smoke)
         {
             _guard = SingleInstanceGuard.TryAcquire("DynamicIsland");
+            if (_guard is null && e.Args.Contains("--elevated-handoff"))
+            {
+                // Reinício elevado: a instância atual está saindo depois de nos lançar; espera
+                // até 15 s pelo mutex dela em vez de desistir como segunda instância comum.
+                var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(15);
+                while (_guard is null && DateTimeOffset.UtcNow < deadline)
+                {
+                    Thread.Sleep(100);
+                    _guard = SingleInstanceGuard.TryAcquire("DynamicIsland");
+                }
+            }
+
             if (_guard is null)
             {
                 WriteExitTrace("SingleInstanceGuard: outra instância já roda; encerrando ESTA instância", string.Join(' ', e.Args));
@@ -166,6 +179,8 @@ public partial class App : System.Windows.Application
             .WriteTo.File(Path.Combine(logDir, "island-.log"), rollingInterval: RollingInterval.Day, retainedFileCountLimit: 5)
             .CreateLogger();
         var loggerFactory = new Serilog.Extensions.Logging.SerilogLoggerFactory(Log.Logger);
+        if (e.Args.Contains("--elevated-handoff"))
+            Log.Information("Instância elevada assumiu após transferência (Reiniciar como administrador)");
 
         DispatcherUnhandledException += (_, ex) =>
         {
@@ -537,7 +552,8 @@ public partial class App : System.Windows.Application
             changePassword: () => _sysGuard?.ChangePassword(),
             uninstallProtection: () => _sysGuard?.UninstallProtection(),
             repairProtection: () => _sysGuard?.RepairProtection(),
-            protectionMenuOpening: () => _sysGuard?.RefreshProtectionStatus());
+            protectionMenuOpening: () => _sysGuard?.RefreshProtectionStatus(),
+            restartAsAdmin: RestartAsAdministrator);
         _sysGuard.AttachTray(_tray);
         _ = _sysGuard.StartAsync();
 
@@ -698,6 +714,45 @@ public partial class App : System.Windows.Application
     /// <summary>Leaves the final three minutes of a running break available on the phone.</summary>
     private static TimeSpan PhoneSpanFromBreak(TimeSpan remaining) =>
         remaining > PhoneFreeBreakTail ? remaining - PhoneFreeBreakTail : TimeSpan.Zero;
+
+    /// <summary>
+    /// Reinicia a ilha elevada (UAC) a partir da bandeja: sobe a nova instância com
+    /// --elevated-handoff (ela espera o mutex da instância única) e só então encerra esta.
+    /// Cancelar o UAC não fecha nada. Os lançamentos normais continuam sem elevação de propósito:
+    /// elevar o app inteiro quebraria o arrastar-e-soltar do Explorer (UIPI) e pediria UAC a cada logon.
+    /// </summary>
+    private void RestartAsAdministrator()
+    {
+        string? exe = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exe))
+        {
+            Log.Warning("Reiniciar como administrador: caminho do executável desconhecido");
+            return;
+        }
+
+        try
+        {
+            using var elevated = Process.Start(new ProcessStartInfo(exe)
+            {
+                UseShellExecute = true,
+                Verb = "runas",
+                Arguments = "--elevated-handoff",
+            });
+            if (elevated is null) return;
+        }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            return; // UAC cancelado: esta instância continua como está.
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Não foi possível reiniciar como administrador");
+            return;
+        }
+
+        Log.Warning("Reiniciando como administrador (transferência para a nova instância elevada)");
+        Shutdown();
+    }
 
     /// <summary>Quit from the island menu or tray. An active Angry session must finish or be unlocked during a focus first.</summary>
     private async void RequestQuit()

@@ -37,7 +37,8 @@ public sealed class TrayIconService : IDisposable
     public TrayIconService(Action openSettings, Action resetPosition, Action<bool> setPaused, Action exit,
         Action? openConnectDevices = null, Action? openConnectPreview = null, Action? openConnectDoctor = null,
         Action? toggleProtection = null, Action? changePassword = null, Action? uninstallProtection = null,
-        Action? repairProtection = null, Action? protectionMenuOpening = null)
+        Action? repairProtection = null, Action? protectionMenuOpening = null,
+        Action? restartAsAdmin = null)
     {
         _openSettings = openSettings ?? throw new ArgumentNullException(nameof(openSettings));
         _resetPosition = resetPosition ?? throw new ArgumentNullException(nameof(resetPosition));
@@ -94,6 +95,15 @@ public sealed class TrayIconService : IDisposable
         _menu.Items.Add(previewItem);
         _menu.Items.Add(doctorItem);
         _menu.Items.Add(new WinForms.ToolStripSeparator());
+        if (restartAsAdmin is not null)
+        {
+            // A bandeja abre em integridade média (para o arrastar-e-soltar do Explorer funcionar);
+            // este item sobe a ilha elevada sob demanda, sem pedir UAC nos lançamentos normais.
+            var restartAdminItem = new WinForms.ToolStripMenuItem("Reiniciar como administrador...");
+            restartAdminItem.Click += (_, _) => restartAsAdmin.Invoke();
+            _menu.Items.Add(restartAdminItem);
+        }
+
         _menu.Items.Add(quitItem);
         _menu.Opening += (_, _) => _protectionMenuOpening?.Invoke();
 
