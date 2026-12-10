@@ -916,6 +916,8 @@ internal sealed class DevicesForm : Form
 
     private void StopControl(string reason)
     {
+        ControlTrace.Write("manual-stop",
+            ("reason", reason), ("coordinatorState", _inputCoordinator?.State.ToString() ?? "null"));
         _inputTimer?.Stop();
         _inputTimer?.Dispose();
         _inputTimer = null;

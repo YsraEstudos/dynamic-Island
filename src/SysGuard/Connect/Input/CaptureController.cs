@@ -174,6 +174,10 @@ internal sealed class CaptureController
         return CaptureAction.None;
     }
 
+    /// <summary>Idade do último heartbeat em ms (-1 se nunca houve); só diagnóstico (control-trace).</summary>
+    internal long HeartbeatAgeMs(long nowMs) =>
+        _lastHeartbeatMs == 0 ? -1 : Math.Max(0, nowMs - _lastHeartbeatMs);
+
     /// <summary>
     /// Ponto do outro lado (frações 0..1 do monitor de destino). Se voltar à borda de entrada, pede a
     /// devolução do controle.

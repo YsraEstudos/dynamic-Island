@@ -87,6 +87,18 @@ internal sealed class InputCoordinator : IDisposable
     private volatile bool _disconnected;
     private bool _movedAwayFromReturnEdge;
 
+    // Diagnóstico (control-trace): saúde do gancho e fluxo de movimentos por amostra.
+    private long _lastHookCallbackMs;
+    private long _lastTraceSampleMs;
+    private long _movesEnqueued;
+    private long _movesCoalesced;
+    private long _movesStaleDropped;
+    private long _movesZeroDelta;
+    private long _snapMovesEnqueued;
+    private long _snapMovesCoalesced;
+    private long _snapMovesStaleDropped;
+    private long _snapMovesZeroDelta;
+
     public InputCoordinator(
         IPeerTransport transport,
         DisplayLayout layout,
@@ -128,6 +140,7 @@ internal sealed class InputCoordinator : IDisposable
         lock (_outboundGate)
         {
             if (!_closed) _worker ??= Task.Run(() => DrainAsync(_stop.Token));
+            ControlTrace.Write("coordinator-start", ("dryRun", _dryRun));
         }
     }
 
@@ -145,6 +158,7 @@ internal sealed class InputCoordinator : IDisposable
         if (mouse.Injected || _disconnected || _closed || _releasePending is not null || _leavePending) return false;
 
         long now = _nowMs();
+        _lastHookCallbackMs = now;
 
         if (!_capture.IsSuppressing)
         {
@@ -179,6 +193,14 @@ internal sealed class InputCoordinator : IDisposable
             Volatile.Write(ref _enterQueued, 1);
             Enqueue(new InputOutboundEvent(InputOutbound.Enter, _remoteX, _remoteY, InjectButton.Left, false, 0, false, 0,
                 false, IsShiftDown()));
+            ControlTrace.Write("capture-request",
+                ("edge", _capture.Crossing.Edge.ToString()),
+                ("remoteEdgeMode", _capture.Options.RemoteEdge.ToString()),
+                ("sourceL", _capture.SourceMonitor?.Bounds.Left), ("sourceT", _capture.SourceMonitor?.Bounds.Top),
+                ("sourceW", _capture.SourceMonitor?.Bounds.Width), ("sourceH", _capture.SourceMonitor?.Bounds.Height),
+                ("targetW", target?.Bounds.Width), ("targetH", target?.Bounds.Height),
+                ("remoteX", _remoteX), ("remoteY", _remoteY),
+                ("shift", IsShiftDown()), ("dryRun", _dryRun));
             return false;
         }
 
@@ -230,6 +252,7 @@ internal sealed class InputCoordinator : IDisposable
     private bool OnKeyLocked(HookKeyEvent key)
     {
         if (key.Injected || _disconnected || _closed) return false;
+        _lastHookCallbackMs = _nowMs();
 
         bool escape = key.Down
                       && key.VirtualKey is VirtualKeyPause or VirtualKeyCancel or VirtualKeyEscape
@@ -292,8 +315,47 @@ internal sealed class InputCoordinator : IDisposable
                     _wake.Writer.TryWrite(true);
                 }
             }
+            WriteSuppressSampleLocked(now);
         }
         if (release is not null) await release.WaitAsync(token).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Amostra periódica (a cada 2 s) do estado de supressão para o control-trace. É o que faltava
+    /// para diagnosticar o "mouse preso": enquanto suprime, o connect.log fica mudo — aqui ficam o
+    /// estimador de posição remota, a idade do heartbeat, a idade do último evento do gancho e o
+    /// fluxo de movimentos (enfileirados × coalescidos × descartados por idade × delta zero).
+    /// </summary>
+    private void WriteSuppressSampleLocked(long now)
+    {
+        if (!_capture.IsSuppressing || now - _lastTraceSampleMs < 2000) return;
+        _lastTraceSampleMs = now;
+
+        long enq = Interlocked.Read(ref _movesEnqueued);
+        long coa = Interlocked.Read(ref _movesCoalesced);
+        long stale = Interlocked.Read(ref _movesStaleDropped);
+        long zero = Interlocked.Read(ref _movesZeroDelta);
+        ControlTrace.Write("suppress-sample",
+            ("state", _capture.State.ToString()),
+            ("edge", _capture.Crossing.Edge.ToString()),
+            ("remoteX", Math.Round(_remoteX, 4)), ("remoteY", Math.Round(_remoteY, 4)),
+            ("movedAway", _movedAwayFromReturnEdge),
+            ("heartbeatAgeMs", _capture.HeartbeatAgeMs(now)),
+            ("hookAgeMs", Math.Max(0, now - _lastHookCallbackMs)),
+            ("movesEnq", enq - _snapMovesEnqueued),
+            ("movesCoalesced", coa - _snapMovesCoalesced),
+            ("movesStale", stale - _snapMovesStaleDropped),
+            ("movesZeroDelta", zero - _snapMovesZeroDelta),
+            ("outbound", _outbound.Count),
+            ("suppressedTotal", SuppressedEvents),
+            ("leavePending", _leavePending),
+            ("releasePending", _releasePending is not null),
+            ("disconnected", _disconnected),
+            ("dryRun", _dryRun));
+        _snapMovesEnqueued = enq;
+        _snapMovesCoalesced = coa;
+        _snapMovesStaleDropped = stale;
+        _snapMovesZeroDelta = zero;
     }
 
     /// <summary>Resultado do ENTER (a UI/rede chama quando o ACK chega).</summary>
@@ -309,6 +371,10 @@ internal sealed class InputCoordinator : IDisposable
 
     private Task RequestRelease(string reason)
     {
+        ControlTrace.Write("release-requested",
+            ("reason", reason), ("stateBefore", _capture.State.ToString()),
+            ("remoteX", _remoteX), ("remoteY", _remoteY),
+            ("movedAway", _movedAwayFromReturnEdge), ("dryRun", _dryRun));
         _capture.EmergencyRelease(reason, _nowMs());
         _heldKeys.Clear();
         if (_outbound.First?.Value.Kind == InputOutbound.Enter) _enterQueued = 0;
@@ -335,6 +401,7 @@ internal sealed class InputCoordinator : IDisposable
         }
         else if (dx == 0 && dy == 0)
         {
+            Interlocked.Increment(ref _movesZeroDelta);
             return;
         }
 
@@ -361,6 +428,9 @@ internal sealed class InputCoordinator : IDisposable
             // O ponteiro local volta já. Feche a captura remota após os comandos pendentes
             // que ainda couberem no prazo, descartando o movimento solto ao final.
             if (_outbound.Last?.Value.Kind == InputOutbound.Move) _outbound.RemoveLast();
+            ControlTrace.Write("return-triggered",
+                ("edge", _capture.Crossing.Edge.ToString()),
+                ("remoteX", _remoteX), ("remoteY", _remoteY), ("dryRun", _dryRun));
             _capture.OnLeave(_nowMs());
             _leavePending = true;
             _leaveDeadlineMs = _nowMs() + (long)WriteTimeout.TotalMilliseconds;
@@ -392,6 +462,7 @@ internal sealed class InputCoordinator : IDisposable
             {
                 last.Value = item;
                 ConnectPerformance.MoveDiscarded();
+                Interlocked.Increment(ref _movesCoalesced);
                 return;
             }
         }
@@ -401,12 +472,14 @@ internal sealed class InputCoordinator : IDisposable
             if (item.Kind == InputOutbound.Move)
             {
                 ConnectPerformance.MoveDiscarded();
+                Interlocked.Increment(ref _movesCoalesced);
                 return;
             }
 
             _ = RequestRelease("fila de controle saturada");
             return;
         }
+        if (item.Kind == InputOutbound.Move) Interlocked.Increment(ref _movesEnqueued);
         _outbound.AddLast(item);
         _wake.Writer.TryWrite(true);
     }
@@ -445,6 +518,7 @@ internal sealed class InputCoordinator : IDisposable
                 ConnectPerformance.InputMoveAge(age);
                 if (age <= MaxMoveAgeMs) return true;
                 ConnectPerformance.MoveDiscarded();
+                Interlocked.Increment(ref _movesStaleDropped);
             }
             if (!_leavePending) return false;
             item = item with { Kind = InputOutbound.Leave };
@@ -495,6 +569,7 @@ internal sealed class InputCoordinator : IDisposable
         {
             _disconnected = true;
             _capture.EmergencyRelease(reason, _nowMs());
+            ControlTrace.Write("disconnect", ("reason", reason), ("dryRun", _dryRun));
             _heldKeys.Clear();
             _outbound.Clear();
         }
@@ -528,6 +603,9 @@ internal sealed class InputCoordinator : IDisposable
                         accepted = _anchorPointer(_lastLocalX, _lastLocalY);
                     }
                     OnEnterAck(accepted);
+                    ControlTrace.Write("capture-ack",
+                        ("accepted", accepted), ("state", _capture.State.ToString()),
+                        ("suppressing", IsSuppressing), ("dryRun", _dryRun));
                     if (IsSuppressing)
                         ConnectLog.Info("Connect: controle remoto iniciado no par.");
                     else
@@ -563,6 +641,7 @@ internal sealed class InputCoordinator : IDisposable
 
             case InputOutbound.Leave:
                 await _sender.LeaveAsync("ponteiro voltou pela borda", token).ConfigureAwait(false);
+                ControlTrace.Write("leave-sent", ("dryRun", _dryRun));
                 lock (_outboundGate) _leavePending = false;
                 ConnectLog.Info("Connect: controle devolvido pela borda.");
                 break;
@@ -619,6 +698,7 @@ internal sealed class InputCoordinator : IDisposable
         {
             if (_closed) return;
             _closed = true;
+            ControlTrace.Write("coordinator-dispose", ("stateBefore", _capture.State.ToString()));
             _capture.EmergencyRelease("coordenador encerrado", _nowMs());
             _outbound.Clear();
         }
