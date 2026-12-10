@@ -300,6 +300,17 @@ public partial class App : System.Windows.Application
         siteGuard.SiteBlocked += site => coordinator.Post(new IslandEvent.NoticeRaised(
             new Notice($"{BlockedSites.DisplayName(site)} bloqueado", "Pomodoro raivoso ativo", "timer")));
 
+        // Tampermonkey watchdog: if the guard userscript disappears while a browser page is open, the
+        // machine is muted with inverted colors until the script (and its heartbeat) returns. Armed only
+        // by a real heartbeat, and never started in demo/smoke mode.
+        if (!demo)
+        {
+            var tampermonkeyWatchdog = sp.GetRequiredService<TampermonkeyWatchdogService>();
+            tampermonkeyWatchdog.ScriptMissing += () => coordinator.Post(new IslandEvent.NoticeRaised(
+                new Notice("Script do Tampermonkey não detectado", "Computador mudo e cores invertidas até a extensão voltar", "timer")));
+            tampermonkeyWatchdog.Start();
+        }
+
         // A phone block follows each Angry focus and each timed break. With automatic advance, the focus block already
         // covers the break up to its final three minutes; the break notification refreshes that deadline when the break starts.
         // Manual plans start a break block only when the user starts that timer, so an indefinite wait is not counted as

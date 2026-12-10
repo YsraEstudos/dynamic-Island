@@ -134,8 +134,10 @@ public static class ServiceRegistration
             s.AddSingleton<FakeMediaService>();
             s.AddSingleton<FakeVolumeService>();
             s.AddSingleton<FakeDisplayService>();
+            s.AddSingleton<FakeColorFilterService>();
             s.AddSingleton<IMediaService>(sp => sp.GetRequiredService<FakeMediaService>());
             s.AddSingleton<IVolumeService>(sp => sp.GetRequiredService<FakeVolumeService>());
+            s.AddSingleton<IColorFilterService>(sp => sp.GetRequiredService<FakeColorFilterService>());
             s.AddSingleton<IDisplayService>(sp => sp.GetRequiredService<FakeDisplayService>());
         }
         else
@@ -144,6 +146,7 @@ public static class ServiceRegistration
             s.AddSingleton<ISystemNoticeSource, WindowsDeviceNoticeSource>();
             s.AddSingleton<IMediaService, WindowsMediaService>();
             s.AddSingleton<IVolumeService, WindowsVolumeService>();
+            s.AddSingleton<IColorFilterService, WindowsColorFilterService>();
             s.AddSingleton<IDisplayService>(sp => new FullscreenDetector(
                 sp.GetService<ILogger<FullscreenDetector>>(),
                 () => sp.GetRequiredService<SettingsHolder>().Current.GameProcesses));
@@ -186,6 +189,14 @@ public static class ServiceRegistration
         s.AddSingleton(sp => new Island.Windows.Pomodoro.AngryLiveStateStore(
             log: sp.GetService<ILogger<Island.Windows.Pomodoro.AngryLiveStateStore>>()));
         s.AddSingleton(sp => new ForegroundSiteGuard(sp.GetService<ILogger<ForegroundSiteGuard>>()));
+        // Tampermonkey watchdog: loopback heartbeat listener. Constructing it binds nothing; App starts it
+        // (never in demo). demo gets no persisted punishment store.
+        s.AddSingleton(sp => new TampermonkeyWatchdogService(
+            sp.GetRequiredService<IVolumeService>(),
+            sp.GetRequiredService<IColorFilterService>(),
+            sp.GetRequiredService<IIslandScheduler>(),
+            store: demo ? null : new JsonTampermonkeyWatchdogStore(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DynamicIsland", "tampermonkey-watchdog.json"), sp.GetService<ILogger<JsonTampermonkeyWatchdogStore>>()),
+            log: sp.GetService<ILogger<TampermonkeyWatchdogService>>()));
         s.AddSingleton<ClipboardHistory>();
         s.AddSingleton<FileTray>();
         if (demo) s.AddSingleton<IClipboardService, FakeClipboardService>();
