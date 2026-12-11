@@ -128,6 +128,65 @@ public sealed class GuardEngineTests
     }
 
     [Fact]
+    public async Task Stop_joins_unlock_without_restoring_the_same_state_twice()
+    {
+        using var entered = new ManualResetEventSlim();
+        using var finish = new ManualResetEventSlim();
+        int restores = 0;
+        var (engine, _, root) = CreateEngine(remove: () =>
+        {
+            Interlocked.Increment(ref restores);
+            entered.Set();
+            return finish.Wait(TimeSpan.FromSeconds(5));
+        });
+
+        Task<string> unlock = Task.Run(() =>
+            engine.HandleRequest("UNLOCK " + TestPaths.Encode("senha-de-teste")));
+        Task? stop = null;
+        try
+        {
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
+            using var stopStarted = new ManualResetEventSlim();
+            stop = Task.Run(() =>
+            {
+                stopStarted.Set();
+                engine.Stop();
+            });
+            Assert.True(stopStarted.Wait(TimeSpan.FromSeconds(5)));
+            finish.Set();
+            Assert.Equal("OK", await unlock.WaitAsync(TimeSpan.FromSeconds(5)));
+            await stop.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(1, restores);
+        }
+        finally
+        {
+            finish.Set();
+            if (stop is not null) await stop.WaitAsync(TimeSpan.FromSeconds(5));
+            engine.Dispose();
+            TestPaths.TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public void Stop_restores_again_if_protection_was_reactivated()
+    {
+        int restores = 0;
+        var (engine, _, root) = CreateEngine(remove: () => { restores++; return true; });
+        try
+        {
+            Assert.Equal("OK", engine.HandleRequest("UNLOCK " + TestPaths.Encode("senha-de-teste")));
+            Assert.Equal("OK", engine.HandleRequest("LOCK"));
+            engine.Stop();
+            Assert.Equal(2, restores);
+        }
+        finally
+        {
+            engine.Dispose();
+            TestPaths.TryDelete(root);
+        }
+    }
+
+    [Fact]
     public void Lockout_after_five_failures_blocks_even_the_right_password()
     {
         var now = new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);

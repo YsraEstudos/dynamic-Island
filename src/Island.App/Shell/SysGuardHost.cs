@@ -36,6 +36,7 @@ public sealed partial class SysGuardHost : IDisposable
     private WinForms.Form? _previewForm;
     private Thread? _previewThread;
     private int _refreshing;
+    private int _protectionOperationRunning;
     private bool _degradedNotified;
     private bool _vpnNotified;
     private bool _logInitialized;
@@ -539,7 +540,7 @@ public sealed partial class SysGuardHost : IDisposable
     }
 
     /// <summary>Lock/unlock the protection (password prompt on the UI thread, pipe call off it).</summary>
-    public void ToggleProtection() => _ = ToggleProtectionAsync();
+    public void ToggleProtection() => _ = RunProtectionOperationAsync(ToggleProtectionAsync);
 
     private async Task ToggleProtectionAsync()
     {
@@ -593,7 +594,7 @@ public sealed partial class SysGuardHost : IDisposable
     }
 
     /// <summary>Removes the protection via the service. The island keeps running; only the SysGuard component goes away.</summary>
-    public void UninstallProtection() => _ = UninstallProtectionAsync();
+    public void UninstallProtection() => _ = RunProtectionOperationAsync(UninstallProtectionAsync);
 
     private async Task UninstallProtectionAsync()
     {
@@ -625,7 +626,7 @@ public sealed partial class SysGuardHost : IDisposable
     }
 
     /// <summary>Runs the elevated repair/setup off the UI thread.</summary>
-    public void RepairProtection() => _ = RepairProtectionAsync();
+    public void RepairProtection() => _ = RunProtectionOperationAsync(RepairProtectionAsync);
 
     private async Task RepairProtectionAsync()
     {
@@ -642,6 +643,24 @@ public sealed partial class SysGuardHost : IDisposable
         }
 
         RefreshProtectionStatus();
+    }
+
+    private async Task RunProtectionOperationAsync(Func<Task> operation)
+    {
+        if (_disposed) return;
+        if (Interlocked.Exchange(ref _protectionOperationRunning, 1) != 0)
+        {
+            Notify("SysGuard", "Aguarde a operação de proteção em andamento.");
+            return;
+        }
+
+        try { await operation(); }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "Falha na operação de proteção do SysGuard");
+            Notify("SysGuard", "Não foi possível concluir a operação de proteção.");
+        }
+        finally { Interlocked.Exchange(ref _protectionOperationRunning, 0); }
     }
 
     /// <summary>Shows a fused-app notice on the island. Safe to call from agent/background threads.</summary>

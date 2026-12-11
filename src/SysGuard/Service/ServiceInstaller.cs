@@ -17,6 +17,8 @@ internal sealed record InstallOutcome(bool Success, string? Error)
 internal static class ServiceInstaller
 {
     private static readonly ICommandRunner Runner = new ProcessCommandRunner();
+    // Uma versão anterior pode gastar até dois minutos restaurando o hosts antes das chamadas de DNS.
+    private static readonly TimeSpan MainServiceStopTimeout = TimeSpan.FromMinutes(4);
 
     public static bool IsInstalled => ScService.IsInstalled();
 
@@ -311,12 +313,13 @@ internal static class ServiceInstaller
             state = QueryStateWithRetry(serviceName);
         }
 
-        if (state == 3) return ScService.WaitForState(Runner, running: false, TimeSpan.FromSeconds(20), serviceName);
+        TimeSpan stopTimeout = serviceName == AppInfo.ServiceName ? MainServiceStopTimeout : TimeSpan.FromSeconds(25);
+        if (state == 3) return ScService.WaitForState(Runner, running: false, stopTimeout, serviceName);
 
         if (state == 4)
         {
             ScService.Stop(Runner, serviceName);
-            if (!ScService.WaitForState(Runner, running: false, TimeSpan.FromSeconds(25), serviceName))
+            if (!ScService.WaitForState(Runner, running: false, stopTimeout, serviceName))
             {
                 Log.Error($"Instalação: o serviço {serviceName} não parou; abortando.");
                 return false;
@@ -826,7 +829,14 @@ internal static class ServiceInstaller
             // A instalação não tocou o sistema: instalação anterior intacta, nenhum registro ou
             // proteção pode ser removido daqui. Se o serviço foi parado no caminho, religa.
             Log.Info("Rollback: nenhuma alteração foi feita antes da falha; nada a desfazer.");
-            if (wasInstalled) TryRestartExistingService();
+            bool restarted = wasInstalled && TryRestartExistingService();
+            if (!restarted && watchdogWasInstalled)
+            {
+                // O vigia acompanha STOP_PENDING e tenta religar o principal quando ele terminar de parar.
+                var watchdogStart = ScService.Start(Runner, AppInfo.WatchdogServiceName);
+                if (!watchdogStart.Success && !ScService.IsRunning(Runner, AppInfo.WatchdogServiceName))
+                    Log.Error("Rollback: não foi possível religar o vigia: " + watchdogStart.Output);
+            }
             TryDeleteFile(AppInfo.InstallLockPath);
             return;
         }

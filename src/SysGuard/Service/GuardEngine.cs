@@ -24,6 +24,7 @@ internal sealed class GuardEngine : IDisposable
     private bool _unlocked;
     private bool _stopping;
     private bool _uninstalling;
+    private bool _restorationCompleted; // Guarded by _applyGate.
     private volatile bool _lastApplyOk;
     private string? _lastVpnSignature;
 
@@ -128,7 +129,8 @@ internal sealed class GuardEngine : IDisposable
         {
             lock (_applyGate)
             {
-                bool ok = _removeProtection();
+                bool ok = _restorationCompleted || _removeProtection();
+                _restorationCompleted = ok;
                 Log.Info(ok ? "Serviço parado; proteção removida." : "Serviço parado; restauração parcial.");
             }
         }
@@ -280,38 +282,50 @@ internal sealed class GuardEngine : IDisposable
 
     private string Lock()
     {
-        if (IsProtected) return "OK";
+        lock (_applyGate)
+        {
+            lock (_gate)
+            {
+                if (_stopping) return "ERR UNAVAILABLE";
+                if (!_unlocked) return "OK";
+                _unlocked = false;
+            }
 
-        lock (_gate) _unlocked = false;
-        bool ok;
-        lock (_applyGate) ok = _applyProtection();
-        SetHealth(ok);
-        Log.Info("Proteção reativada pela bandeja.");
-        return ok ? "OK" : "OK PARTIAL";
+            _restorationCompleted = false;
+            bool applied = _applyProtection();
+            SetHealth(applied);
+            Log.Info("Proteção reativada pela bandeja.");
+            return applied ? "OK" : "OK PARTIAL";
+        }
     }
 
     private string Unlock(string encodedPassword)
     {
         string auth = Authenticate(encodedPassword, out _);
         if (auth != "OK") return auth;
-        if (!IsProtected) return "OK";
 
-        lock (_gate) _unlocked = true;
-
-        bool restored;
-        lock (_applyGate) restored = _removeProtection();
-        if (!restored)
+        lock (_applyGate)
         {
-            // Não desbloqueia "pela metade": volta a proteger e informa a falha.
-            lock (_gate) _unlocked = false;
-            lock (_applyGate) SetHealth(_applyProtection());
-            Log.Error("Desbloqueio abortado: restauração falhou; proteção reaplicada.");
-            return "ERR RESTORE";
-        }
+            lock (_gate)
+            {
+                if (_stopping) return "ERR UNAVAILABLE";
+                if (_unlocked) return "OK";
+                _unlocked = true;
+            }
 
-        SetHealth(true);
-        Log.Info("Proteção desativada com senha.");
-        return "OK";
+            _restorationCompleted = _removeProtection();
+            if (!_restorationCompleted)
+            {
+                lock (_gate) _unlocked = false;
+                SetHealth(_applyProtection());
+                Log.Error("Desbloqueio abortado: restauração falhou; proteção reaplicada.");
+                return "ERR RESTORE";
+            }
+
+            SetHealth(true);
+            Log.Info("Proteção desativada com senha.");
+            return "OK";
+        }
     }
 
     private string ChangePassword(string payload)
