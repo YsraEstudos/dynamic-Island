@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using System.Diagnostics;
 using Island.Core.Phone;
 using Microsoft.Extensions.Logging;
 
@@ -20,8 +21,10 @@ public sealed class PhoneTokenSyncListener : IDisposable
 {
     public const string BaseUrl = "https://ntfy.sh";
 
-    /// <summary>How long a confirmed listener waits before reconnecting after a dropped stream.</summary>
-    public static readonly TimeSpan ReconnectDelay = TimeSpan.FromSeconds(5);
+    /// <summary>Maximum delay after repeated token-sync connection failures while running in the background.</summary>
+    public static readonly TimeSpan MaxReconnectDelay = TimeSpan.FromSeconds(60);
+
+    private static readonly TimeSpan StableConnectionDuration = TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// The phone publishes once per app launch and ntfy keeps messages for hours, so the first connection must
@@ -35,6 +38,8 @@ public sealed class PhoneTokenSyncListener : IDisposable
     private readonly HttpClient _http;
     private readonly Func<DateTimeOffset> _clock;
     private readonly ILogger? _log;
+    private readonly Func<double> _jitterSource;
+    private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly string? _topic;
     private readonly object _gate = new();
     private CancellationTokenSource? _streamCts;
@@ -43,11 +48,14 @@ public sealed class PhoneTokenSyncListener : IDisposable
     private bool _firstConnect = true;
 
     /// <param name="projectId">Firebase project id read from the FCM service account; a blank value disables the listener.</param>
-    public PhoneTokenSyncListener(HttpClient http, string projectId, Func<DateTimeOffset>? clock = null, ILogger? log = null)
+    public PhoneTokenSyncListener(HttpClient http, string projectId, Func<DateTimeOffset>? clock = null, ILogger? log = null,
+        Func<double>? jitterSource = null, Func<TimeSpan, CancellationToken, Task>? delay = null)
     {
         _http = http ?? throw new ArgumentNullException(nameof(http));
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
         _log = log;
+        _jitterSource = jitterSource ?? Random.Shared.NextDouble;
+        _delay = delay ?? Task.Delay;
         _topic = string.IsNullOrWhiteSpace(projectId) ? null : PhoneTokenSync.TopicFor(projectId);
     }
 
@@ -103,8 +111,11 @@ public sealed class PhoneTokenSyncListener : IDisposable
 
     private async Task StreamAsync(string topic, CancellationToken ct)
     {
+        int failureAttempt = 0;
         while (!ct.IsCancellationRequested)
         {
+            long started = Stopwatch.GetTimestamp();
+            bool successfulResponse = false;
             try
             {
                 TimeSpan lookback = _firstConnect ? InitialLookback : SinceOverlap;
@@ -121,7 +132,7 @@ public sealed class PhoneTokenSyncListener : IDisposable
                 }
                 else
                 {
-                    _firstConnect = false;
+                    successfulResponse = true;
                     await using Stream stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
                     using var reader = new StreamReader(stream);
                     while (!ct.IsCancellationRequested)
@@ -132,11 +143,11 @@ public sealed class PhoneTokenSyncListener : IDisposable
                     }
                 }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 break;
             }
-            catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException)
+            catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or IOException)
             {
                 _log?.LogWarning("Phone token-sync stream failed ({Message}); retrying", ex.Message);
             }
@@ -145,9 +156,16 @@ public sealed class PhoneTokenSyncListener : IDisposable
                 _log?.LogWarning(ex, "Phone token-sync stream failed unexpectedly; retrying");
             }
 
+            if (successfulResponse && Stopwatch.GetElapsedTime(started) >= StableConnectionDuration)
+            {
+                failureAttempt = 0;
+                _firstConnect = false;
+            }
+
             try
             {
-                await Task.Delay(ReconnectDelay, ct).ConfigureAwait(false);
+                TimeSpan delay = PhoneStreamRetryBackoff.GetDelay(failureAttempt++, MaxReconnectDelay, _jitterSource());
+                await _delay(delay, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -159,6 +177,7 @@ public sealed class PhoneTokenSyncListener : IDisposable
     private void HandleLine(string line)
     {
         if (!PhoneTokenSync.TryParseNtfyLine(line, out string? token)) return;
+        _firstConnect = false;
 
         try
         {

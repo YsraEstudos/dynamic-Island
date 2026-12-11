@@ -78,6 +78,35 @@ public class ClipboardHistoryTests
     }
 
     [Fact]
+    public void Image_retention_stays_within_64_MiB_and_preserves_text()
+    {
+        const long imageBudget = 64L * 1024 * 1024;
+        const int screenshotBytes = 16 * 1024 * 1024;
+        var history = History();
+        history.Add(Text("text survives image trimming"));
+
+        for (var i = 0; i < 5; i++)
+        {
+            var screenshot = GC.AllocateUninitializedArray<byte>(screenshotBytes);
+            new Random(i + 1).NextBytes(screenshot);
+            screenshot[0] = (byte)i;
+            history.Add(Image(screenshot));
+        }
+
+        var items = history.Items;
+        long retainedImageBytes = items.Where(item => item.Kind == ClipboardKind.Image)
+            .Sum(item => (long)item.ImageBytes!.Length);
+
+        Assert.True(retainedImageBytes <= imageBudget,
+            $"Retained {retainedImageBytes:N0} image bytes above the {imageBudget:N0} byte budget.");
+        Assert.Equal(4, items.Count(item => item.Kind == ClipboardKind.Image));
+        Assert.Contains(items, item => item.Text == "text survives image trimming");
+        Assert.Equal(new byte[] { 4, 3, 2, 1 }, items
+            .Where(item => item.Kind == ClipboardKind.Image)
+            .Select(item => item.ImageBytes![0]));
+    }
+
+    [Fact]
     public void Limit_is_at_least_one()
     {
         var history = History(maxItems: 0);

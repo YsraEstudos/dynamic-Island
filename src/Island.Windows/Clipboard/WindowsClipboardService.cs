@@ -17,7 +17,6 @@ namespace Island.Windows.Clipboard;
 public sealed class WindowsClipboardService : IClipboardService
 {
     private const int MaxTextChars = 20_000;
-    private const int MaxImageBytes = 25 * 1024 * 1024;
     private const int DebounceMs = 300;
     private const int OpenAttempts = 5;
     private const int OpenRetryDelayMs = 20;
@@ -29,7 +28,7 @@ public sealed class WindowsClipboardService : IClipboardService
     private readonly Func<uint, ClipboardItem?> _capture;
     private readonly Func<bool> _captureEnabled;
 
-    // Registered formats used for the privacy checks and for PNG output. 0 means the registration failed.
+    // Registered formats used for the privacy checks and PNG input/output. 0 means registration failed.
     private readonly uint _formatExcludeFromMonitoring;
     private readonly uint _formatCanIncludeInHistory;
     private readonly uint _formatCanUploadToCloud;
@@ -114,7 +113,7 @@ public sealed class WindowsClipboardService : IClipboardService
     {
         try
         {
-            if (imageBytes is null || imageBytes.Length == 0 || imageBytes.Length > MaxImageBytes) return;
+            if (imageBytes is null || imageBytes.Length == 0 || imageBytes.Length > ClipboardImageConverter.MaxImageBytes) return;
 
             if (ClipboardImageConverter.IsBmp(imageBytes))
             {
@@ -255,8 +254,8 @@ public sealed class WindowsClipboardService : IClipboardService
             return string.IsNullOrEmpty(text) ? null : ClipboardItem.FromText(text);
         }
 
-        byte[]? bmp = ReadImageAsBmp();
-        return bmp is null ? null : ClipboardItem.FromImage(bmp);
+        byte[]? image = ReadImage();
+        return image is null ? null : ClipboardItem.FromImage(image);
     }
 
     private bool IsMarkedPrivate()
@@ -316,35 +315,45 @@ public sealed class WindowsClipboardService : IClipboardService
         }
     }
 
-    private static byte[]? ReadImageAsBmp()
+    private byte[]? ReadImage()
     {
-        uint format = NativeMethods.IsClipboardFormatAvailable(NativeMethods.CF_DIBV5) ? NativeMethods.CF_DIBV5
+        byte[]? png = _formatPng != 0 && NativeMethods.IsClipboardFormatAvailable(_formatPng)
+            ? ReadClipboardBytes(_formatPng)
+            : null;
+
+        uint dibFormat = NativeMethods.IsClipboardFormatAvailable(NativeMethods.CF_DIBV5) ? NativeMethods.CF_DIBV5
             : NativeMethods.IsClipboardFormatAvailable(NativeMethods.CF_DIB) ? NativeMethods.CF_DIB
             : 0;
-        if (format == 0) return null;   // CF_BITMAP only (a GDI handle) is not supported
+        return ClipboardImageConverter.SelectPngOrDib(png,
+            () => dibFormat == 0 ? null : ReadClipboardBytes(dibFormat));
+    }
 
+    private static byte[]? ReadClipboardBytes(uint format)
+    {
+        if (format == 0) return null;
         IntPtr handle = GetClipboardDataChecked(format);
         if (handle == IntPtr.Zero) return null;
 
-        // Lock before size (see ReadUnicodeText).
+        // Lock before size (see ReadUnicodeText). This keeps both the optional PNG and DIB fallback
+        // bounded while copying clipboard-owned memory into this helper process.
         IntPtr ptr = NativeMethods.GlobalLock(handle);
         if (ptr == IntPtr.Zero) return null;
 
-        byte[]? dib = null;
+        byte[]? bytes = null;
         try
         {
             ulong size = NativeMethods.GlobalSize(handle);
-            if (size >= 40 && size <= MaxImageBytes)
+            if (size >= 40 && size <= ClipboardImageConverter.MaxImageBytes)
             {
-                dib = new byte[(int)size];
-                Marshal.Copy(ptr, dib, 0, dib.Length);
+                bytes = new byte[(int)size];
+                Marshal.Copy(ptr, bytes, 0, bytes.Length);
             }
         }
         finally
         {
             NativeMethods.GlobalUnlock(handle);
         }
-        return dib is null ? null : ClipboardImageConverter.DibToBmp(dib);
+        return bytes;
     }
 
     /// <summary>

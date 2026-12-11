@@ -136,6 +136,118 @@ public sealed class CaptureControllerTests
     }
 
     [Fact]
+    public async Task Dispose_waits_for_a_stop_already_finalizing()
+    {
+        var capture = new DelayedStopCaptureService();
+        var controller = new CaptureController(capture, Folder, _ => { }, fileExists: _ => false);
+        Assert.True(await controller.StartRecordingAsync());
+
+        Task stop = controller.StopRecordingAsync();
+        await capture.StopEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Task dispose = Task.Run(controller.Dispose);
+        try
+        {
+            await Task.Delay(50);
+            Assert.False(dispose.IsCompleted);
+        }
+        finally
+        {
+            capture.ReleaseStop.TrySetResult();
+            await stop.WaitAsync(TimeSpan.FromSeconds(2));
+            await dispose.WaitAsync(TimeSpan.FromSeconds(2));
+        }
+
+        Assert.False(capture.IsRecording);
+    }
+
+    [Fact]
+    public async Task Handoff_waits_for_a_start_in_flight_then_finalizes_the_recording()
+    {
+        var capture = new DelayedStopCaptureService { DelayStart = true };
+        using var controller = new CaptureController(capture, Folder, _ => { }, fileExists: _ => false);
+
+        Task<bool> start = controller.StartRecordingAsync();
+        await capture.StartEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Task<bool> handoff = controller.StopRecordingForHandoffAsync();
+        await Task.Delay(50);
+        Assert.False(handoff.IsCompleted);
+
+        capture.ReleaseStart.TrySetResult();
+        Assert.True(await start.WaitAsync(TimeSpan.FromSeconds(2)));
+        await capture.StopEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(handoff.IsCompleted);
+
+        capture.ReleaseStop.TrySetResult();
+        Assert.True(await handoff.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.False(capture.IsRecording);
+        Assert.False(await controller.StartRecordingAsync());
+
+        controller.CancelHandoffPreparation();
+        Assert.True(await controller.StartRecordingAsync());
+        capture.DelayStop = false;
+        Assert.True(await controller.StopRecordingAsync());
+    }
+
+    [Fact]
+    public async Task Handoff_waits_for_a_routine_stop_already_finalizing()
+    {
+        var capture = new DelayedStopCaptureService();
+        using var controller = new CaptureController(capture, Folder, _ => { }, fileExists: _ => false);
+        Assert.True(await controller.StartRecordingAsync());
+
+        Task<bool> stop = controller.StopRecordingAsync();
+        await capture.StopEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Task<bool> handoff = controller.StopRecordingForHandoffAsync();
+        await Task.Delay(50);
+        Assert.False(handoff.IsCompleted);
+
+        capture.ReleaseStop.TrySetResult();
+        Assert.True(await stop.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.True(await handoff.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.False(capture.IsRecording);
+    }
+
+    [Fact]
+    public async Task Handoff_does_not_treat_idle_as_success_when_the_in_flight_stop_failed()
+    {
+        var capture = new DelayedStopCaptureService { DelayStop = false, FailStop = true };
+        using var controller = new CaptureController(capture, Folder, _ => { }, fileExists: _ => false);
+        Assert.True(await controller.StartRecordingAsync());
+
+        Task<bool> stop = controller.StopRecordingAsync();
+        await capture.StopEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Task<bool> handoff = controller.StopRecordingForHandoffAsync();
+
+        Assert.False(await stop.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.False(await handoff.WaitAsync(TimeSpan.FromSeconds(2)));
+    }
+
+    [Fact]
+    public async Task Handoff_times_out_without_disposing_a_worker_that_is_still_finalizing()
+    {
+        var capture = new DelayedStopCaptureService();
+        using var controller = new CaptureController(capture, Folder, _ => { }, fileExists: _ => false);
+        Assert.True(await controller.StartRecordingAsync());
+
+        Task<bool> handoff = controller.StopRecordingForHandoffAsync();
+        bool returnedInTime = await Task.WhenAny(handoff, Task.Delay(TimeSpan.FromSeconds(6))) == handoff;
+        try
+        {
+            Assert.True(returnedInTime, "The handoff must return within its bounded wait.");
+            Assert.False(await handoff);
+            Assert.Equal(RecordingPhase.Stopping, controller.Phase);
+            Assert.True(capture.IsRecording);
+        }
+        finally
+        {
+            capture.ReleaseStop.TrySetResult();
+            if (!handoff.IsCompleted) await handoff.WaitAsync(TimeSpan.FromSeconds(2));
+        }
+
+        Assert.Equal(RecordingPhase.Idle, controller.Phase);
+    }
+
+    [Fact]
     public async Task Screenshot_during_a_recording_is_allowed()
     {
         var fake = new FakeScreenCaptureService();
@@ -154,5 +266,46 @@ public sealed class CaptureControllerTests
         public override DateTimeOffset GetUtcNow() => _now;
 
         public void Advance(TimeSpan by) => _now += by;
+    }
+
+    private sealed class DelayedStopCaptureService : IScreenCaptureService
+    {
+        private readonly object _gate = new();
+        private bool _recording;
+
+        public event EventHandler? RecordingEnded { add { } remove { } }
+        public bool DelayStart { get; set; }
+        public bool DelayStop { get; set; } = true;
+        public bool FailStop { get; set; }
+        public TaskCompletionSource StartEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ReleaseStart { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource StopEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ReleaseStop { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool IsRecording { get { lock (_gate) return _recording; } }
+        public int StopCount { get; private set; }
+
+        public Task<bool> SaveScreenshotAsync(string path) => Task.FromResult(true);
+
+        public async Task<bool> StartRecordingAsync(string path)
+        {
+            StartEntered.TrySetResult();
+            if (DelayStart) await ReleaseStart.Task;
+            lock (_gate) _recording = true;
+            return true;
+        }
+
+        public async Task StopRecordingAsync()
+        {
+            StopEntered.TrySetResult();
+            if (DelayStop) await ReleaseStop.Task;
+            if (FailStop) throw new IOException("simulated finalization failure");
+            lock (_gate)
+            {
+                _recording = false;
+                StopCount++;
+            }
+        }
+
+        public void Dispose() { }
     }
 }

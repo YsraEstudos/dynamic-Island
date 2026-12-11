@@ -6,6 +6,7 @@ namespace Island.Core.Clipboard;
 /// <summary>In-memory only (never persisted, for privacy). Newest first. Thread-safe.</summary>
 public sealed class ClipboardHistory
 {
+    private const long MaxRetainedImageBytes = 64L * 1024 * 1024;
     private static readonly Regex LinkPattern = new(@"^https?://\S+$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex ColorPattern = new(@"^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$", RegexOptions.CultureInvariant);
 
@@ -33,7 +34,8 @@ public sealed class ClipboardHistory
 
     /// <summary>
     /// Adds at the top. An identical entry already present (same Kind and Text, or same Image bytes) is removed
-    /// and the new one is inserted on top. Trims the oldest entries to settings.ClipboardMaxItems (at least 1).
+    /// and the new one is inserted on top. Trims the oldest entries to settings.ClipboardMaxItems (at least 1)
+    /// and keeps retained image payloads within a 64 MiB budget.
     /// Items without content (null or whitespace text for non-image kinds, empty image bytes) are ignored.
     /// </summary>
     public void Add(ClipboardItem item)
@@ -47,6 +49,7 @@ public sealed class ClipboardHistory
             _items.RemoveAll(existing => IsSameContent(existing, item));
             _items.Insert(0, item);
             if (_items.Count > max) _items.RemoveRange(max, _items.Count - max);
+            if (item.Kind == ClipboardKind.Image) TrimImagesToByteBudget();
         }
 
         Changed?.Invoke();
@@ -93,5 +96,23 @@ public sealed class ClipboardHistory
         return a.Kind == ClipboardKind.Image
             ? a.ImageBytes is not null && b.ImageBytes is not null && a.ImageBytes.AsSpan().SequenceEqual(b.ImageBytes)
             : string.Equals(a.Text, b.Text, StringComparison.Ordinal);
+    }
+
+    private void TrimImagesToByteBudget()
+    {
+        long retainedBytes = 0;
+        for (int index = 0; index < _items.Count; index++)
+        {
+            var item = _items[index];
+            if (item.Kind != ClipboardKind.Image || item.ImageBytes is not { Length: > 0 } bytes) continue;
+
+            if (bytes.LongLength > MaxRetainedImageBytes - retainedBytes)
+            {
+                _items.RemoveAt(index--);
+                continue;
+            }
+
+            retainedBytes += bytes.LongLength;
+        }
     }
 }

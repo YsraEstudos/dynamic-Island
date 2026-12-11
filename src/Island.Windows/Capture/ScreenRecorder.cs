@@ -11,9 +11,10 @@ namespace Island.Windows.Capture;
 /// stretching the video. The thread sleeps between slots, so an idle recording costs little CPU beyond the grab itself.
 /// The file is finished on the recording thread before it exits, whether the stop was requested or an error occurred.
 /// </summary>
-internal sealed class ScreenRecorder : IDisposable
+internal sealed class ScreenRecorder
 {
-    private const int JoinTimeoutSeconds = 10;
+    private readonly object _stopGate = new();
+    private readonly TaskCompletionSource<bool> _finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private readonly string _path;
     private readonly ScreenRect _source;
@@ -23,9 +24,7 @@ internal sealed class ScreenRecorder : IDisposable
     private readonly ILogger? _log;
     private readonly ManualResetEventSlim _stop = new(false);
     private Mp4VideoWriter? _writer;
-    private Thread? _thread;
-    private volatile bool _stopRequested;
-    private bool _disposed;
+    private bool _stopRequested;
 
     public ScreenRecorder(string path, ScreenRect source, int width, int height, int fps, ILogger? log)
     {
@@ -43,15 +42,15 @@ internal sealed class ScreenRecorder : IDisposable
     /// <summary>Opens the MP4 and starts the thread. Throws when the file cannot be created.</summary>
     public void Start()
     {
-        _writer = new Mp4VideoWriter(_path, _width, _height, _fps, CaptureSize.BitrateFor(_width, _height, _fps));
         try
         {
-            _thread = new Thread(Run) { IsBackground = true, Name = "Island.ScreenRecorder" };
-            _thread.Start();
+            _writer = new Mp4VideoWriter(_path, _width, _height, _fps, CaptureSize.BitrateFor(_width, _height, _fps));
+            new Thread(Run) { IsBackground = true, Name = "Island.ScreenRecorder" }.Start();
         }
         catch
         {
-            _writer.Dispose();
+            _writer?.Dispose();
+            _stop.Dispose();
             _writer = null;
             throw;
         }
@@ -98,28 +97,38 @@ internal sealed class ScreenRecorder : IDisposable
                 failed = true;
                 _log?.LogError(ex, "Finishing the recording file failed; the MP4 may be unplayable.");
             }
-            _writer?.Dispose();
-            _writer = null;
+            try
+            {
+                _writer?.Dispose();
+            }
+            catch (Exception ex)
+            {
+                failed = true;
+                _log?.LogError(ex, "Releasing the MP4 writer failed.");
+            }
 
-            if (failed && !_stopRequested) EndedByError?.Invoke();
+            bool failedWithoutStop;
+            lock (_stopGate)
+            {
+                _stop.Dispose();
+                _finished.TrySetResult(!failed);
+                failedWithoutStop = failed && !_stopRequested;
+            }
+            if (failedWithoutStop) EndedByError?.Invoke();
         }
     }
 
-    /// <summary>Stops the thread, finalizes the file and releases the stop event. Safe to call more than once.</summary>
-    public void Dispose()
+    /// <summary>Requests stop and completes only after the recording thread finishes and releases the MP4.</summary>
+    public Task<bool> StopAsync()
     {
-        if (_disposed) return;
-        _disposed = true;
-        _stopRequested = true;
-        _stop.Set();
-
-        Thread? thread = _thread;
-        // Never join the current thread: EndedByError can dispose the recorder from inside its own loop.
-        if (thread is not null && thread != Thread.CurrentThread && thread.IsAlive)
+        lock (_stopGate)
         {
-            if (!thread.Join(TimeSpan.FromSeconds(JoinTimeoutSeconds)))
-                _log?.LogWarning("The recording thread did not finish within {Seconds} s.", JoinTimeoutSeconds);
+            if (!_finished.Task.IsCompleted && !_stopRequested)
+            {
+                _stopRequested = true;
+                _stop.Set();
+            }
+            return _finished.Task;
         }
-        _stop.Dispose();
     }
 }

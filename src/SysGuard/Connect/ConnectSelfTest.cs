@@ -1045,7 +1045,7 @@ internal static class ConnectSelfTest
         bool separated = !ClipboardProtocol.TryParseInlineRich(plain, out _, out _, out _, out _, out _)
                          && !ClipboardProtocol.TryParseInline(htmlPayload, out _, out _);
 
-        // HTML vence o texto puro quando os dois estão no clipboard.
+        // Quando os dois formatos existem, envia texto puro com HTML no mesmo payload.
         var sent = new List<string?>();
         using var bridge = new ClipboardBridge(
             () => new ClipboardPolicy(),
@@ -1056,8 +1056,9 @@ internal static class ConnectSelfTest
 
         bool precedence = bridge.OnLocalCapture(new ClipboardCapture(1, "texto puro", false, false, null, null, html, null))
                           && sent.Count == 1
-                          && ClipboardProtocol.TryParseInlineRich(sent[0], out _, out var sentFormat, out var sentContent, out _, out _)
-                          && sentFormat == "html" && sentContent == html;
+                          && ClipboardProtocol.TryParseInline(sent[0], out var sentText, out _)
+                          && sentText is { Text: "texto puro", Rich: { Format: "html" } rich }
+                          && rich.Text == html;
 
         bool ok = htmlOk && rtfOk && separated && precedence;
         if (!ok) Note($"rico: html {htmlOk}, rtf {rtfOk}, separação {separated}, precedência {precedence}.");

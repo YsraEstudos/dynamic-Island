@@ -13,6 +13,7 @@ using Island.App.Widgets;
 using Island.Core.Abstractions;
 using Island.Core.Application;
 using Island.Core.Clipboard;
+using Island.Core.Capture;
 using Island.Core.Pomodoro;
 using Island.Core.Progress;
 using Island.Core.Tasks;
@@ -44,6 +45,8 @@ public partial class App : System.Windows.Application
     private SingleInstanceGuard? _guard;
     private ServiceProvider? _services;
     private IslandWindow? _window;
+    private ClipboardCaptureQueue? _clipboardCaptureQueue;
+    private EventHandler<ClipboardItem>? _clipboardItemCaptured;
     private PomodoroTransitionWindow? _pomodoroTransitionWindow;
     private SettingsWindow? _settingsWindow;
     private TrayIconService? _tray;
@@ -63,6 +66,10 @@ public partial class App : System.Windows.Application
     private PhoneTokenSyncListener? _phoneTokenSync;
     private SettingsTamperWatch? _settingsTamperWatch;
     private readonly PhoneBlockTracker _phoneTracker = new();
+    private readonly object _phoneBlockGate = new();
+    private long _phoneAttemptGeneration;
+    private bool _phoneAttemptPending;
+    private CancellationTokenSource? _phoneAckLifetime;
     private string? _lastPhoneNotice;
     private DateTime _lastPhoneNoticeAt;
 
@@ -338,7 +345,12 @@ public partial class App : System.Windows.Application
                 if (string.Equals(holder.Current.PhoneFcmToken, token, StringComparison.Ordinal)) return;
                 Log.Information("Phone FCM token synced from the device");
                 applier.Apply(holder.Current with { PhoneFcmToken = token });
-                _ackListener?.Start(token);
+                // Keep the ACK channel closed while idle. If a block is already being tracked, restart it on the new
+                // token-derived topic without losing the expected message id or early-ACK cache.
+                lock (_phoneBlockGate)
+                {
+                    if (_phoneTracker.MessageId is not null) _ackListener?.Start(token);
+                }
             });
             _phoneTokenSync.Start();
         }
@@ -346,13 +358,13 @@ public partial class App : System.Windows.Application
         bool wasActive = false;
         bool wasLocked = false;
         bool wasBreakRunning = false;
-        object phoneEdgeGate = new();
         void SyncPhoneBlock()
         {
             bool startFocus;
             bool startBreak;
             bool stopped;
-            lock (phoneEdgeGate)
+            long attemptGeneration;
+            lock (_phoneBlockGate)
             {
                 bool active = angry.IsSessionActive;
                 bool locked = active && angry.IsLocked;
@@ -364,11 +376,36 @@ public partial class App : System.Windows.Application
                 wasLocked = locked;
                 wasBreakRunning = breakRunning;
 
+                if (startFocus || startBreak)
+                {
+                    attemptGeneration = Interlocked.Increment(ref _phoneAttemptGeneration);
+                    _phoneAttemptPending = true;
+                    _phoneTracker.Reset();
+                    StopPhoneAckLifetime();
+                    _ackListener?.Stop();
+                }
+                else
+                {
+                    attemptGeneration = Volatile.Read(ref _phoneAttemptGeneration);
+                }
+
                 // A tracker belongs to one session: an ack heartbeat for an ended session must not re-seal the island,
                 // and the stream can be closed while there is nothing to wait for.
                 if (stopped)
                 {
+                    Interlocked.Increment(ref _phoneAttemptGeneration);
+                    _phoneAttemptPending = false;
                     _phoneTracker.Reset();
+                    StopPhoneAckLifetime();
+                    _ackListener?.Stop();
+                }
+
+                if (!holder.Current.PhoneBlockEnabled && (_phoneAttemptPending || _phoneTracker.MessageId is not null))
+                {
+                    Interlocked.Increment(ref _phoneAttemptGeneration);
+                    _phoneAttemptPending = false;
+                    _phoneTracker.Reset();
+                    StopPhoneAckLifetime();
                     _ackListener?.Stop();
                 }
             }
@@ -380,13 +417,17 @@ public partial class App : System.Windows.Application
             {
                 TimeSpan duration = PhoneSpanFromFocus(focusTimer);
                 if (duration > TimeSpan.Zero)
-                    _ = BlockPhoneAsync(phone, coordinator, duration, AdultSpanFromFocus(focusTimer), currentSettings.PhoneFcmToken);
+                    _ = BlockPhoneAsync(phone, coordinator, duration, AdultSpanFromFocus(focusTimer), currentSettings.PhoneFcmToken,
+                        attemptGeneration, () => angry.IsSessionActive && holder.Current.PhoneBlockEnabled);
+                else lock (_phoneBlockGate) _phoneAttemptPending = false;
             }
             else if (startBreak)
             {
                 TimeSpan duration = PhoneSpanFromBreak(focusTimer.Remaining);
                 if (duration > TimeSpan.Zero)
-                    _ = BlockPhoneAsync(phone, coordinator, duration, focusTimer.Remaining, currentSettings.PhoneFcmToken);
+                    _ = BlockPhoneAsync(phone, coordinator, duration, focusTimer.Remaining, currentSettings.PhoneFcmToken,
+                        attemptGeneration, () => angry.IsSessionActive && holder.Current.PhoneBlockEnabled);
+                else lock (_phoneBlockGate) _phoneAttemptPending = false;
             }
         }
         angry.LockChanged += SyncPhoneBlock;
@@ -530,20 +571,26 @@ public partial class App : System.Windows.Application
         if (!smoke) weeklyPomodoroSchedule.RefreshNow();
         var clipboard = sp.GetRequiredService<IClipboardService>();
         var history = sp.GetRequiredService<ClipboardHistory>();
-        // Captures go through one background chain, in order, so screenshots are compressed off the clipboard thread.
-        Task clipboardChain = Task.CompletedTask;
-        object clipboardGate = new();
-        clipboard.ItemCaptured += (_, item) =>
+        // One background FIFO compresses screenshots away from the clipboard thread and bounds queued + in-flight
+        // image input bytes. During a burst it drops the oldest pending images, keeping text order and the newest shot.
+        var clipboardCaptureQueue = new ClipboardCaptureQueue(item =>
+        {
+            history.Add(item is { Kind: ClipboardKind.Image, ImageBytes: { } bytes }
+                ? item with { ImageBytes = ClipboardImageCodec.Compress(bytes) }
+                : item);
+            return Task.CompletedTask;
+        }, ex => Log.Error(ex, "Clipboard history processing failed"));
+        _clipboardCaptureQueue = clipboardCaptureQueue;
+        _clipboardItemCaptured = (_, item) =>
         {
             if (!holder.Current.ClipboardEnabled) return;
-            lock (clipboardGate)
-            {
-                clipboardChain = clipboardChain.ContinueWith(_ => history.Add(
-                    item is { Kind: ClipboardKind.Image, ImageBytes: { } bytes }
-                        ? item with { ImageBytes = ClipboardImageCodec.Compress(bytes) }
-                        : item), TaskScheduler.Default);
-            }
+            long droppedBefore = clipboardCaptureQueue.DroppedImageCount;
+            bool accepted = clipboardCaptureQueue.Enqueue(item);
+            long dropped = clipboardCaptureQueue.DroppedImageCount - droppedBefore;
+            if (item.Kind == ClipboardKind.Image && (!accepted || dropped > 0))
+                Log.Debug("Clipboard image queue dropped {Count} older or oversized image(s)", dropped);
         };
+        clipboard.ItemCaptured += _clipboardItemCaptured;
         try { clipboard.Start(); } catch (Exception ex) { Log.Error(ex, "Clipboard service failed to start"); }
         updates.Start(); // Checks GitHub once shortly after startup, then every few hours. Demo mode does nothing.
         if (!demo)
@@ -612,48 +659,116 @@ public partial class App : System.Windows.Application
     /// The notifier and the listener never throw, so Angry keeps running either way.
     /// </summary>
     private async Task BlockPhoneAsync(IPhoneBlockNotifier phone, IslandCoordinator coordinator, TimeSpan remaining,
-        TimeSpan adultRemaining, string token)
+        TimeSpan adultRemaining, string token, long attemptGeneration, Func<bool> isSessionActive)
     {
         PostPhoneNotice(coordinator, "Enviando bloqueio ao celular…", "Aguardando a confirmação do celular", urgent: false);
 
         PhoneBlockOutcome outcome = await phone.NotifyAsync(remaining, token, adultRemaining).ConfigureAwait(false);
-        if (!outcome.Delivered || string.IsNullOrEmpty(outcome.MessageId))
+        string messageId;
+        DateTimeOffset end;
+        lock (_phoneBlockGate)
         {
-            PostPhoneFailure(coordinator, outcome.Detail);
-            return;
+            if (attemptGeneration != Volatile.Read(ref _phoneAttemptGeneration) || !isSessionActive()) return;
+            _phoneAttemptPending = false;
+            if (!outcome.Delivered || string.IsNullOrEmpty(outcome.MessageId))
+            {
+                PostPhoneFailure(coordinator, outcome.Detail);
+                return;
+            }
+
+            messageId = outcome.MessageId;
+            end = outcome.End ?? DateTimeOffset.Now + remaining;
+            _phoneTracker.Expect(messageId, end);
+            if (!_phoneTracker.IsActive)
+            {
+                _phoneTracker.Reset();
+                PostPhoneFailure(coordinator, "o bloqueio do celular expirou antes de ser confirmado");
+                return;
+            }
+            StartPhoneAckLifetime(messageId, attemptGeneration);
+
+            if (_ackListener is null)
+            {
+                // Only demo/smoke reach this: there is no ack channel, so the old "sent" result is shown without the seal.
+                PostPhoneNotice(coordinator, $"Celular bloqueado até {end.ToLocalTime():HH:mm}", outcome.Detail, urgent: false);
+                return;
+            }
+
+            _ackListener.TrackBlock(messageId);
+            _ackListener.Start(token);
         }
 
-        DateTimeOffset end = outcome.End ?? DateTimeOffset.Now + remaining;
-        _phoneTracker.Expect(outcome.MessageId, end);
-
-        if (_ackListener is null)
-        {
-            // Only demo/smoke reach this: there is no ack channel, so the old "sent" result is shown without the seal.
-            PostPhoneNotice(coordinator, $"Celular bloqueado até {end.ToLocalTime():HH:mm}", outcome.Detail, urgent: false);
-            return;
-        }
-
-        _ackListener.Start(token);
+        if (_ackListener is null) return;
         PhoneBlockAck? ack = await _ackListener
-            .WaitForAckAsync(outcome.MessageId, PhoneBlockTracker.AckTimeout).ConfigureAwait(false);
-        if (ack is null)
+            .WaitForAckAsync(messageId, PhoneBlockTracker.AckTimeout).ConfigureAwait(false);
+        lock (_phoneBlockGate)
         {
-            if (_phoneTracker.CheckTimeout()) PostPhoneStatus(coordinator);
-            return;
-        }
+            if (attemptGeneration != Volatile.Read(ref _phoneAttemptGeneration) || !isSessionActive()) return;
+            if (ack is null)
+            {
+                if (_phoneTracker.CheckTimeout()) PostPhoneStatus(coordinator);
+                return;
+            }
 
-        // The AckReceived handler usually already posted the status; this covers the race where the wait completed first.
-        _phoneTracker.Observe(ack, out _);
-        PostPhoneStatus(coordinator);
+            // The AckReceived handler usually already posted the status; this covers the race where the wait completed first.
+            _phoneTracker.Observe(ack, out _);
+            PostPhoneStatus(coordinator);
+        }
+    }
+
+    private void StartPhoneAckLifetime(string messageId, long generation)
+    {
+        StopPhoneAckLifetime();
+        var lifetime = new CancellationTokenSource();
+        _phoneAckLifetime = lifetime;
+        _ = MonitorPhoneAckLifetimeAsync(messageId, generation, lifetime.Token);
+    }
+
+    private async Task MonitorPhoneAckLifetimeAsync(string messageId, long generation, CancellationToken ct)
+    {
+        try
+        {
+            while (true)
+            {
+                TimeSpan remaining;
+                lock (_phoneBlockGate)
+                {
+                    if (generation != Volatile.Read(ref _phoneAttemptGeneration)
+                        || !string.Equals(_phoneTracker.MessageId, messageId, StringComparison.Ordinal)) return;
+                    remaining = _phoneTracker.End - DateTimeOffset.Now;
+                    if (remaining <= TimeSpan.Zero)
+                    {
+                        _phoneTracker.Reset();
+                        _ackListener?.Stop();
+                        return;
+                    }
+                }
+
+                await Task.Delay(remaining, ct).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+    }
+
+    private void StopPhoneAckLifetime()
+    {
+        CancellationTokenSource? lifetime = Interlocked.Exchange(ref _phoneAckLifetime, null);
+        if (lifetime is null) return;
+        try { lifetime.Cancel(); } catch (ObjectDisposedException) { }
+        lifetime.Dispose();
     }
 
     // Heartbeats (about every 60 s from the phone) keep the seal fresh: the notice is shown again for a confirmed block
     // and a heartbeat that reports failure downgrades it. Acks for another block are ignored by the tracker.
     private void OnPhoneAckReceived(PhoneBlockAck ack)
     {
-        if (!_phoneTracker.Observe(ack, out bool changed)) return;
-        if (changed || _phoneTracker.Status == PhoneBlockStatus.Confirmed)
-            PostPhoneStatus(_noticeCoordinator);
+        lock (_phoneBlockGate)
+        {
+            if (!_phoneTracker.IsActive) return;
+            if (!_phoneTracker.Observe(ack, out bool changed)) return;
+            if (changed || _phoneTracker.Status == PhoneBlockStatus.Confirmed)
+                PostPhoneStatus(_noticeCoordinator);
+        }
     }
 
     private void PostPhoneStatus(IslandCoordinator? coordinator)
@@ -738,7 +853,7 @@ public partial class App : System.Windows.Application
     /// Cancelar o UAC não fecha nada. Os lançamentos normais continuam sem elevação de propósito:
     /// elevar o app inteiro quebraria o arrastar-e-soltar do Explorer (UIPI) e pediria UAC a cada logon.
     /// </summary>
-    private void RestartAsAdministrator()
+    private async void RestartAsAdministrator()
     {
         string? exe = Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(exe))
@@ -747,8 +862,12 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        if (_quitRequestInProgress) return;
+        _quitRequestInProgress = true;
+        bool launched = false;
         try
         {
+            if (!await PrepareRecordingForHandoffAsync()) return;
             using var elevated = Process.Start(new ProcessStartInfo(exe)
             {
                 UseShellExecute = true,
@@ -756,19 +875,23 @@ public partial class App : System.Windows.Application
                 Arguments = "--elevated-handoff",
             });
             if (elevated is null) return;
+            launched = true;
+            Log.Warning("Reiniciando como administrador (transferência para a nova instância elevada)");
+            Shutdown();
         }
         catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
         {
-            return; // UAC cancelado: esta instância continua como está.
+            // UAC cancelado: esta instância continua como está.
         }
         catch (Exception ex)
         {
             Log.Warning(ex, "Não foi possível reiniciar como administrador");
-            return;
         }
-
-        Log.Warning("Reiniciando como administrador (transferência para a nova instância elevada)");
-        Shutdown();
+        finally
+        {
+            if (!launched) _services?.GetService<CaptureController>()?.CancelHandoffPreparation();
+            _quitRequestInProgress = false;
+        }
     }
 
     /// <summary>Quit from the island menu or tray. An active Angry session must finish or be unlocked during a focus first.</summary>
@@ -776,16 +899,19 @@ public partial class App : System.Windows.Application
     {
         if (_quitRequestInProgress) return;
         _quitRequestInProgress = true;
+        bool completed = false;
         try
         {
             if (!ConfirmNotLocked()) return;
-            if (!await FlushQuickNotesBeforeShutdownAsync()) return;
+            if (!await FlushQuickNotesBeforeShutdownAsync() || !await PrepareRecordingForHandoffAsync()) return;
 
+            completed = true;
             Log.Warning("Saída solicitada pelo menu/bandeja");
             Shutdown();
         }
         finally
         {
+            if (!completed) _services?.GetService<CaptureController>()?.CancelHandoffPreparation();
             _quitRequestInProgress = false;
         }
     }
@@ -819,6 +945,7 @@ public partial class App : System.Windows.Application
                 return;
             }
         }
+        if (_quitRequestInProgress) return;
         _quitRequestInProgress = true;
         bool launched = false;
         try
@@ -828,7 +955,9 @@ public partial class App : System.Windows.Application
             {
                 // No edits or new note windows may slip between this flush and process exit.
                 _quickNotesWindowManager?.SetEditingEnabled(false);
-                return await FlushQuickNotesBeforeShutdownAsync(reopenOnFailure: false) && PrepareForUpdate(angryResume);
+                return await FlushQuickNotesBeforeShutdownAsync(reopenOnFailure: false)
+                    && await PrepareRecordingForHandoffAsync()
+                    && PrepareForUpdate(angryResume);
             }).Task.Unwrap());
             if (launched)
             {
@@ -846,12 +975,23 @@ public partial class App : System.Windows.Application
             if (!launched)
             {
                 // The update did not happen: put the guard back on this still-running session.
+                _services?.GetService<CaptureController>()?.CancelHandoffPreparation();
                 _liveState?.EnsureGuardian();
                 _quickNotesWindowManager?.SetEditingEnabled(true);
                 if (_quickNotesWindowManager?.HasSaveError == true) _quickNotesWindowManager.OpenNotes();
             }
             _quitRequestInProgress = false;
         }
+    }
+
+    private async Task<bool> PrepareRecordingForHandoffAsync()
+    {
+        CaptureController? capture = _services?.GetService<CaptureController>();
+        if (capture is null || await capture.StopRecordingForHandoffAsync()) return true;
+
+        _noticeCoordinator?.Post(new IslandEvent.NoticeRaised(new Notice(
+            "Gravação ainda não está pronta", "Confira Capturas antes de tentar novamente", CaptureController.RecordGlyph)));
+        return false;
     }
 
     // An Angry session saved before an update is taken again only this soon after, so an update that never relaunched cannot resume it later.
@@ -1040,6 +1180,18 @@ public partial class App : System.Windows.Application
         new Thread(() => { Thread.Sleep(TimeSpan.FromSeconds(5)); Environment.Exit(exitCode); })
         { IsBackground = true, Name = "Island.ExitWatchdog" }.Start();
 
+        if (_clipboardItemCaptured is { } clipboardHandler &&
+            _services?.GetService<IClipboardService>() is { } clipboardService)
+        {
+            clipboardService.ItemCaptured -= clipboardHandler;
+            _clipboardItemCaptured = null;
+        }
+        if (_clipboardCaptureQueue is { } clipboardQueue)
+        {
+            clipboardQueue.DiscardPending();
+            _ = clipboardQueue.DisposeAsync();
+        }
+
         foreach (var source in _systemNoticeSources)
         {
             source.NoticeRaised -= OnSystemNoticeRaised;
@@ -1055,7 +1207,12 @@ public partial class App : System.Windows.Application
         _soak?.Dispose();
         _liveState?.Dispose();
         _ackListener?.AckReceived -= OnPhoneAckReceived;
-        _ackListener?.Dispose();
+        lock (_phoneBlockGate)
+        {
+            Interlocked.Increment(ref _phoneAttemptGeneration);
+            StopPhoneAckLifetime();
+            _ackListener?.Dispose();
+        }
         _phoneTokenSync?.Dispose();
         _settingsTamperWatch?.Dispose();
         _hotkey?.Dispose();

@@ -1,4 +1,7 @@
 using System.Buffers.Binary;
+using System.IO;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Island.Windows.Clipboard;
 
 namespace Island.Windows.Tests;
@@ -100,6 +103,34 @@ public sealed class ClipboardImageConverterTests
         Assert.Null(ClipboardImageConverter.DibToBmp(dib));
     }
 
+    [Fact]
+    public void SelectPngOrDib_PrefersSafePngWithoutReadingDib()
+    {
+        byte[] png = BuildPngFixture();
+        int dibReads = 0;
+
+        byte[]? selected = ClipboardImageConverter.SelectPngOrDib(png, () =>
+        {
+            dibReads++;
+            return Build2x2Dib24();
+        });
+
+        Assert.Same(png, selected);
+        Assert.Equal(0, dibReads);
+    }
+
+    [Fact]
+    public void SelectPngOrDib_FallsBackToDibWhenPngIsMalformed()
+    {
+        byte[] malformedPng = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+
+        byte[]? selected = ClipboardImageConverter.SelectPngOrDib(malformedPng, Build2x2Dib24);
+
+        Assert.NotNull(selected);
+        Assert.True(ClipboardImageConverter.IsBmp(selected));
+        Assert.Equal(70, selected!.Length);
+    }
+
     /// <summary>Hand-built 2x2, 24 bpp, bottom-up DIB: BITMAPINFOHEADER + 16 bytes of padded rows.</summary>
     private static byte[] Build2x2Dib24()
     {
@@ -113,5 +144,20 @@ public sealed class ClipboardImageConverterTests
         BinaryPrimitives.WriteUInt32LittleEndian(dib.AsSpan(20), 16);      // biSizeImage
         for (int i = 0; i < 16; i++) dib[40 + i] = (byte)(i + 1);          // distinct, recognisable pixels
         return dib;
+    }
+
+    private static byte[] BuildPngFixture()
+    {
+        byte[] pixels =
+        [
+            0x10, 0x20, 0x30, 0xFF, 0x40, 0x50, 0x60, 0xFF,
+            0x70, 0x80, 0x90, 0xFF, 0xA0, 0xB0, 0xC0, 0xFF,
+        ];
+        BitmapSource source = BitmapSource.Create(2, 2, 96, 96, PixelFormats.Bgra32, null, pixels, 8);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(source));
+        using var output = new MemoryStream();
+        encoder.Save(output);
+        return output.ToArray();
     }
 }

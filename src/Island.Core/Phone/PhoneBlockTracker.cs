@@ -30,6 +30,9 @@ public sealed class PhoneBlockTracker(Func<DateTimeOffset>? clock = null)
 
     public PhoneBlockStatus Status { get; private set; } = PhoneBlockStatus.Idle;
 
+    /// <summary>True while the tracked phone block has not expired, including the ACK wait window.</summary>
+    public bool IsActive => MessageId is not null && _clock() <= End;
+
     /// <summary>FCM message id of the block being tracked; null when idle.</summary>
     public string? MessageId { get; private set; }
 

@@ -215,6 +215,21 @@ public sealed class PhoneBlockTrackerTests
     }
 
     [Fact]
+    public void A_block_remains_trackable_after_the_ack_timeout_until_its_phone_expiry()
+    {
+        var tracker = Tracker();
+        DateTimeOffset end = End(_now);
+        tracker.Expect("block-1", end);
+
+        _now += PhoneBlockTracker.AckTimeout + TimeSpan.FromSeconds(1);
+        Assert.True(tracker.CheckTimeout());
+        Assert.True(tracker.IsActive);
+
+        _now = end + TimeSpan.FromSeconds(1);
+        Assert.False(tracker.IsActive);
+    }
+
+    [Fact]
     public void A_confirmed_heartbeat_keeps_the_seal_and_a_failing_one_revokes_it()
     {
         var tracker = Tracker();

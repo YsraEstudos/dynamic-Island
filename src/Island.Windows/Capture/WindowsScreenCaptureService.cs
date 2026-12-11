@@ -8,7 +8,7 @@ namespace Island.Windows.Capture;
 /// Screenshots (GDI copy, PNG written by <see cref="PngEncoder"/>) and recordings (GDI frames into an H.264 MP4) of the
 /// monitor under the foreground window. Chosen over Windows.Graphics.Capture because it needs no Direct3D interop and
 /// works on every Windows 10/11 machine; the trade-off is that exclusive full-screen games are not captured (see
-/// <see cref="ScreenGrabber"/>). Work runs on the thread pool; the public methods never throw.
+/// <see cref="ScreenGrabber"/>). Screenshots and startup run on the thread pool. Stop reports MP4 finalization failures.
 /// </summary>
 public sealed class WindowsScreenCaptureService : IScreenCaptureService
 {
@@ -38,18 +38,19 @@ public sealed class WindowsScreenCaptureService : IScreenCaptureService
 
     public Task<bool> StartRecordingAsync(string path) => Task.Run(() => StartRecording(path));
 
-    public Task StopRecordingAsync()
+    public async Task StopRecordingAsync()
     {
         ScreenRecorder? recorder;
+        lock (_gate) recorder = _recorder;
+        if (recorder is null) return;
+
+        bool finalized = await recorder.StopAsync().ConfigureAwait(false);
         lock (_gate)
         {
-            recorder = _recorder;
-            _recorder = null;
+            if (ReferenceEquals(_recorder, recorder)) _recorder = null;
         }
-        if (recorder is null) return Task.CompletedTask;
 
-        // Dispose stops the thread and waits for the file to be finalized, so it runs off the caller's thread.
-        return Task.Run(recorder.Dispose);
+        if (!finalized) throw new IOException("The recording could not be finalized.");
     }
 
     public void Dispose()
@@ -62,7 +63,7 @@ public sealed class WindowsScreenCaptureService : IScreenCaptureService
             recorder = _recorder;
             _recorder = null;
         }
-        recorder?.Dispose();
+        if (recorder is not null) _ = recorder.StopAsync();
     }
 
     private bool SaveScreenshot(string path)
@@ -130,8 +131,6 @@ public sealed class WindowsScreenCaptureService : IScreenCaptureService
         }
 
         if (wasCurrent) RecordingEnded?.Invoke(this, EventArgs.Empty);
-        // Runs on the recording thread, which is already finishing. Dispose does not join the current thread.
-        recorder.Dispose();
     }
 
     private static unsafe ReadOnlySpan<byte> ReadPixels(DibFrame frame) =>

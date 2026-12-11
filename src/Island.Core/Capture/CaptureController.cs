@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Island.Core.Abstractions;
 using Island.Core.Models;
 
@@ -14,10 +15,10 @@ public sealed class CaptureController : IDisposable
     /// <summary>Notice glyph keys understood by the island's notice view.</summary>
     public const string PrintGlyph = "capture-print";
     public const string RecordGlyph = "capture-record";
-
-    private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan RecordingOperationTimeout = TimeSpan.FromSeconds(5);
 
     private readonly object _gate = new();
+    private readonly SemaphoreSlim _recordingOperations = new(1, 1);
     private readonly IScreenCaptureService _capture;
     private readonly Action<Notice> _notify;
     private readonly TimeProvider _clock;
@@ -26,7 +27,11 @@ public sealed class CaptureController : IDisposable
     private string? _lastScreenshot;
     private string? _recordingPath;
     private DateTimeOffset _recordingStarted;
+    private Task<bool>? _startOperation;
+    private Task<bool>? _stopOperation;
     private bool _disposed;
+    private bool _handoffRequested;
+    private bool _stopFailurePending;
 
     /// <param name="capture">Backend that takes screenshots and records video.</param>
     /// <param name="folder">Folder that receives every capture (created by the backend on first write).</param>
@@ -119,74 +124,238 @@ public sealed class CaptureController : IDisposable
 
     public async Task<bool> StartRecordingAsync()
     {
+        if (!await _recordingOperations.WaitAsync(RecordingOperationTimeout).ConfigureAwait(false)) return false;
+        TaskCompletionSource<bool> completion;
         string path;
-        lock (_gate)
+        try
         {
-            if (_disposed || !_state.BeginStart()) return false;
-            path = NewPath(CaptureNaming.RecordingFileName(_clock.GetLocalNow().DateTime));
-        }
-        RaiseChanged();
-
-        bool started = await SafeAsync(() => _capture.StartRecordingAsync(path));
-        lock (_gate)
-        {
-            if (started)
+            lock (_gate)
             {
-                _state.StartSucceeded();
-                _recordingPath = path;
-                _recordingStarted = _clock.GetUtcNow();
+                if (_disposed || _handoffRequested || !_state.BeginStart()) return false;
+                path = NewPath(CaptureNaming.RecordingFileName(_clock.GetLocalNow().DateTime));
+                completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _startOperation = completion.Task;
             }
-            else
-            {
-                _state.StartFailed();
-            }
+            RaiseChanged();
+            _ = CompleteStartAsync(path, completion);
         }
-        RaiseChanged();
+        finally { _recordingOperations.Release(); }
 
-        _notify(started
-            ? new Notice("Gravação iniciada", "Pare com Ctrl+Alt+R", RecordGlyph)
-            : new Notice("Gravação não iniciou", "Veja os logs", RecordGlyph));
-        return started;
+        return await completion.Task.ConfigureAwait(false);
     }
 
     public async Task<bool> StopRecordingAsync()
     {
-        TimeSpan length;
+        Task<bool>? operation = await BeginOrJoinStopAsync().ConfigureAwait(false);
+        if (operation is null) return false;
+        try { return await operation.WaitAsync(RecordingOperationTimeout).ConfigureAwait(false); }
+        catch (TimeoutException)
+        {
+            _notify(new Notice("Gravação finalizando", "Aguarde a conclusão antes de fechar", RecordGlyph));
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Prevents new recordings, waits for any in-flight start or stop, and finalizes the current file before a process
+    /// handoff such as an update. Call <see cref="CancelHandoffPreparation"/> if the handoff is abandoned.
+    /// </summary>
+    public async Task<bool> StopRecordingForHandoffAsync()
+    {
         lock (_gate)
         {
-            if (_disposed || !_state.BeginStop()) return false;
-            length = _clock.GetUtcNow() - _recordingStarted;
+            if (_disposed) return false;
+            _handoffRequested = true;
         }
-        RaiseChanged();
 
-        await SafeAsync(() => _capture.StopRecordingAsync());
+        long startedAt = Stopwatch.GetTimestamp();
+        while (true)
+        {
+            TimeSpan remaining = RecordingOperationTimeout - Stopwatch.GetElapsedTime(startedAt);
+            if (remaining <= TimeSpan.Zero
+                || !await _recordingOperations.WaitAsync(remaining).ConfigureAwait(false)) return false;
+
+            Task<bool>? pendingStart = null;
+            Task<bool>? pendingStop = null;
+            TaskCompletionSource<bool>? startStop = null;
+            TimeSpan stopLength = TimeSpan.Zero;
+            try
+            {
+                lock (_gate)
+                {
+                    if (_disposed) return false;
+                    pendingStart = _startOperation;
+                    pendingStop = _stopOperation;
+                    if (pendingStart is null && pendingStop is null)
+                    {
+                        if (_state.Phase == RecordingPhase.Idle)
+                        {
+                            bool result = !_stopFailurePending;
+                            _stopFailurePending = false;
+                            return result;
+                        }
+
+                        if (!_state.BeginStop()) return false;
+                        stopLength = _clock.GetUtcNow() - _recordingStarted;
+                        startStop = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                        pendingStop = _stopOperation = startStop.Task;
+                    }
+                }
+
+                if (startStop is not null)
+                {
+                    RaiseChanged();
+                    _ = CompleteStopAsync(startStop, stopLength);
+                }
+            }
+            finally { _recordingOperations.Release(); }
+
+            remaining = RecordingOperationTimeout - Stopwatch.GetElapsedTime(startedAt);
+            if (remaining <= TimeSpan.Zero) return false;
+            try
+            {
+                if (pendingStart is not null)
+                {
+                    _ = await pendingStart.WaitAsync(remaining).ConfigureAwait(false);
+                    continue;
+                }
+
+                if (pendingStop is not null) return await pendingStop.WaitAsync(remaining).ConfigureAwait(false);
+            }
+            catch (TimeoutException) { return false; }
+        }
+    }
+
+    /// <summary>Allows new recordings again when an update or other process handoff is cancelled.</summary>
+    public void CancelHandoffPreparation()
+    {
         lock (_gate)
         {
-            _state.StopCompleted();
-            _recordingPath = null;
+            if (!_disposed) _handoffRequested = false;
         }
-        RaiseChanged();
+    }
 
-        _notify(new Notice("Gravação salva", $"{ElapsedTime.Format(length)} em Capturas", RecordGlyph));
-        return true;
+    private async Task<Task<bool>?> BeginOrJoinStopAsync()
+    {
+        if (!await _recordingOperations.WaitAsync(RecordingOperationTimeout).ConfigureAwait(false)) return null;
+        TaskCompletionSource<bool>? startStop = null;
+        Task<bool>? operation = null;
+        TimeSpan length = TimeSpan.Zero;
+        try
+        {
+            lock (_gate)
+            {
+                if (_disposed) return null;
+                if (_stopOperation is not null) return _stopOperation;
+                if (!_state.BeginStop()) return null;
+
+                length = _clock.GetUtcNow() - _recordingStarted;
+                startStop = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                operation = _stopOperation = startStop.Task;
+            }
+        }
+        finally { _recordingOperations.Release(); }
+        if (startStop is not null)
+        {
+            RaiseChanged();
+            _ = CompleteStopAsync(startStop, length);
+        }
+        return operation;
     }
 
     /// <summary>Stops a running recording before the app exits. Waits a few seconds so the file is finalized.</summary>
     public void Dispose()
     {
-        bool stopNeeded;
         lock (_gate)
         {
             if (_disposed) return;
             _disposed = true;
-            stopNeeded = _state.IsRecording;
+            _handoffRequested = true;
         }
 
         _capture.RecordingEnded -= OnBackendRecordingEnded;
-        if (!stopNeeded) return;
+        try { DrainRecordingForDisposeAsync().WaitAsync(RecordingOperationTimeout).GetAwaiter().GetResult(); }
+        catch (Exception) { /* The backend logs its own failures; shutdown must continue. */ }
+    }
 
-        try { _capture.StopRecordingAsync().Wait(StopTimeout); }
-        catch (AggregateException) { /* Logged by the backend; nothing else can be done during shutdown. */ }
+    private async Task CompleteStartAsync(string path, TaskCompletionSource<bool> completion)
+    {
+        bool started = await SafeAsync(() => _capture.StartRecordingAsync(path)).ConfigureAwait(false);
+        lock (_gate)
+        {
+            started = started && _capture.IsRecording;
+            if (started)
+            {
+                _state.StartSucceeded();
+                _recordingPath = path;
+                _recordingStarted = _clock.GetUtcNow();
+                _stopFailurePending = false;
+            }
+            else
+            {
+                _state.StartFailed();
+            }
+            if (ReferenceEquals(_startOperation, completion.Task)) _startOperation = null;
+        }
+        completion.TrySetResult(started);
+        RaiseChanged();
+        _notify(started
+            ? new Notice("Gravação iniciada", "Pare com Ctrl+Alt+R", RecordGlyph)
+            : new Notice("Gravação não iniciou", "Veja os logs", RecordGlyph));
+    }
+
+    private async Task CompleteStopAsync(TaskCompletionSource<bool> completion, TimeSpan length)
+    {
+        bool stopped = await SafeAsync(() => _capture.StopRecordingAsync()).ConfigureAwait(false);
+        lock (_gate)
+        {
+            _state.StopCompleted();
+            _recordingPath = null;
+            _stopFailurePending = !stopped;
+            if (ReferenceEquals(_stopOperation, completion.Task)) _stopOperation = null;
+        }
+        completion.TrySetResult(stopped);
+        RaiseChanged();
+        _notify(stopped
+            ? new Notice("Gravação salva", $"{ElapsedTime.Format(length)} em Capturas", RecordGlyph)
+            : new Notice("Gravação não finalizada", "Veja os logs", RecordGlyph));
+    }
+
+    private async Task DrainRecordingForDisposeAsync()
+    {
+        while (true)
+        {
+            if (!await _recordingOperations.WaitAsync(RecordingOperationTimeout).ConfigureAwait(false))
+                throw new TimeoutException("The capture controller could not enter its shutdown state.");
+
+            Task<bool>? pending;
+            TaskCompletionSource<bool>? startStop = null;
+            TimeSpan stopLength = TimeSpan.Zero;
+            try
+            {
+                lock (_gate)
+                {
+                    pending = _startOperation ?? _stopOperation;
+                    if (pending is null && _state.IsRecording)
+                    {
+                        _state.BeginStop();
+                        stopLength = _clock.GetUtcNow() - _recordingStarted;
+                        startStop = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                        pending = _stopOperation = startStop.Task;
+                    }
+                }
+
+                if (startStop is not null)
+                {
+                    RaiseChanged();
+                    _ = CompleteStopAsync(startStop, stopLength);
+                }
+            }
+            finally { _recordingOperations.Release(); }
+
+            if (pending is null) return;
+            _ = await pending.ConfigureAwait(false);
+        }
     }
 
     private void OnBackendRecordingEnded(object? sender, EventArgs e)
@@ -217,10 +386,14 @@ public sealed class CaptureController : IDisposable
         catch (Exception) { return false; }
     }
 
-    private static async Task SafeAsync(Func<Task> call)
+    private static async Task<bool> SafeAsync(Func<Task> call)
     {
-        try { await call().ConfigureAwait(false); }
-        catch (Exception) { /* The backend logs its own failures. */ }
+        try
+        {
+            await call().ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception) { return false; /* The backend logs its own failures. */ }
     }
 
     private void RaiseChanged() => Changed?.Invoke();
