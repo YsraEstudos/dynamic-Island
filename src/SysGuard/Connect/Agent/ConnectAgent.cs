@@ -123,7 +123,8 @@ internal sealed class ConnectAgent : IDisposable
         Func<bool>? useDnsSd = null,
         Func<bool>? discoveryEnabled = null,
         Func<IInputSink>? createInputSink = null,
-        ClipboardOutput? clipboardOutput = null)
+        ClipboardOutput? clipboardOutput = null,
+        Func<int, ClipboardCapture?>? readClipboard = null)
     {
         _identity = identity ?? throw new ArgumentNullException(nameof(identity));
         _peers = peers ?? throw new ArgumentNullException(nameof(peers));
@@ -171,7 +172,7 @@ internal sealed class ConnectAgent : IDisposable
 
             if (clipboardOutput is null)
             {
-                _clipboardWatcher = new WindowsClipboardWatcher(CanCaptureClipboard);
+                _clipboardWatcher = new WindowsClipboardWatcher(CanCaptureClipboard, readClipboard);
                 _clipboardWatcher.Updated += PublishClipboard;
             }
         }

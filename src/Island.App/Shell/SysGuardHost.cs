@@ -23,6 +23,7 @@ public sealed partial class SysGuardHost : IDisposable
 {
     private readonly IslandCoordinator _coordinator;
     private readonly bool _enabled;
+    private readonly ClipboardReader? _clipboardReader;
     private readonly object _formsLock = new();
 
     private TrayIconService? _tray;
@@ -40,10 +41,11 @@ public sealed partial class SysGuardHost : IDisposable
     private bool _logInitialized;
     private bool _disposed;
 
-    public SysGuardHost(IslandCoordinator coordinator, bool enabled)
+    internal SysGuardHost(IslandCoordinator coordinator, bool enabled, ClipboardReader? clipboardReader)
     {
         _coordinator = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
         _enabled = enabled;
+        _clipboardReader = clipboardReader;
     }
 
     /// <summary>Wires the merged tray so protection status can be pushed into it.</summary>
@@ -252,7 +254,8 @@ public sealed partial class SysGuardHost : IDisposable
             }
 
             _peers ??= new PeerStore();
-            _agent = ConnectAgentHost.CreateAgent(_settings, _identity!, _peers);
+            _agent = ConnectAgentHost.CreateAgent(_settings, _identity!, _peers,
+                _clipboardReader is null ? null : _clipboardReader.ReadConnect);
             _agent.TransferCompleted += OnTransferCompleted;
             _agent.PairingRequested += OnPairingRequested;
             if (!_agent.Start(out string? startError))

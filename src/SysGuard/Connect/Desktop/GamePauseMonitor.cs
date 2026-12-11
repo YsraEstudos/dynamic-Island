@@ -101,7 +101,9 @@ internal sealed class GamePauseMonitor : IDisposable
             {
                 var window = _source.Current();
                 LastWindowClass = window?.ClassName;
-                fullscreen = _enabled() && FullscreenDetector.IsFullscreen(window, _layout);
+                // O navegador pode estar em F11 durante o uso normal do mouse e do clipboard.
+                bool chromium = string.Equals(window?.ClassName, "Chrome_WidgetWin_1", StringComparison.OrdinalIgnoreCase);
+                fullscreen = _enabled() && !chromium && FullscreenDetector.IsFullscreen(window, _layout);
             }
             catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
             {

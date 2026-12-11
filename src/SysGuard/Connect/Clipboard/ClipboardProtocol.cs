@@ -7,8 +7,10 @@ namespace SysGuard.Connect;
 /// <summary>Oferta de um item de clipboard (sem o conteúdo quando ele é grande).</summary>
 internal sealed record ClipboardOffer(string Id, string Format, int Bytes, string Sha256, string? Preview);
 
-/// <summary>Item de texto trafegado no canal de controle (o limite é o da captura, não o da plataforma).</summary>
-internal sealed record ClipboardText(string Id, string Text, string Sha256);
+internal sealed record ClipboardRichText(string Format, string Text);
+
+/// <summary>Texto simples com formatação opcional para receptores que a reconhecem.</summary>
+internal sealed record ClipboardText(string Id, string Text, string Sha256, ClipboardRichText? Rich = null);
 
 /// <summary>
 /// Payloads do clipboard (§5.3, §7). Nesta primeira versão só texto: oferta, envio inline, pedido sob
@@ -88,6 +90,11 @@ internal static class ClipboardProtocol
             writer.WriteString("format", "text");
             writer.WriteString("sha256", text.Sha256.ToLowerInvariant());
             writer.WriteString("text", text.Text);
+            if (text.Rich is { Format: "html" or "rtf", Text.Length: > 0 and <= MaxInlineRichChars } rich)
+            {
+                writer.WriteString("richFormat", rich.Format);
+                writer.WriteString("richText", rich.Text);
+            }
         });
     }
 
@@ -126,7 +133,12 @@ internal static class ClipboardProtocol
                 return false;
             }
 
-            text = new ClipboardText(id!, value, sha!.ToLowerInvariant());
+            string? richFormat = ReadText(root, "richFormat", 4);
+            string? richContent = ReadText(root, "richText", MaxInlineRichChars);
+            var rich = richFormat is "html" or "rtf" && !string.IsNullOrEmpty(richContent)
+                ? new ClipboardRichText(richFormat, richContent)
+                : null;
+            text = new ClipboardText(id!, value, sha!.ToLowerInvariant(), rich);
             return true;
         }
     }

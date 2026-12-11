@@ -102,6 +102,16 @@ public sealed class GamePauseMonitorTests
     }
 
     [Fact]
+    public void Fullscreen_Chromium_keeps_input_and_clipboard_available()
+    {
+        var feed = new Feed { Next = Game with { ClassName = "Chrome_WidgetWin_1" } };
+        using var monitor = new GamePauseMonitor(feed, Layout);
+
+        Assert.False(monitor.Sample());
+        Assert.False(monitor.Sample());
+    }
+
+    [Fact]
     public void A_single_fullscreen_sample_does_not_pause()
     {
         var feed = new Feed { Next = Game };

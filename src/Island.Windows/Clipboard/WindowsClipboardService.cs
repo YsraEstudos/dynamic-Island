@@ -26,6 +26,8 @@ public sealed class WindowsClipboardService : IClipboardService
     private const int ErrorClipboardNotOpen = 1418;
 
     private readonly ILogger<WindowsClipboardService>? _logger;
+    private readonly Func<uint, ClipboardItem?> _capture;
+    private readonly Func<bool> _captureEnabled;
 
     // Registered formats used for the privacy checks and for PNG output. 0 means the registration failed.
     private readonly uint _formatExcludeFromMonitoring;
@@ -48,9 +50,15 @@ public sealed class WindowsClipboardService : IClipboardService
     private string? _lastText;
     private long _lastTextTick;
 
-    public WindowsClipboardService(ILogger<WindowsClipboardService>? logger = null)
+    public WindowsClipboardService(ILogger<WindowsClipboardService>? logger = null,
+        Func<uint, ClipboardItem?>? capture = null, Func<bool>? captureEnabled = null)
     {
         _logger = logger;
+        _capture = capture ?? (sequence =>
+        {
+            lock (_clipboardIoGate) return ReadSnapshot(sequence, Environment.ProcessId);
+        });
+        _captureEnabled = captureEnabled ?? (() => true);
         _formatExcludeFromMonitoring = RegisterFormat("ExcludeClipboardContentFromMonitorProcessing");
         _formatCanIncludeInHistory = RegisterFormat("CanIncludeInClipboardHistory");
         _formatCanUploadToCloud = RegisterFormat("CanUploadToCloudClipboard");
@@ -166,97 +174,89 @@ public sealed class WindowsClipboardService : IClipboardService
 
     private void HandleClipboardUpdate()
     {
-        if (_disposed || Volatile.Read(ref _suppressDepth) > 0) return;
+        if (_disposed || !_captureEnabled() || Volatile.Read(ref _suppressDepth) > 0) return;
 
-        ClipboardItem? item = null;
-        // Serialized with TryWriteOnce (same gate): our own reader and writer must never hold
-        // the clipboard at once, or EmptyClipboard can free a handle the reader is probing.
-        lock (_clipboardIoGate)
-        {
-            for (int attempt = 1; attempt <= ReadAttempts; attempt++)
-            {
-                if (!TryOpenClipboard(IntPtr.Zero))
-                {
-                    _logger?.LogDebug("Clipboard is busy; skipping this update.");
-                    return;
-                }
-
-                bool lockLost = false;
-                try
-                {
-                    uint sequenceBefore = NativeMethods.GetClipboardSequenceNumber();
-                    item = ReadCapturableItem();
-                    if (item is not null && NativeMethods.GetClipboardSequenceNumber() != sequenceBefore)
-                    {
-                        // Content changed mid-read (another writer slipped in): discard and re-read.
-                        item = null;
-                        lockLost = true;
-                    }
-                }
-                catch (ClipboardLockLostException)
-                {
-                    lockLost = true;
-                }
-                catch (Exception ex)
-                {
-                    _logger?.LogDebug(ex, "Reading the clipboard failed.");
-                }
-                finally
-                {
-                    NativeMethods.CloseClipboard();
-                }
-
-                if (!lockLost) break;
-                _logger?.LogDebug("The clipboard lock was lost while reading (attempt {Attempt}).", attempt);
-                if (attempt < ReadAttempts) Thread.Sleep(OpenRetryDelayMs);
-            }
-        }
-
-        // Raised with the clipboard closed, so subscribers never block other apps' clipboard access.
-        if (item is not null) RaiseItemCaptured(item);
-    }
-
-    /// <summary>Runs with the clipboard open. Returns null for anything that should not be captured.</summary>
-    private ClipboardItem? ReadCapturableItem()
-    {
         uint sequence = NativeMethods.GetClipboardSequenceNumber();
         lock (_state)
         {
-            if (_ownSequence == sequence) return null;
+            if (_ownSequence == sequence) return;
         }
 
-        if (IsOwnedByThisProcess()) return null;
+        ClipboardItem? item = _capture(sequence);
+        if (item is null || Volatile.Read(ref _suppressDepth) > 0 ||
+            NativeMethods.GetClipboardSequenceNumber() != sequence) return;
+
+        if (item.Text is { } text)
+        {
+            long now = Environment.TickCount64;
+            lock (_state)
+            {
+                if (text == _lastText && now - _lastTextTick < DebounceMs) return;
+                _lastText = text;
+                _lastTextTick = now;
+            }
+        }
+
+        if (!_disposed) RaiseItemCaptured(item);
+    }
+
+    /// <summary>Copies a single clipboard sequence while holding the native clipboard lock.</summary>
+    public ClipboardItem? ReadSnapshot(uint sequence, int ownerProcessId)
+    {
+        for (int attempt = 1; attempt <= ReadAttempts; attempt++)
+        {
+            if (NativeMethods.GetClipboardSequenceNumber() != sequence) return null;
+            if (!TryOpenClipboard(IntPtr.Zero))
+            {
+                _logger?.LogDebug("Clipboard is busy; skipping this update.");
+                return null;
+            }
+
+            try
+            {
+                if (NativeMethods.GetClipboardSequenceNumber() != sequence) return null;
+                var item = ReadCapturableItem(ownerProcessId);
+                return NativeMethods.GetClipboardSequenceNumber() == sequence ? item : null;
+            }
+            catch (ClipboardLockLostException)
+            {
+                _logger?.LogDebug("The clipboard lock was lost while reading (attempt {Attempt}).", attempt);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogDebug(ex, "Reading the clipboard failed.");
+                return null;
+            }
+            finally
+            {
+                NativeMethods.CloseClipboard();
+            }
+
+            if (attempt < ReadAttempts) Thread.Sleep(OpenRetryDelayMs);
+        }
+
+        return null;
+    }
+
+    private ClipboardItem? ReadCapturableItem(int ownerProcessId)
+    {
+        IntPtr owner = NativeMethods.GetClipboardOwner();
+        if (owner != IntPtr.Zero)
+        {
+            NativeMethods.GetWindowThreadProcessId(owner, out uint pid);
+            if (pid == (uint)ownerProcessId) return null;
+        }
+
         if (IsMarkedPrivate()) return null;
 
         if (NativeMethods.IsClipboardFormatAvailable(NativeMethods.CF_UNICODETEXT))
         {
             string? text = ReadUnicodeText()?.Trim();
-            if (string.IsNullOrEmpty(text)) return null;
-
-            long now = Environment.TickCount64;
-            lock (_state)
-            {
-                if (text == _lastText && now - _lastTextTick < DebounceMs) return null;
-                _lastText = text;
-                _lastTextTick = now;
-            }
-            return ClipboardItem.FromText(text);
+            return string.IsNullOrEmpty(text) ? null : ClipboardItem.FromText(text);
         }
 
         byte[]? bmp = ReadImageAsBmp();
         return bmp is null ? null : ClipboardItem.FromImage(bmp);
-    }
-
-    /// <summary>
-    /// The clipboard owner is a window of this process. That covers our own writes made with our window as owner,
-    /// and also copies made inside this app, which are ignored by design.
-    /// </summary>
-    private static bool IsOwnedByThisProcess()
-    {
-        IntPtr owner = NativeMethods.GetClipboardOwner();
-        if (owner == IntPtr.Zero) return false;
-        NativeMethods.GetWindowThreadProcessId(owner, out uint pid);
-        return pid == (uint)Environment.ProcessId;
     }
 
     private bool IsMarkedPrivate()
@@ -400,8 +400,7 @@ public sealed class WindowsClipboardService : IClipboardService
 
     private bool TryWriteOnce((uint Format, byte[] Data)[] formats)
     {
-        // Same gate as the reader (HandleClipboardUpdate): never hold the clipboard at the
-        // same time as a read in progress on another thread of this process.
+        // Serialize writes with local reads. The external reader uses its own process and OS clipboard lock.
         lock (_clipboardIoGate) return TryWriteOnceLocked(formats);
     }
 

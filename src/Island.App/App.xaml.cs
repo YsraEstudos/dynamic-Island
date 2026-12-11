@@ -68,6 +68,12 @@ public partial class App : System.Windows.Application
 
     protected override async void OnStartup(StartupEventArgs e)
     {
+        if (ClipboardReader.RunIfRequested(e.Args) is { } clipboardExitCode)
+        {
+            Environment.Exit(clipboardExitCode);
+            return;
+        }
+
         RegisterExitTrace(e.Args);
 
         // --guardian <pidPai> <estado>: hidden companion process that reopens the island and keeps the browser title
@@ -106,8 +112,8 @@ public partial class App : System.Windows.Application
         }
     }
 
-    // Rastreio de saída (exit-trace.log): saída limpa (Shutdown/Environment.Exit) dispara ProcessExit;
-    // TerminateProcess externo não dispara nada. Morte SEM linha nova no rastreio = kill externo.
+    // Saídas normais passam pelo ProcessExit. Falhas nativas e encerramentos forçados podem sair
+    // sem registrar uma linha; o código de saída e o dump identificam a falha.
     private static readonly object ExitTraceGate = new();
     private static bool _exitTraceRegistered;
 
@@ -550,7 +556,7 @@ public partial class App : System.Windows.Application
         if (!demo) sp.GetRequiredService<CaptureHotkeys>().Start();
         if (demo && soak is null && !smoke) StartDemo(sp);
 
-        _sysGuard = new SysGuardHost(coordinator, enabled: !demo);
+        _sysGuard = new SysGuardHost(coordinator, enabled: !demo, sp.GetService<ClipboardReader>());
         _tray = new TrayIconService(
             openSettings: () => OpenSettings(holder, applier, monitors),
             resetPosition: () => applier.Apply(IslandPlacement.WithoutCustomPosition(holder.Current)),

@@ -63,6 +63,8 @@ internal sealed class InputCoordinator : IDisposable
     private readonly Func<bool>? _isPaused;
     private const int MaxPendingCommands = 128;
     private const int MaxMoveAgeMs = 75;
+    private const int MouseMoveGapMs = 2_000;
+    private const int StalledMovementMs = 20_000;
     private static readonly TimeSpan WriteTimeout = TimeSpan.FromMilliseconds(500);
 
     private readonly object _outboundGate = new();
@@ -89,6 +91,8 @@ internal sealed class InputCoordinator : IDisposable
 
     // Diagnóstico (control-trace): saúde do gancho e fluxo de movimentos por amostra.
     private long _lastHookCallbackMs;
+    private long? _lastMouseMoveMs;
+    private long _mouseMovementStartMs;
     private long _lastTraceSampleMs;
     private long _movesEnqueued;
     private long _movesCoalesced;
@@ -171,6 +175,7 @@ internal sealed class InputCoordinator : IDisposable
             var action = _capture.OnPointerMoved(_layout, mouse.X, mouse.Y, now);
             if (action == CaptureAction.None) return false;
 
+            _lastMouseMoveMs = null;
             // Travessia detectada: guarda a posição de partida e pede captura.
             _lastLocalX = mouse.X;
             _lastLocalY = mouse.Y;
@@ -216,6 +221,9 @@ internal sealed class InputCoordinator : IDisposable
         switch (mouse.Message)
         {
             case HookMouseMessage.Move:
+                if (_lastMouseMoveMs is not { } previousMove || now - previousMove > MouseMoveGapMs)
+                    _mouseMovementStartMs = now;
+                _lastMouseMoveMs = now;
                 EnqueueMove(mouse);
                 break;
 
@@ -357,17 +365,13 @@ internal sealed class InputCoordinator : IDisposable
             _progressMs = now;
         }
 
-        if (now - _lastTraceSampleMs < 2000)
-        {
-            // Rede de segurança anti-armadilha: suprimindo, com o gancho recebendo eventos (o usuário
-            // está lutando para sair) mas o estimador remoto sem progresso por 20 s, devolve o
-            // controle na marra. Heartbeat saudável não salva ninguém aqui — foi assim que o mouse
-            // ficou preso no outro PC com o canal vivo. Quem só está lendo a tela (sem eventos do
-            // gancho) nunca dispara isto.
-            if (now - _progressMs >= 20_000 && now - _lastHookCallbackMs <= 2000)
-                return RequestRelease("ponteiro travado sem progresso na borda remota");
-            return null;
-        }
+        // Só uma sequência contínua de movimentos sem progresso indica um ponteiro travado.
+        // Digitação e o primeiro movimento depois de uma pausa não iniciam uma liberação.
+        if (_lastMouseMoveMs is { } lastMove && now - lastMove <= MouseMoveGapMs
+            && now - Math.Max(_progressMs, _mouseMovementStartMs) >= StalledMovementMs)
+            return RequestRelease("ponteiro travado sem progresso na borda remota");
+
+        if (now - _lastTraceSampleMs < 2000) return null;
 
         _lastTraceSampleMs = now;
 

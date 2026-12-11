@@ -164,14 +164,16 @@ internal static class ConnectAgentHost
         }
     }
 
-    internal static ConnectAgent CreateAgent(ConnectSettings settings, ConnectIdentity identity, PeerStore peers) =>
+    internal static ConnectAgent CreateAgent(ConnectSettings settings, ConnectIdentity identity, PeerStore peers,
+        Func<int, ClipboardCapture?>? readClipboard = null) =>
         new(identity, peers, ConnectAgent.DefaultServicePort, KnownDownloads.Resolve(),
             offer => settings.AutoReceiveFiles && offer.Size <= IncomingTransfer.DefaultMaxBytes,
             new TransferHistoryStore(),
             () => new ClipboardPolicy { Enabled = settings.ClipboardEnabled },
             inputEnabled: () => settings.InputEnabled,
             useDnsSd: () => settings.UseDnsSd,
-            discoveryEnabled: () => settings.HasConsent && settings.PreviewEnabled);
+            discoveryEnabled: () => settings.HasConsent && settings.PreviewEnabled,
+            readClipboard: readClipboard);
 
     /// <summary>Valor da opção (a palavra seguinte), ou null.</summary>
     private static string? ValueOf(string[] args, string flag)

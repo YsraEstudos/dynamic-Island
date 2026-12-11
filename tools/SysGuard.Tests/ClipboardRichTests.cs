@@ -62,7 +62,7 @@ public sealed class ClipboardRichTests
     }
 
     [Fact]
-    public void Html_wins_over_text_when_both_are_present()
+    public void Copy_with_html_sends_plain_text_and_keeps_formatting()
     {
         var sent = new List<(string Kind, string? Payload)>();
         var written = new List<string>();
@@ -77,9 +77,23 @@ public sealed class ClipboardRichTests
         Assert.True(bridge.OnLocalCapture(new ClipboardCapture(1, "texto puro", false, false, null, null, Html, null)));
 
         var item = Assert.Single(sent);
-        Assert.True(ClipboardProtocol.TryParseInlineRich(item.Payload, out _, out var format, out var content, out _, out _));
-        Assert.Equal("html", format);
-        Assert.Equal(Html, content);
+        Assert.True(ClipboardProtocol.TryParseInline(item.Payload, out var plain, out var error), error);
+        Assert.Equal("texto puro", plain!.Text);
+        Assert.Equal(new ClipboardRichText("html", Html), plain.Rich);
+    }
+
+    [Fact]
+    public void Copy_sends_plain_text_when_browser_html_exceeds_the_frame_budget()
+    {
+        string? sent = null;
+        using var bridge = new ClipboardBridge(
+            () => new ClipboardPolicy(), () => 1000, (_, payload) => sent = payload, _ => true, _ => true);
+
+        string oversizedHtml = new('a', ConnectFrameCodec.MaxControlBytes);
+        Assert.True(bridge.OnLocalCapture(new ClipboardCapture(1, "texto curto", false, false, null, Html: oversizedHtml)));
+        Assert.True(ClipboardProtocol.TryParseInline(sent, out var plain, out var error), error);
+        Assert.Equal("texto curto", plain!.Text);
+        Assert.Null(plain.Rich);
     }
 
     [Fact]
@@ -118,8 +132,8 @@ public sealed class ClipboardRichTests
         Assert.True(bridge.OnLocalCapture(new ClipboardCapture(1, "texto", false, false, null, null, null, Rtf)));
 
         var item = Assert.Single(sent);
-        Assert.True(ClipboardProtocol.TryParseInlineRich(item.Payload, out _, out var format, out var content, out _, out _));
-        Assert.Equal("rtf", format);
-        Assert.Equal(Rtf, content);
+        Assert.True(ClipboardProtocol.TryParseInline(item.Payload, out var plain, out var error), error);
+        Assert.Equal("texto", plain!.Text);
+        Assert.Equal(new ClipboardRichText("rtf", Rtf), plain.Rich);
     }
 }

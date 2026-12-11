@@ -26,6 +26,7 @@ internal sealed class WindowsClipboardWatcher : IDisposable
 
     private readonly object _gate = new();
     private readonly Func<bool> _shouldCapture;
+    private readonly Func<int, ClipboardCapture?> _readClipboard;
     private bool _capturePending;
     private Thread? _thread;
     private IntPtr _window;
@@ -39,8 +40,11 @@ internal sealed class WindowsClipboardWatcher : IDisposable
 
     public bool IsListening { get; private set; }
 
-    public WindowsClipboardWatcher(Func<bool>? shouldCapture = null) =>
+    public WindowsClipboardWatcher(Func<bool>? shouldCapture = null, Func<int, ClipboardCapture?>? readClipboard = null)
+    {
         _shouldCapture = shouldCapture ?? (() => true);
+        _readClipboard = readClipboard ?? (_ => ReadCapture());
+    }
 
     internal static int CurrentSequence => GetClipboardSequenceNumber();
 
@@ -222,8 +226,8 @@ internal sealed class WindowsClipboardWatcher : IDisposable
         try
         {
             if (!_shouldCapture()) return;
-            var capture = ReadCapture();
-            if (capture.Sequence == CurrentSequence && _shouldCapture()) Updated?.Invoke(capture);
+            var capture = _readClipboard(CurrentSequence);
+            if (capture is not null && capture.Sequence == CurrentSequence && _shouldCapture()) Updated?.Invoke(capture);
         }
         catch (Exception ex)
         {
@@ -346,7 +350,8 @@ internal sealed class WindowsClipboardWatcher : IDisposable
 
             try
             {
-                values[name] = Marshal.ReadInt32(pointer);
+                if (GlobalSize(handle) >= (nuint)sizeof(int))
+                    values[name] = Marshal.ReadInt32(pointer);
             }
             finally
             {

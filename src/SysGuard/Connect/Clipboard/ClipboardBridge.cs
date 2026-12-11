@@ -15,6 +15,8 @@ internal sealed record ClipboardOutput(
 /// </summary>
 internal sealed class ClipboardBridge : IDisposable
 {
+    // Reserve espaço para o envelope e o número de sequência.
+    private const int MaxClipboardPayloadBytes = ConnectFrameCodec.MaxControlBytes - 256;
     private readonly Func<ClipboardPolicy> _policy;
     private readonly Func<long> _nowMs;
     private readonly Action<string, string?> _broadcast;
@@ -84,22 +86,22 @@ internal sealed class ClipboardBridge : IDisposable
         string sha;
         string payload;
 
-        if (capture.HasHtml)
-        {
-            // HTML vence: é o formato que preserva o que o usuário copiou de um navegador.
-            sha = ClipboardProtocol.HashText(capture.Html!);
-            payload = ClipboardProtocol.BuildRich(NewId(), "html", capture.Html!);
-        }
-        else if (capture.HasRtf)
-        {
-            sha = ClipboardProtocol.HashText(capture.Rtf!);
-            payload = ClipboardProtocol.BuildRich(NewId(), "rtf", capture.Rtf!);
-        }
-        else if (!string.IsNullOrEmpty(capture.Text))
+        var rich = capture.HasHtml ? new ClipboardRichText("html", capture.Html!)
+            : capture.HasRtf ? new ClipboardRichText("rtf", capture.Rtf!)
+            : null;
+        if (!string.IsNullOrEmpty(capture.Text))
         {
             string text = capture.Text;
             sha = ClipboardProtocol.HashText(text);
-            payload = ClipboardProtocol.BuildInline(new ClipboardText(NewId(), text, sha));
+            var inline = new ClipboardText(NewId(), text, sha, rich);
+            payload = ClipboardProtocol.BuildInline(inline);
+            if (rich is not null && Encoding.UTF8.GetByteCount(payload) > MaxClipboardPayloadBytes)
+                payload = ClipboardProtocol.BuildInline(inline with { Rich = null });
+        }
+        else if (rich is not null)
+        {
+            sha = ClipboardProtocol.HashText(rich.Text);
+            payload = ClipboardProtocol.BuildRich(NewId(), rich.Format, rich.Text);
         }
         else if (capture.ImagePng is { Length: > 0 } bigPng && bigPng.Length > ClipboardProtocol.MaxInlineImageBytes)
         {
@@ -122,8 +124,7 @@ internal sealed class ClipboardBridge : IDisposable
             return false;
         }
 
-        // Reserve espaço para o envelope e sua sequência, além do JSON codificado em UTF-8.
-        if (Encoding.UTF8.GetByteCount(payload) > ConnectFrameCodec.MaxControlBytes - 256)
+        if (Encoding.UTF8.GetByteCount(payload) > MaxClipboardPayloadBytes)
         {
             LastLocalResult = ClipboardFilterResult.TooLarge;
             return false;
@@ -224,7 +225,7 @@ internal sealed class ClipboardBridge : IDisposable
                 return false;
         }
 
-        if (!CanWrite() || !(_writeClipboard?.Invoke(inline.Text) ?? _windowsWriter.TrySetText(inline.Text, CanWrite)))
+        if (!CanWrite() || !(_writeClipboard?.Invoke(inline.Text) ?? _windowsWriter.TrySetText(inline.Text, CanWrite, inline.Rich)))
         {
             error = "não foi possível escrever no clipboard";
             return false;

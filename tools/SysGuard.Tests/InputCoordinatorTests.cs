@@ -354,6 +354,32 @@ public sealed class InputCoordinatorTests
     }
 
     [Fact]
+    public async Task Typing_with_a_stationary_mouse_keeps_remote_control()
+    {
+        using var rig = new Rig(
+            options: new CaptureOptions { RemoteEdge = ScreenEdge.Right, HeartbeatTimeout = TimeSpan.FromMinutes(1) },
+            anchor: (_, _) => true,
+            singleMonitor: true);
+        Assert.False(rig.Coordinator.OnMouse(Move(1919, 540)));
+        Assert.True(SpinWait.SpinUntil(() => rig.Coordinator.IsSuppressing, TimeSpan.FromSeconds(5)));
+        Assert.True(rig.Coordinator.OnMouse(Move(1120, 540)));
+
+        for (int i = 0; i < 25; i++)
+        {
+            rig.Now += 1000;
+            Assert.True(rig.Coordinator.OnKey(new HookKeyEvent(0x41, 0x1E, true, false, false)));
+            Assert.True(rig.Coordinator.OnKey(new HookKeyEvent(0x41, 0x1E, false, false, false)));
+            await rig.Coordinator.TickAsync(CancellationToken.None);
+            Assert.True(rig.Coordinator.IsSuppressing, $"Remote control stopped after {i + 1}s of typing.");
+        }
+
+        // A single fresh mouse event after typing is not 20 seconds of stalled movement.
+        Assert.True(rig.Coordinator.OnMouse(Move(960, 540)));
+        await rig.Coordinator.TickAsync(CancellationToken.None);
+        Assert.True(rig.Coordinator.IsSuppressing);
+    }
+
+    [Fact]
     public void Stuck_pointer_with_hook_events_but_no_progress_is_released()
     {
         using var rig = new Rig(

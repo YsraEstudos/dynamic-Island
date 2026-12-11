@@ -18,9 +18,19 @@ internal sealed class ClipboardWriter : IDisposable
     private BlockingCollection<WriteRequest>? _queue;
     private bool _disposed;
 
-    public bool TrySetText(string text, Func<bool> canWrite) => TryWrite(canWrite, () =>
+    public bool TrySetText(string text, Func<bool> canWrite, ClipboardRichText? rich = null) => TryWrite(canWrite, () =>
     {
-        Clipboard.SetText(text, TextDataFormat.UnicodeText);
+        if (rich is null)
+        {
+            Clipboard.SetText(text, TextDataFormat.UnicodeText);
+        }
+        else
+        {
+            var data = new DataObject();
+            data.SetText(text, TextDataFormat.UnicodeText);
+            data.SetData(rich.Format == "html" ? DataFormats.Html : DataFormats.Rtf, false, rich.Text);
+            Clipboard.SetDataObject(data, copy: true);
+        }
         return true;
     });
 

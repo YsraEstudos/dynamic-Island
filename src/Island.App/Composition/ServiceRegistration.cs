@@ -200,7 +200,18 @@ public static class ServiceRegistration
         s.AddSingleton<ClipboardHistory>();
         s.AddSingleton<FileTray>();
         if (demo) s.AddSingleton<IClipboardService, FakeClipboardService>();
-        else s.AddSingleton<IClipboardService, WindowsClipboardService>();
+        else
+        {
+            s.AddSingleton<ClipboardReader>();
+            s.AddSingleton<IClipboardService>(sp =>
+            {
+                var settings = sp.GetRequiredService<SettingsHolder>();
+                return new WindowsClipboardService(
+                    sp.GetService<ILogger<WindowsClipboardService>>(),
+                    sp.GetRequiredService<ClipboardReader>().ReadHistory,
+                    () => settings.Current.ClipboardEnabled);
+            });
+        }
         // Performance
         s.AddSingleton<IPerformanceSettingsStore>(_ => new JsonPerformanceSettingsStore());
         if (demo) s.AddSingleton<IPerformanceSampler, FakePerformanceSampler>();
