@@ -8,6 +8,7 @@ namespace SysGuard;
 /// </summary>
 internal static class ServiceHost
 {
+    internal static readonly TimeSpan WatchdogCheckInterval = TimeSpan.FromSeconds(10);
     private const int ServiceWin32OwnProcess = 0x00000010;
     private const int ServiceAcceptStop = 0x00000001;
     private const int ServiceAcceptShutdown = 0x00000004;
@@ -88,7 +89,7 @@ internal static class ServiceHost
 
             // Vigia mútuo: se o serviço gêmeo parar (inclusive por sc stop), o principal o reinicia.
             _ = Task.Run(() => ServiceWatchdog.RunLoop(
-                AppInfo.WatchdogServiceName, TimeSpan.FromSeconds(10), StopRequested, new ProcessCommandRunner()));
+                AppInfo.WatchdogServiceName, WatchdogCheckInterval, StopRequested, new ProcessCommandRunner()));
 
             StopRequested.WaitOne();
 

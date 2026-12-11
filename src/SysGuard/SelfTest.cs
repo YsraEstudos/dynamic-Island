@@ -282,22 +282,20 @@ internal static class SelfTest
         {
             var stoppedRunner = new CapturingCommandRunner
             {
-                Responder = arguments => arguments.StartsWith("query ", StringComparison.Ordinal)
-                    ? new CommandResult(0, "STATE : 1  STOPPED")
-                    : new CommandResult(0, "OK"),
+                Responder = _ => new CommandResult(0, "OK"),
             };
-            bool restarted = ServiceWatchdog.EnsureRunning(stoppedRunner, AppInfo.ServiceName);
+            bool restarted = ServiceWatchdog.EnsureRunning(stoppedRunner, AppInfo.ServiceName, _ => 1);
 
             var runningRunner = new CapturingCommandRunner
             {
-                Responder = arguments => arguments.StartsWith("query ", StringComparison.Ordinal)
-                    ? new CommandResult(0, "STATE : 4  RUNNING")
-                    : new CommandResult(0, "OK"),
+                Responder = _ => new CommandResult(0, "OK"),
             };
-            bool stayed = ServiceWatchdog.EnsureRunning(runningRunner, AppInfo.ServiceName);
+            bool stayed = ServiceWatchdog.EnsureRunning(runningRunner, AppInfo.ServiceName, _ => 4);
 
             return restarted && stayed
                    && stoppedRunner.Calls.Any(call => call.Arguments == "start " + AppInfo.ServiceName)
+                   && stoppedRunner.Calls.Count == 1
+                   && runningRunner.Calls.Count == 0
                    && !runningRunner.Calls.Any(call => call.Arguments.StartsWith("start ", StringComparison.Ordinal));
         });
 

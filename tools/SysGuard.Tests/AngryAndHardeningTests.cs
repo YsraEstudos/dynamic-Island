@@ -1012,57 +1012,78 @@ public sealed class SystemStateHostsTests
 
 public sealed class ServiceWatchdogTests
 {
-    private static bool ProcedureInProgress()
-    {
-        try
-        {
-            return File.Exists(AppInfo.InstallLockPath) || File.Exists(AppInfo.PendingDeletePath);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return false;
-        }
-    }
-
     [Fact]
     public void Starts_a_stopped_service()
     {
-        if (ProcedureInProgress()) { Console.WriteLine("SKIP vigia: instalação/desinstalação em andamento."); return; }
-        var runner = new RecordingCommandRunner { Result = new CommandResult(0, "STATE : 1  STOPPED") };
-        Assert.True(ServiceWatchdog.EnsureRunning(runner, AppInfo.ServiceName));
-        Assert.Equal(2, runner.Calls.Count);
-        Assert.Equal("start " + AppInfo.ServiceName, runner.Calls[1].Arguments);
+        var runner = new RecordingCommandRunner();
+        Assert.True(ServiceWatchdog.EnsureRunning(runner, AppInfo.ServiceName, _ => 1));
+        var call = Assert.Single(runner.Calls);
+        Assert.Equal("start " + AppInfo.ServiceName, call.Arguments);
     }
 
     [Fact]
     public void Does_not_start_a_running_service()
     {
-        if (ProcedureInProgress()) { Console.WriteLine("SKIP vigia: instalação/desinstalação em andamento."); return; }
-        var runner = new RecordingCommandRunner { Result = new CommandResult(0, "STATE : 4  RUNNING") };
-        Assert.True(ServiceWatchdog.EnsureRunning(runner, AppInfo.ServiceName));
-        Assert.Single(runner.Calls);
+        var runner = new RecordingCommandRunner();
+        Assert.True(ServiceWatchdog.EnsureRunning(runner, AppInfo.ServiceName, _ => 4));
+        Assert.Empty(runner.Calls);
     }
 
     [Fact]
     public void Waits_on_pending_states()
     {
-        var runner = new RecordingCommandRunner { Result = new CommandResult(0, "STATE : 2  START_PENDING") };
-        Assert.True(ServiceWatchdog.EnsureRunning(runner, AppInfo.ServiceName));
-        Assert.Single(runner.Calls);
+        var runner = new RecordingCommandRunner();
+        Assert.True(ServiceWatchdog.EnsureRunning(runner, AppInfo.ServiceName, _ => 2));
+        Assert.Empty(runner.Calls);
+        Assert.True(ServiceWatchdog.EnsureRunning(runner, AppInfo.ServiceName, _ => 3));
+        Assert.Empty(runner.Calls);
     }
 
     [Fact]
     public void Ignores_a_service_that_does_not_exist()
     {
-        var runner = new RecordingCommandRunner { Result = new CommandResult(1060, "serviço não existe") };
-        Assert.False(ServiceWatchdog.EnsureRunning(runner, AppInfo.WatchdogServiceName));
-        Assert.Single(runner.Calls);
+        var runner = new RecordingCommandRunner();
+        Assert.False(ServiceWatchdog.EnsureRunning(runner, AppInfo.WatchdogServiceName, _ => -1));
+        Assert.Empty(runner.Calls);
+    }
+
+    [Fact]
+    public void Unknown_state_does_not_start_service()
+    {
+        var runner = new RecordingCommandRunner();
+        Assert.False(ServiceWatchdog.EnsureRunning(runner, AppInfo.ServiceName, _ => 0));
+        Assert.Empty(runner.Calls);
+    }
+
+    [Fact]
+    public void Read_failure_does_not_start_service()
+    {
+        var runner = new RecordingCommandRunner();
+        Assert.False(ServiceWatchdog.EnsureRunning(runner, AppInfo.ServiceName, _ => throw new UnauthorizedAccessException()));
+        Assert.Empty(runner.Calls);
+    }
+
+    [Fact]
+    public void Maintenance_marker_gate_skips_state_query_and_start()
+    {
+        var runner = new RecordingCommandRunner();
+        bool queried = false;
+        bool result = ServiceWatchdog.EnsureRunning(
+            runner,
+            AppInfo.ServiceName,
+            _ => { queried = true; return 1; },
+            () => true);
+
+        Assert.True(result);
+        Assert.False(queried);
+        Assert.Empty(runner.Calls);
     }
 
     [Fact]
     public void Check_interval_is_five_seconds()
     {
         Assert.Equal(TimeSpan.FromSeconds(5), ServiceWatchdog.CheckInterval);
+        Assert.Equal(TimeSpan.FromSeconds(10), ServiceHost.WatchdogCheckInterval);
     }
 
     [Fact]

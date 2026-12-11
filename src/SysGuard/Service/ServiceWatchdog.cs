@@ -20,16 +20,26 @@ internal static class ServiceWatchdog
     /// serviço inexistente (desinstalação em andamento) e um procedimento de instalação/desinstalação
     /// em andamento (não briga com a limpeza). Nunca lança.
     /// </summary>
-    public static bool EnsureRunning(ICommandRunner runner, string serviceName)
+    public static bool EnsureRunning(
+        ICommandRunner runner,
+        string serviceName,
+        Func<string, int>? readState = null,
+        Func<bool>? maintenanceGate = null)
     {
         try
         {
             // A limpeza da desinstalação e a instalação/reparo param os serviços de propósito: o vigia
             // não pode ressuscitá-los no meio do procedimento.
-            if (IsProcedureInProgress(AppInfo.PendingDeletePath) || IsProcedureInProgress(AppInfo.InstallLockPath))
+            bool procedureInProgress = maintenanceGate is null
+                ? IsProcedureInProgress(AppInfo.PendingDeletePath)
+                    || IsProcedureInProgress(AppInfo.InstallLockPath)
+                : maintenanceGate();
+            if (procedureInProgress)
                 return true;
 
-            int state = ScService.GetStateCode(runner, serviceName);
+            // This path runs every 5/10 seconds in both services. Read directly from the SCM so
+            // a healthy installation does not create a short-lived sc.exe process each cycle.
+            int state = (readState ?? ServiceControlManager.GetStateCode)(serviceName);
             if (state == 4) return true;                // RUNNING
             if (state is 2 or 3) return true;           // START/STOP_PENDING: o próximo ciclo confere
             if (state is not 1) return false;           // 1 STOPPED; -1 = serviço não existe (não insiste)

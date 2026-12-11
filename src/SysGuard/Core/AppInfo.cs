@@ -13,7 +13,7 @@ internal static class AppInfo
     /// e não o binário — que decide se o serviço instalado precisa de refresh: updates da ilha que só
     /// tocam a UI não disparam mais reparo do serviço a cada release.
     /// </summary>
-    public const string ComponentVersion = "1.1.3";
+    public const string ComponentVersion = "1.1.4";
 
     /// <summary>Nome do serviço do Windows (sem espaços, como o SCM exige).</summary>
     public const string ServiceName = "SysGuardSvc";
