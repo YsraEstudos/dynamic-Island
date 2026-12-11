@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Threading;
+using Island.App.Widgets;
 using Island.Core.Configuration;
 using Island.Core.Pomodoro;
 using Island.Windows.Pomodoro;
@@ -16,6 +17,11 @@ internal sealed class PomodoroContinuity : IDisposable
     private readonly PomodoroNormalSessionStore _store;
     private readonly Action<string> _notice;
     private readonly DispatcherTimer _poll;
+    private readonly UiSignal _stateChanged;
+    private PomodoroTimerState? _lastObserved;
+    private PomodoroTimerState? _lastSaved;
+    private bool _started;
+    private bool _disposed;
     private bool _suspended;
     private bool _ownsSnapshot;
     private bool _saveErrorReported;
@@ -27,25 +33,34 @@ internal sealed class PomodoroContinuity : IDisposable
         _timer = timer; _angry = angry; _settings = settings; _store = store; _notice = notice;
         _poll = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
         _poll.Tick += OnPoll;
+        _stateChanged = new UiSignal(_poll.Dispatcher, RefreshCheckpoints);
     }
 
     public void Start(Window owner)
     {
+        if (_started || _disposed) return;
+        _started = true;
         if (!_angry.IsSessionActive && _store.Load() is { } state)
         {
             _ownsSnapshot = true;
             if (System.Windows.MessageBox.Show(owner, "Deseja recuperar a sessão de foco anterior? Ela será retomada pausada.",
                 "Recuperar Pomodoro", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+            {
+                _lastSaved = state;
                 _timer.Restore(state with { Running = false });
+            }
             else { _store.Clear(); _ownsSnapshot = false; }
         }
-        _poll.Start();
+
+        _timer.Changed += OnNormalTimerChanged;
+        _angry.LockChanged += _stateChanged.Signal;
+        RefreshCheckpoints();
     }
 
     public void Suspend()
     {
         _suspended = PauseFocus();
-        Save();
+        Save(_timer.Capture());
     }
 
     public void Resume()
@@ -56,33 +71,88 @@ internal sealed class PomodoroContinuity : IDisposable
 
     public void Lock() { if (PauseFocus()) _notice("Foco pausado enquanto a tela está bloqueada."); }
 
+    private void OnNormalTimerChanged()
+    {
+        if (!_angry.IsSessionActive) _stateChanged.Signal();
+    }
+
+    private void RefreshCheckpoints()
+    {
+        if (_angry.IsSessionActive)
+        {
+            _lastObserved = null;
+            _poll.Stop();
+            return;
+        }
+
+        PomodoroTimerState state = _timer.Capture();
+        // A running timer raises Changed every second. Only a structural change requires a save here.
+        // The periodic checkpoint keeps the recovery window for elapsed time during a running phase.
+        if (!state.Running || _lastObserved is not { } previous || (previous with { Remaining = state.Remaining }) != state)
+            Save(state);
+        _lastObserved = state;
+        UpdatePoll(state);
+    }
+
     private void OnPoll(object? sender, EventArgs e)
     {
         var settings = _settings();
-        if (settings.PomodoroIdlePauseEnabled && IdleTimeProvider() >= TimeSpan.FromMinutes(Math.Clamp(settings.PomodoroIdleMinutes, 1, 120))
+        if (settings.PomodoroIdlePauseEnabled && CanPauseFocus()
+            && IdleTimeProvider() >= TimeSpan.FromMinutes(Math.Clamp(settings.PomodoroIdleMinutes, 1, 120))
             && PauseFocus()) _notice("Foco pausado por inatividade. Clique em iniciar para continuar.");
-        Save();
+
+        PomodoroTimerState state = _timer.Capture();
+        Save(state);
+        UpdatePoll(state);
     }
+
+    private void UpdatePoll(PomodoroTimerState state)
+    {
+        bool needed = _started && !_angry.IsSessionActive && (state.Running || _saveErrorReported);
+        if (_poll.IsEnabled != needed) _poll.IsEnabled = needed;
+    }
+
+    private bool CanPauseFocus() =>
+        !_angry.IsSessionActive && _timer.IsRunning && _timer.Phase is PomodoroPhase.Focus or PomodoroPhase.FreeFocus;
 
     private bool PauseFocus()
     {
-        if (_angry.IsSessionActive || !_timer.IsRunning || (_timer.Phase != PomodoroPhase.Focus && _timer.Phase != PomodoroPhase.FreeFocus)) return false;
+        if (!CanPauseFocus()) return false;
         _timer.Pause();
         return true;
     }
 
-    private void Save()
+    private void Save(PomodoroTimerState state)
     {
         if (_angry.IsSessionActive) return;
-        var state = _timer.Capture();
         if (state.Running || state.PlanTotal > 0 || state.AwaitingNextPhase || state.Phase == PomodoroPhase.FreeFocus || state.Remaining < state.PhaseDuration)
         {
+            if (state == _lastSaved)
+            {
+                _saveErrorReported = false;
+                return;
+            }
+
             bool saved = _store.Save(state);
-            _ownsSnapshot = saved || _ownsSnapshot;
-            if (!saved && !_saveErrorReported) _notice("Não foi possível salvar a sessão para recuperação.");
+            if (saved)
+            {
+                _lastSaved = state;
+                _ownsSnapshot = true;
+            }
+            else if (!_saveErrorReported)
+            {
+                _notice("Não foi possível salvar a sessão para recuperação.");
+            }
+
             _saveErrorReported = !saved;
         }
-        else if (_ownsSnapshot) { _store.Clear(); _ownsSnapshot = false; }
+        else
+        {
+            if (_ownsSnapshot) _store.Clear();
+            _ownsSnapshot = false;
+            _lastSaved = null;
+            _saveErrorReported = false;
+        }
     }
 
     private static TimeSpan IdleTime()
@@ -97,5 +167,14 @@ internal sealed class PomodoroContinuity : IDisposable
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetLastInputInfo(ref LastInputInfo info);
 
-    public void Dispose() { _poll.Stop(); Save(); }
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _timer.Changed -= OnNormalTimerChanged;
+        _angry.LockChanged -= _stateChanged.Signal;
+        _stateChanged.Dispose();
+        _poll.Stop();
+        Save(_timer.Capture());
+    }
 }

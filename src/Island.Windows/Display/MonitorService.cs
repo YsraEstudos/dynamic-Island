@@ -14,8 +14,16 @@ public sealed class MonitorService
 {
     private const double BaseDpi = 96.0;
 
+    private readonly Func<IReadOnlyList<MonitorInfo>> _enumerate;
+
+    public MonitorService() : this(EnumerateMonitors) { }
+
+    internal MonitorService(Func<IReadOnlyList<MonitorInfo>> enumerate) => _enumerate = enumerate;
+
     /// <summary>Enumerates monitors fresh on each call. Index 0 is always the primary monitor.</summary>
-    public IReadOnlyList<MonitorInfo> GetMonitors()
+    public IReadOnlyList<MonitorInfo> GetMonitors() => _enumerate();
+
+    private static IReadOnlyList<MonitorInfo> EnumerateMonitors()
     {
         var handles = new List<IntPtr>();
         NativeMethods.MonitorEnumProc collect = (hMonitor, _, _, _) =>

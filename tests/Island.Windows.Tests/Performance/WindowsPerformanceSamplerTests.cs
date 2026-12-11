@@ -23,6 +23,23 @@ public sealed class WindowsPerformanceSamplerTests
     }
 
     [Fact]
+    public void Selective_sample_contains_only_temperature_fields()
+    {
+        using var sampler = new WindowsPerformanceSampler();
+
+        var temperatures = sampler.SampleTemperatures();
+
+        Assert.Null(temperatures.CpuPercent);
+        Assert.Null(temperatures.GpuPercent);
+        Assert.Null(temperatures.RamUsedBytes);
+        Assert.Null(temperatures.RamTotalBytes);
+        Assert.Null(temperatures.VramUsedBytes);
+        Assert.Null(temperatures.VramTotalBytes);
+        if (temperatures.CpuTempC is { } cpu) Assert.InRange(cpu, 1.0, 125.0);
+        if (temperatures.GpuTempC is { } gpu) Assert.InRange(gpu, 1.0, 125.0);
+    }
+
+    [Fact]
     public void Dispose_is_idempotent_and_samples_after_it_are_empty()
     {
         var sampler = new WindowsPerformanceSampler();
@@ -30,5 +47,6 @@ public sealed class WindowsPerformanceSamplerTests
         sampler.Dispose();
 
         Assert.Equal(Island.Core.Performance.PerformanceSnapshot.Empty, sampler.Sample());
+        Assert.Equal(Island.Core.Performance.PerformanceSnapshot.Empty, sampler.SampleTemperatures());
     }
 }

@@ -52,6 +52,9 @@ public class PerformanceMonitorTests
 
         _scheduler.Advance(TimeSpan.FromSeconds(6));
         Assert.Equal(3, _sampler.Calls);
+        Assert.Equal(3, _sampler.ThermalCalls);
+        Assert.Empty(monitor.CpuHistory());
+        Assert.Empty(monitor.GpuHistory());
     }
 
     [Fact]
@@ -89,7 +92,8 @@ public class PerformanceMonitorTests
         using PerformanceMonitor monitor = CreateMonitor();
         monitor.Start();
 
-        _scheduler.Advance(TimeSpan.FromSeconds(3));
+        monitor.SetWidgetVisible(true);
+        _scheduler.Advance(TimeSpan.Zero);
 
         Assert.Equal<double?>(42.0, monitor.Latest?.CpuPercent);
         Assert.Equal(new double?[] { 42 }, monitor.CpuHistory());
@@ -167,6 +171,14 @@ public class PerformanceMonitorTests
     private sealed class ScriptedSampler : IPerformanceSampler
     {
         public int Calls { get; private set; }
+        public int ThermalCalls { get; private set; }
+
+        public PerformanceSnapshot SampleTemperatures()
+        {
+            ThermalCalls++;
+            var next = Sample();
+            return PerformanceSnapshot.Empty with { CpuTempC = next.CpuTempC, GpuTempC = next.GpuTempC };
+        }
         public PerformanceSnapshot Next { get; set; } = PerformanceSnapshot.Empty;
         public bool ThrowNext { get; set; }
 

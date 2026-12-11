@@ -37,6 +37,17 @@ public sealed class WindowsPerformanceSampler : IPerformanceSampler
             VramTotalBytes: gpu.VramTotalBytes);
     }
 
+    public PerformanceSnapshot SampleTemperatures()
+    {
+        if (_disposed) return PerformanceSnapshot.Empty;
+
+        return PerformanceSnapshot.Empty with
+        {
+            CpuTempC = Guard<double?>(_thermal.Read, null),
+            GpuTempC = Guard<double?>(_nvml.ReadTemperature, null),
+        };
+    }
+
     public void Dispose()
     {
         if (_disposed) return;

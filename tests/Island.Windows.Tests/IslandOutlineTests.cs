@@ -1,4 +1,6 @@
+using System.Reflection;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Island.App.Shell;
@@ -31,6 +33,63 @@ public sealed class IslandOutlineTests
     [Fact]
     public void IslandShape_HasHairlineOutlineSeparatingItFromDarkBackgrounds()
     {
+        WithWindow(new MonitorService(), window =>
+        {
+            var shape = Assert.IsType<Border>(window.FindName("IslandShape"));
+
+            Assert.Equal(Colors.Black, Assert.IsType<SolidColorBrush>(shape.Background).Color);
+            Assert.Equal(new Thickness(1), shape.BorderThickness);
+            var outline = Assert.IsType<SolidColorBrush>(shape.BorderBrush);
+            Assert.Equal(0x33, outline.Color.A);
+            Assert.Equal(0xFF, outline.Color.R);
+            Assert.Equal(0xFF, outline.Color.G);
+            Assert.Equal(0xFF, outline.Color.B);
+        });
+    }
+
+    [Fact]
+    public void Drag_reads_monitor_geometry_once_per_gesture_or_display_change()
+    {
+        int reads = 0;
+        IReadOnlyList<MonitorInfo> snapshot = [new(0, true, 0, 0, 1920, 1080, 0, 0, 1920, 1040, 1.0)];
+        var monitors = new MonitorService(() => { reads++; return snapshot; });
+
+        WithWindow(monitors, window =>
+        {
+            const BindingFlags instance = BindingFlags.Instance | BindingFlags.NonPublic;
+            var dragging = typeof(IslandWindow).GetField("_dragging", instance)!;
+            var move = typeof(IslandWindow).GetMethod("OnIslandMouseMove", instance)!;
+            var released = typeof(IslandWindow).GetMethod("OnIslandReleased", instance)!;
+
+            WpfStaTestHost.KeepOffscreen(window);
+            window.Opacity = 0;
+            window.IsHitTestVisible = false;
+            window.Show();
+
+            // Exercise the move and release handlers without taking the user's physical mouse capture.
+            var mouse = new MouseEventArgs(Mouse.PrimaryDevice, 0);
+            var up = new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left);
+            dragging.SetValue(window, true);
+            int before = reads;
+            for (int i = 0; i < 100; i++) move.Invoke(window, [window, mouse]);
+            Assert.Equal(1, reads - before);
+
+            window.Nudge();
+            before = reads;
+            move.Invoke(window, [window, mouse]);
+            move.Invoke(window, [window, mouse]);
+            released.Invoke(window, [window, up]);
+            Assert.Equal(1, reads - before);
+
+            dragging.SetValue(window, true);
+            before = reads;
+            move.Invoke(window, [window, mouse]);
+            Assert.Equal(1, reads - before);
+        });
+    }
+
+    private static void WithWindow(MonitorService monitors, Action<IslandWindow> action)
+    {
         WpfStaTestHost.Run(_ =>
         {
             var settings = new IslandSettings { IdleModeEnabled = false };
@@ -51,19 +110,10 @@ public sealed class IslandOutlineTests
                 media, new CalendarAgenda(new CalendarStore()), null!, null!, () => settings, _ => { });
             using var vm = new IslandViewModel(coordinator, media, volume, () => settings, context, idle, progress);
 
-            var window = new IslandWindow(vm, new MonitorService(), () => settings);
+            var window = new IslandWindow(vm, monitors, () => settings);
             try
             {
-                var shape = Assert.IsType<Border>(window.FindName("IslandShape"));
-
-                // Fill stays pure black; the outline is translucent white so the silhouette reads on any background.
-                Assert.Equal(Colors.Black, Assert.IsType<SolidColorBrush>(shape.Background).Color);
-                Assert.Equal(new Thickness(1), shape.BorderThickness);
-                var outline = Assert.IsType<SolidColorBrush>(shape.BorderBrush);
-                Assert.Equal(0x33, outline.Color.A);
-                Assert.Equal(0xFF, outline.Color.R);
-                Assert.Equal(0xFF, outline.Color.G);
-                Assert.Equal(0xFF, outline.Color.B);
+                action(window);
             }
             finally
             {

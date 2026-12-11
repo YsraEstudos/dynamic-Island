@@ -66,6 +66,7 @@ public partial class IslandWindow : System.Windows.Window
     private const long ThrowMinSpanMs = 30;
     private const double ThrowSpeedDip = 1000.0;
     private readonly List<(long Time, double X, double Y)> _dragSamples = new();
+    private IReadOnlyList<MonitorInfo>? _dragMonitors;
 
     // Edge the island is docked to. The only source for alignment, layer, shape and placement.
     private DockEdge _dock = DockEdge.None;
@@ -127,7 +128,11 @@ public partial class IslandWindow : System.Windows.Window
         Reposition(initial);
 
         SourceInitialized += OnSourceInitialized;
-        DpiChanged += (_, _) => Reposition();
+        DpiChanged += (_, _) =>
+        {
+            _dragMonitors = null;
+            Reposition();
+        };
         Closed += OnClosed;
         // The overlay never activates, so this is only a fallback that dismisses the menu if activation moves away.
         Deactivated += (_, _) => _menu.IsOpen = false;
@@ -200,6 +205,7 @@ public partial class IslandWindow : System.Windows.Window
     /// <summary>Re-asserts topmost without activating, then repositions. Call on display-settings change.</summary>
     public void Nudge()
     {
+        _dragMonitors = null;
         IntPtr hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd != IntPtr.Zero) OverlayWindowService.KeepOnTop(hwnd);
         SyncDock(_settings());
@@ -633,7 +639,7 @@ public partial class IslandWindow : System.Windows.Window
 
         (double cursorX, double cursorY) = CursorScreen();
         RecordDragSample(cursorX, cursorY);
-        IReadOnlyList<MonitorInfo> monitors = _monitors.GetMonitors();
+        IReadOnlyList<MonitorInfo> monitors = DragMonitors();
         MonitorInfo pointerMonitor = IslandPlacement.NearestMonitor(monitors, (int)Math.Round(cursorX), (int)Math.Round(cursorY))
             ?? IslandPlacement.ChosenMonitor(monitors, 0);
         double scale = IslandPlacement.ScaleOf(pointerMonitor);
@@ -707,10 +713,13 @@ public partial class IslandWindow : System.Windows.Window
         BeginDrag();
     }
 
+    private IReadOnlyList<MonitorInfo> DragMonitors() => _dragMonitors ??= _monitors.GetMonitors();
+
     private void BeginDrag()
     {
         _dragging = true;
         _dragMoved = false;
+        _dragMonitors = null;
 
         // The island's top-centre in physical pixels: the pointer keeps its offset from it for the whole drag.
         System.Windows.Point top = IslandShape.PointToScreen(new System.Windows.Point(IslandShape.ActualWidth / 2.0, 0.0));
@@ -749,12 +758,12 @@ public partial class IslandWindow : System.Windows.Window
 
         if (_dragMoved)
         {
-            SaveDragPosition();
+            IReadOnlyList<MonitorInfo> releaseMonitors = DragMonitors();
+            SaveDragPosition(releaseMonitors);
 
             // A throw upward minimises the island, after its position is saved. Already Mini: nothing to do.
             (double releaseX, double releaseY) = CursorScreen();
             RecordDragSample(releaseX, releaseY);
-            IReadOnlyList<MonitorInfo> releaseMonitors = _monitors.GetMonitors();
             MonitorInfo releaseMonitor = IslandPlacement.NearestMonitor(releaseMonitors, (int)Math.Round(releaseX), (int)Math.Round(releaseY))
                 ?? IslandPlacement.ChosenMonitor(releaseMonitors, 0);
             double releaseScale = IslandPlacement.ScaleOf(releaseMonitor);
@@ -765,6 +774,7 @@ public partial class IslandWindow : System.Windows.Window
         }
         _dragMoved = false;
         _dragSamples.Clear();
+        _dragMonitors = null;
     }
 
     /// <summary>
@@ -782,19 +792,19 @@ public partial class IslandWindow : System.Windows.Window
         // A button still down may be released over the island; that release must not count as a click.
         _suppressClick = Mouse.LeftButton == MouseButtonState.Pressed;
 
-        if (_dragMoved) SaveDragPosition();
+        if (_dragMoved) SaveDragPosition(DragMonitors());
         _dragMoved = false;
         _dragSamples.Clear();
+        _dragMonitors = null;
     }
 
     /// <summary>
     /// Saves the drop point — unless it landed off the chosen monitor. The island lives on the chosen monitor,
     /// so a drop anywhere else clears the custom spot instead of stranding the island there unseen.
     /// </summary>
-    private void SaveDragPosition()
+    private void SaveDragPosition(IReadOnlyList<MonitorInfo> monitors)
     {
         IslandSettings settings = _settings();
-        IReadOnlyList<MonitorInfo> monitors = _monitors.GetMonitors();
         MonitorInfo chosen = IslandPlacement.ChosenMonitor(monitors, settings.MonitorIndex);
         if (IslandPlacement.MonitorAt(monitors, _dragX, _dragY) is { } at && at.Equals(chosen))
         {

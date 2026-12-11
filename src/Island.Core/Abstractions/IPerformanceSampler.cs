@@ -9,4 +9,11 @@ namespace Island.Core.Abstractions;
 public interface IPerformanceSampler : IDisposable
 {
     PerformanceSnapshot Sample();
+
+    /// <summary>Reads temperature fields only when the platform supports selective sampling.</summary>
+    PerformanceSnapshot SampleTemperatures()
+    {
+        var sample = Sample();
+        return PerformanceSnapshot.Empty with { CpuTempC = sample.CpuTempC, GpuTempC = sample.GpuTempC };
+    }
 }

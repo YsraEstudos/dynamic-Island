@@ -41,10 +41,7 @@ internal sealed class NvmlGpuReader : IDisposable
             if (PerformanceNativeMethods.NvmlDeviceGetUtilizationRates(_device, out var utilization) == PerformanceNativeMethods.NvmlSuccess)
                 percent = PerformanceValues.Percent(utilization.Gpu);
 
-            double? temperature = null;
-            if (PerformanceNativeMethods.NvmlDeviceGetTemperature(_device, PerformanceNativeMethods.NvmlTemperatureGpu, out uint celsius)
-                == PerformanceNativeMethods.NvmlSuccess)
-                temperature = PerformanceValues.Temperature(celsius);
+            double? temperature = ReadTemperature();
 
             ulong? used = null;
             ulong? total = null;
@@ -61,6 +58,14 @@ internal sealed class NvmlGpuReader : IDisposable
             // The library went away or misbehaved: report unavailable instead of failing the sample.
             return null;
         }
+    }
+
+    public double? ReadTemperature()
+    {
+        if (!IsAvailable) return null;
+        int status = PerformanceNativeMethods.NvmlDeviceGetTemperature(
+            _device, PerformanceNativeMethods.NvmlTemperatureGpu, out uint celsius);
+        return status == PerformanceNativeMethods.NvmlSuccess ? PerformanceValues.Temperature(celsius) : null;
     }
 
     public void Dispose()

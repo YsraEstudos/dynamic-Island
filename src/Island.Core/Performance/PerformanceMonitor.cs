@@ -138,34 +138,36 @@ public sealed class PerformanceMonitor : IDisposable
 
     private void OnTimer(int generation)
     {
+        bool widgetVisible;
         lock (_gate)
         {
             // A timer replaced by a later reschedule must do nothing.
             if (_disposed || generation != _generation || _sampling) return;
             _timer = null;
             _sampling = true;
+            widgetVisible = _widgetVisible;
         }
 
         try
         {
-            SampleAndPublish();
+            SampleAndPublish(widgetVisible);
         }
         finally
         {
             lock (_gate)
             {
                 _sampling = false;
-                if (!_disposed) RescheduleLocked(immediate: false);
+                if (!_disposed) RescheduleLocked(immediate: _widgetVisible && !widgetVisible);
             }
         }
     }
 
-    private void SampleAndPublish()
+    private void SampleAndPublish(bool widgetVisible)
     {
         PerformanceSnapshot snapshot;
         try
         {
-            snapshot = _sampler.Sample();
+            snapshot = widgetVisible ? _sampler.Sample() : _sampler.SampleTemperatures();
         }
         catch (Exception)
         {
@@ -178,7 +180,7 @@ public sealed class PerformanceMonitor : IDisposable
         {
             if (_disposed) return;
             _latest = snapshot;
-            _history.Add(snapshot);
+            if (widgetVisible) _history.Add(snapshot);
             alerts = _alertPolicy.Evaluate(snapshot, _alerts, _clock());
         }
 
