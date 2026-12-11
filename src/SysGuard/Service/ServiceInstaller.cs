@@ -125,7 +125,8 @@ internal static class ServiceInstaller
             if (!WaitForPipe(TimeSpan.FromSeconds(20)))
                 return Fail("O serviço iniciou, mas não respondeu ao controle. Diagnóstico em %TEMP%\\SysGuard.log e %TEMP%\\SysGuard-service.log.");
 
-            if (!WaitForHealthy(TimeSpan.FromSeconds(25), out var healthStatus))
+            var activationTimeout = TimeSpan.FromMilliseconds(PipeClient.ProtectionOperationTimeoutMs);
+            if (!WaitForHealthy(activationTimeout, out var healthStatus))
                 return Fail("O serviço iniciou, mas não confirmou as camadas de bloqueio. Último STATUS: "
                             + healthStatus + ". Detalhes em %TEMP%\\SysGuard-service.log.");
 
@@ -874,7 +875,7 @@ internal static class ServiceInstaller
 
             ScService.Stop(Runner, AppInfo.WatchdogServiceName);
             ScService.Stop(Runner);
-            if (!ScService.WaitForState(Runner, running: false, TimeSpan.FromSeconds(15)))
+            if (!ScService.WaitForState(Runner, running: false, MainServiceStopTimeout))
                 Log.Error("Rollback: o serviço não parou; a remoção pode falhar.");
             if (!ScService.WaitForState(Runner, running: false, TimeSpan.FromSeconds(15), AppInfo.WatchdogServiceName))
                 Log.Error("Rollback: o serviço vigia não parou; a remoção pode falhar.");
@@ -902,7 +903,7 @@ internal static class ServiceInstaller
         ScService.Stop(Runner);
         bool watchdogStopped = ScService.WaitForState(
             Runner, running: false, TimeSpan.FromSeconds(15), AppInfo.WatchdogServiceName);
-        bool stopped = ScService.WaitForState(Runner, running: false, TimeSpan.FromSeconds(15));
+        bool stopped = ScService.WaitForState(Runner, running: false, MainServiceStopTimeout);
         if (!watchdogStopped) Log.Error("Rollback: o serviço vigia não parou a tempo.");
         if (!stopped) Log.Error("Rollback: o serviço não parou a tempo.");
         return stopped && watchdogStopped;

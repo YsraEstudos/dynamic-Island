@@ -91,6 +91,42 @@ public sealed class HostsFileFallbackTests
     }
 
     [Fact]
+    public void Hosts_restore_accepts_a_locked_file_that_already_matches_the_original()
+    {
+        var directory = TestPaths.NewDirectory();
+        try
+        {
+            string hosts = Path.Combine(directory, "hosts");
+            string backup = Path.Combine(directory, "hosts.original");
+            File.WriteAllText(hosts, "127.0.0.1 localhost\n");
+            File.Copy(hosts, backup);
+            using var holder = new FileStream(hosts, FileMode.Open, FileAccess.Read, FileShare.Read);
+
+            Assert.True(HostsFile.TryRestore(hosts, backup, out var error, TimeSpan.Zero), error);
+        }
+        finally { TestPaths.TryDelete(directory); }
+    }
+
+    [Fact]
+    public void Hosts_restore_never_reintroduces_the_managed_block_from_an_old_backup()
+    {
+        var directory = TestPaths.NewDirectory();
+        try
+        {
+            string hosts = Path.Combine(directory, "hosts");
+            string backup = Path.Combine(directory, "hosts.original");
+            string protectedHosts = HostsFile.Compose("127.0.0.1 localhost\n", ["0.0.0.0 exemplo.test"]);
+            File.WriteAllText(hosts, protectedHosts);
+            File.WriteAllText(backup, protectedHosts);
+
+            Assert.True(HostsFile.TryRestore(hosts, backup, out var error), error);
+            Assert.False(HostsFile.HasSection(File.ReadAllText(hosts)));
+            Assert.Contains("localhost", File.ReadAllText(hosts));
+        }
+        finally { TestPaths.TryDelete(directory); }
+    }
+
+    [Fact]
     public void Hosts_restore_gives_up_after_the_retry_budget()
     {
         var directory = TestPaths.NewDirectory();

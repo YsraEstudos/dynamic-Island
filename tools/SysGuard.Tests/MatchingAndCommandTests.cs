@@ -64,6 +64,63 @@ public sealed class AdultContentTests
 public sealed class DnsControllerTests
 {
     [Fact]
+    public void Dns_is_not_changed_when_the_original_cannot_be_saved()
+    {
+        var root = TestPaths.NewDirectory();
+        try
+        {
+            string blockingFile = Path.Combine(root, "not-a-directory");
+            File.WriteAllText(blockingFile, "obstruction");
+            var runner = new RecordingCommandRunner();
+            var adapter = new AdapterDnsInfo("test-adapter", "Ethernet", true, true, ["1.1.1.1"], []);
+            var dns = new DnsController(runner, Path.Combine(blockingFile, "dns.dat"), () => [adapter]);
+
+            Assert.False(dns.EnsureProtected());
+            Assert.Empty(runner.Calls);
+        }
+        finally { TestPaths.TryDelete(root); }
+    }
+
+    [Fact]
+    public void Successful_netsh_exit_cannot_confirm_protection_if_dns_still_differs()
+    {
+        var root = TestPaths.NewDirectory();
+        try
+        {
+            var runner = new RecordingCommandRunner();
+            var adapter = new AdapterDnsInfo("test-adapter", "Ethernet", true, true, ["1.1.1.1"], []);
+            var dns = new DnsController(runner, Path.Combine(root, "dns.dat"), () => [adapter]);
+            Assert.False(dns.EnsureProtected());
+            Assert.NotEmpty(runner.Calls);
+        }
+        finally { TestPaths.TryDelete(root); }
+    }
+
+    [Fact]
+    public void Restore_uses_the_adapter_id_and_ignores_a_removed_adapter()
+    {
+        var root = TestPaths.NewDirectory();
+        try
+        {
+            var runner = new RecordingCommandRunner();
+            string snapshot = Path.Combine(root, "dns.dat");
+            File.WriteAllLines(snapshot,
+            [
+                "present	Old name	ipv4	True	9.9.9.9",
+                "removed	Other name	ipv4	True	8.8.8.8",
+            ]);
+            var adapter = new AdapterDnsInfo("present", "Renamed", true, true, ["1.1.1.1"], []);
+            var dns = new DnsController(runner, snapshot, () => [adapter]);
+
+            _ = dns.Restore();
+            Assert.Contains(runner.Calls, x => x.Arguments.Contains("Renamed", StringComparison.Ordinal));
+            Assert.DoesNotContain(runner.Calls, x => x.Arguments.Contains("Old name", StringComparison.Ordinal)
+                || x.Arguments.Contains("Other name", StringComparison.Ordinal));
+        }
+        finally { TestPaths.TryDelete(root); }
+    }
+
+    [Fact]
     public void Same_servers_compares_in_order()
     {
         Assert.True(DnsController.SameServers(
@@ -166,6 +223,21 @@ public sealed class BrowserPoliciesTests
 
         Assert.DoesNotContain(BrowserPolicies.Desired, p => p.ValueName == "ForceYouTubeRestrict");
         Assert.DoesNotContain(BrowserPolicies.Desired, p => p.KeyPath.Contains("YouTube", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void Snapshot_reports_an_unwritable_backup_before_policy_application()
+    {
+        string root = TestPaths.NewDirectory();
+        try
+        {
+            string blockingFile = Path.Combine(root, "not-a-directory");
+            File.WriteAllText(blockingFile, "obstruction");
+            var policies = new BrowserPolicies(Path.Combine(blockingFile, "policies.dat"));
+
+            Assert.ThrowsAny<IOException>(policies.Snapshot);
+        }
+        finally { TestPaths.TryDelete(root); }
     }
 
     [Fact]

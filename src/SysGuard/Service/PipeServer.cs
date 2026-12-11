@@ -36,7 +36,7 @@ internal sealed class PipeServer : IDisposable
         lock (_gate)
         {
             if (_task is not null) return;
-            _task = Task.Run(LoopAsync);
+            _task = Task.WhenAll(Enumerable.Range(0, MaxInstances).Select(_ => Task.Run(LoopAsync)));
             Log.Info($"Pipe: servidor de controle iniciado ('{_pipeName}').");
         }
     }
@@ -162,6 +162,7 @@ internal sealed class PipeServer : IDisposable
             // Encerramento normal: a tarefa termina em OperationCanceledException.
         }
 
-        _stop.Dispose();
+        if (task is null || task.IsCompleted) _stop.Dispose();
+        else _ = task.ContinueWith(_ => _stop.Dispose(), TaskScheduler.Default);
     }
 }

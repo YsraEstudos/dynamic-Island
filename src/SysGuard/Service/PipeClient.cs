@@ -9,13 +9,15 @@ namespace SysGuard;
 /// </summary>
 internal static class PipeClient
 {
+    public const int ProtectionOperationTimeoutMs = 240_000;
+
     public static string Send(string request, int timeoutMs = 5000, string? pipeName = null)
     {
         NamedPipeClientStream? client = null;
         try
         {
             client = new NamedPipeClientStream(".", pipeName ?? AppInfo.PipeName, PipeDirection.InOut, PipeOptions.None);
-            client.Connect(timeoutMs);
+            client.Connect(Math.Min(timeoutMs, 5000));
 
             using var writer = new StreamWriter(client, new UTF8Encoding(false), 1024, leaveOpen: true)
             {

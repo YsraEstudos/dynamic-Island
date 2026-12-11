@@ -183,7 +183,7 @@ public sealed class TrayIconService : IDisposable
     }
 
     /// <summary>Shows/hides the SysGuard protection actions to match service availability. Must run on the UI thread.</summary>
-    public void SetProtectionActions(string toggleText, bool available)
+    public void SetProtectionActions(string toggleText, bool available, bool busy = false, bool degraded = false)
     {
         if (_disposed)
         {
@@ -194,7 +194,8 @@ public sealed class TrayIconService : IDisposable
         _toggleProtectionItem.Visible = available;
         _changePasswordItem.Visible = available;
         _uninstallProtectionItem.Visible = available;
-        _repairProtectionItem.Visible = !available;
+        _repairProtectionItem.Text = degraded ? "Reaplicar proteção do SysGuard" : "Reparar proteção do SysGuard";
+        _repairProtectionItem.Visible = !busy && (!available || degraded);
     }
 
     private void OnPauseClicked()

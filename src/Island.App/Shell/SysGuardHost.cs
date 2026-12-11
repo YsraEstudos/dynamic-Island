@@ -486,6 +486,13 @@ public sealed partial class SysGuardHost : IDisposable
 
     private void ApplyStatus(string response)
     {
+        if (response == "ERR BUSY")
+        {
+            _tray?.SetProtectionStatus("Proteção do SysGuard: operação em andamento");
+            _tray?.SetProtectionActions(string.Empty, available: false, busy: true);
+            return;
+        }
+
         bool vpn = response.Contains(" VPN", StringComparison.Ordinal);
         bool available;
         bool prot = false;
@@ -536,7 +543,7 @@ public sealed partial class SysGuardHost : IDisposable
                 : "Proteção do SysGuard: desativada";
         string toggleText = prot ? "Desativar proteção do SysGuard..." : "Ativar proteção do SysGuard";
         _tray?.SetProtectionStatus(statusText);
-        _tray?.SetProtectionActions(toggleText, available);
+        _tray?.SetProtectionActions(toggleText, available, degraded: degraded);
     }
 
     /// <summary>Lock/unlock the protection (password prompt on the UI thread, pipe call off it).</summary>
@@ -547,6 +554,13 @@ public sealed partial class SysGuardHost : IDisposable
         if (_disposed) return;
         InitLog();
         string status = await Task.Run(() => PipeClient.Send("STATUS", 2500));
+        if (status == "ERR BUSY")
+        {
+            HandleResponse(status, null);
+            RefreshProtectionStatus();
+            return;
+        }
+
         bool available = status.StartsWith("OK", StringComparison.Ordinal);
         if (!available)
         {
@@ -561,14 +575,13 @@ public sealed partial class SysGuardHost : IDisposable
         {
             var password = PasswordDialog.AskPassword(null, AppInfo.AppName, "Digite a senha para desativar a proteção:");
             if (password is null) return;
-            response = await Task.Run(() => PipeClient.SendEncoded("UNLOCK", 180000, password));
-            HandleResponse(response, "Proteção desativada.",
-                "Proteção desativada, mas parte das configurações não pôde ser restaurada. Reinicie o computador.");
+            response = await Task.Run(() => PipeClient.SendEncoded("UNLOCK", PipeClient.ProtectionOperationTimeoutMs, password));
+            HandleResponse(response, "Proteção desativada.", "A desativação ficou parcial. Verifique o status e os logs.");
         }
         else
         {
-            response = await Task.Run(() => PipeClient.Send("LOCK"));
-            HandleResponse(response, "Proteção ativada.");
+            response = await Task.Run(() => PipeClient.Send("LOCK", PipeClient.ProtectionOperationTimeoutMs));
+            HandleResponse(response, "Proteção ativada.", "Proteção parcial. O SysGuard vai tentar reaplicar a camada pendente.");
         }
 
         RefreshProtectionStatus();
@@ -632,6 +645,20 @@ public sealed partial class SysGuardHost : IDisposable
     {
         if (_disposed) return;
         InitLog();
+        string status = await Task.Run(() => PipeClient.Send("STATUS", 2500));
+        if (status == "ERR BUSY")
+        {
+            Notify("SysGuard", "Aguarde a operação de proteção em andamento.");
+            return;
+        }
+        if (status.StartsWith("OK PROTECTED DEGRADED", StringComparison.Ordinal))
+        {
+            string response = await Task.Run(() => PipeClient.Send("LOCK", PipeClient.ProtectionOperationTimeoutMs));
+            HandleResponse(response, "Proteção ativada.", "Proteção parcial. Veja os logs do SysGuard.");
+            RefreshProtectionStatus();
+            return;
+        }
+
         int code = await Task.Run(() => InstallFlow.RunSetupElevated(repair: true));
         if (code == 0)
         {
@@ -709,6 +736,18 @@ public sealed partial class SysGuardHost : IDisposable
         {
             Notify("SysGuard", "Serviço de proteção indisponível.");
             RefreshProtectionStatus();
+            return false;
+        }
+
+        if (response == "ERR BUSY")
+        {
+            Notify("SysGuard", "Aguarde a operação de proteção em andamento.");
+            return false;
+        }
+
+        if (response == "ERR RESTORE PARTIAL")
+        {
+            Notify("SysGuard", "A desativação falhou e a proteção ficou parcial. Verifique o status e os logs.");
             return false;
         }
 

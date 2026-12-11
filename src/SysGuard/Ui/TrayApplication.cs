@@ -25,6 +25,8 @@ internal sealed class TrayApplication : ApplicationContext
     private DiscoveryPreviewForm? _connectForm;
     private DevicesForm? _devicesForm;
     private int _refreshing;
+    private bool _togglePending;
+    private bool _serviceBusy;
     private bool _available;
     private bool _protected = true;
     private bool _degraded;
@@ -46,7 +48,7 @@ internal sealed class TrayApplication : ApplicationContext
         _connectItem = new ToolStripMenuItem("Guardion Connect (prévia)...");
         _devicesItem = new ToolStripMenuItem("Guardion Connect — Dispositivos...");
 
-        _toggleItem.Click += (_, _) => ToggleProtection();
+        _toggleItem.Click += async (_, _) => await ToggleProtectionAsync();
         _changeItem.Click += (_, _) => ChangePassword();
         _uninstallItem.Click += (_, _) => Uninstall();
         _repairItem.Click += (_, _) => Repair();
@@ -131,6 +133,13 @@ internal sealed class TrayApplication : ApplicationContext
 
     private void ApplyStatus(string response)
     {
+        _serviceBusy = response == "ERR BUSY";
+        if (_serviceBusy)
+        {
+            UpdateMenu();
+            return;
+        }
+
         bool vpn = response.Contains(" VPN", StringComparison.Ordinal);
         if (response.StartsWith("OK PROTECTED DEGRADED", StringComparison.Ordinal))
         {
@@ -182,6 +191,16 @@ internal sealed class TrayApplication : ApplicationContext
 
     private void UpdateMenu()
     {
+        if (_togglePending || _serviceBusy)
+        {
+            _statusItem.Text = "Operação de proteção em andamento";
+            _toggleItem.Visible = false;
+            _changeItem.Visible = false;
+            _uninstallItem.Visible = false;
+            _repairItem.Visible = false;
+            return;
+        }
+
         if (!_available)
         {
             _statusItem.Text = "Serviço indisponível";
@@ -204,35 +223,35 @@ internal sealed class TrayApplication : ApplicationContext
         _repairItem.Visible = false;
     }
 
-    private void ToggleProtection()
+    private async Task ToggleProtectionAsync()
     {
-        if (!_available) return;
+        if (!_available || _serviceBusy || _togglePending) return;
 
-        if (_protected)
+        bool disable = _protected;
+        _togglePending = true;
+        UpdateMenu();
+        try
         {
-            var password = PasswordDialog.AskPassword(
-                null, AppInfo.AppName, "Digite a senha para desativar a proteção:");
-            if (password is null) return;
-
-            string response = PipeClient.SendEncoded("UNLOCK", 180000, password);
-            if (HandleResponse(
-                    response,
-                    "Proteção desativada.",
-                    "Proteção desativada, mas parte das configurações não pôde ser restaurada. Reinicie o computador."))
-                ApplyStatus("OK UNPROTECTED");
-        }
-        else
-        {
-            string response = PipeClient.Send("LOCK");
-            if (HandleResponse(response, "Proteção ativada."))
+            if (disable)
             {
-                ApplyStatus("OK PROTECTED");
-                if (response == "OK PARTIAL")
-                    Notify("Proteção reativada parcialmente; o serviço tentará de novo.");
+                var password = PasswordDialog.AskPassword(null, AppInfo.AppName, "Digite a senha para desativar a proteção:");
+                if (password is null) return;
+
+                string response = await Task.Run(() => PipeClient.SendEncoded("UNLOCK", PipeClient.ProtectionOperationTimeoutMs, password));
+                HandleResponse(response, "Proteção desativada.", "A desativação ficou parcial. Verifique o status e os logs.");
+            }
+            else
+            {
+                string response = await Task.Run(() => PipeClient.Send("LOCK", PipeClient.ProtectionOperationTimeoutMs));
+                HandleResponse(response, "Proteção ativada.", "Proteção parcial. O serviço tentará reaplicar a camada pendente.");
             }
         }
-
-        RefreshStatusAsync();
+        finally
+        {
+            _togglePending = false;
+            UpdateMenu();
+            RefreshStatusAsync();
+        }
     }
 
     private void ChangePassword()
@@ -424,6 +443,18 @@ internal sealed class TrayApplication : ApplicationContext
             _available = false;
             UpdateMenu();
             Notify("Serviço de proteção indisponível.");
+            return false;
+        }
+
+        if (response == "ERR BUSY")
+        {
+            Notify("Aguarde a operação de proteção em andamento.");
+            return false;
+        }
+
+        if (response == "ERR RESTORE PARTIAL")
+        {
+            Notify("A desativação falhou e a proteção ficou parcial. Verifique o status e os logs.");
             return false;
         }
 

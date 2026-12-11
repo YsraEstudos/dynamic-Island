@@ -20,6 +20,7 @@ internal sealed class GuardEngine : IDisposable
     private System.Threading.Timer? _timer;
     private PipeServer? _pipe;
     private int _tickBusy;
+    private int _commandBusy;
     private int _tickCount;
     private bool _unlocked;
     private bool _stopping;
@@ -181,6 +182,7 @@ internal sealed class GuardEngine : IDisposable
         }
         catch (Exception ex)
         {
+            SetHealth(false);
             Log.Error("Watchdog falhou.", ex);
         }
         finally
@@ -206,10 +208,10 @@ internal sealed class GuardEngine : IDisposable
                 "VERSION" => "OK " + AppInfo.Version,
                 "STATUS" => StatusResponse(),
                 "VPN" => VpnResponse(),
-                "LOCK" => Lock(),
-                "UNLOCK" => Unlock(payload),
-                "CHANGE" => ChangePassword(payload),
-                "UNINSTALL" => Uninstall(payload),
+                "LOCK" => RunCommand(Lock),
+                "UNLOCK" => RunCommand(() => Unlock(payload)),
+                "CHANGE" => RunCommand(() => ChangePassword(payload)),
+                "UNINSTALL" => RunCommand(() => Uninstall(payload)),
                 _ => "ERR UNKNOWN",
             };
         }
@@ -218,6 +220,21 @@ internal sealed class GuardEngine : IDisposable
             Log.Error($"Comando '{command}' falhou.", ex);
             return "ERR INTERNAL";
         }
+    }
+
+    private string RunCommand(Func<string> command)
+    {
+        if (Interlocked.CompareExchange(ref _commandBusy, 1, 0) != 0) return "ERR BUSY";
+        try
+        {
+            lock (_gate)
+            {
+                if (_stopping) return "ERR UNAVAILABLE";
+            }
+
+            return command();
+        }
+        finally { Volatile.Write(ref _commandBusy, 0); }
     }
 
     /// <summary>Atualiza a saúde só quando muda; a checagem barata pode piorar, nunca melhorar sozinha.</summary>
@@ -230,6 +247,7 @@ internal sealed class GuardEngine : IDisposable
 
     private string StatusResponse()
     {
+        if (Volatile.Read(ref _commandBusy) != 0) return "ERR BUSY";
         string status;
         lock (_gate)
         {
@@ -287,12 +305,12 @@ internal sealed class GuardEngine : IDisposable
             lock (_gate)
             {
                 if (_stopping) return "ERR UNAVAILABLE";
-                if (!_unlocked) return "OK";
+                if (!_unlocked && _lastApplyOk) return "OK";
                 _unlocked = false;
             }
 
             _restorationCompleted = false;
-            bool applied = _applyProtection();
+            bool applied = RunProtectionStep(_applyProtection, "Aplicação");
             SetHealth(applied);
             Log.Info("Proteção reativada pela bandeja.");
             return applied ? "OK" : "OK PARTIAL";
@@ -313,18 +331,30 @@ internal sealed class GuardEngine : IDisposable
                 _unlocked = true;
             }
 
-            _restorationCompleted = _removeProtection();
+            _restorationCompleted = RunProtectionStep(_removeProtection, "Restauração");
             if (!_restorationCompleted)
             {
                 lock (_gate) _unlocked = false;
-                SetHealth(_applyProtection());
-                Log.Error("Desbloqueio abortado: restauração falhou; proteção reaplicada.");
-                return "ERR RESTORE";
+                bool reapplied = RunProtectionStep(_applyProtection, "Reaplicação");
+                SetHealth(reapplied);
+                Log.Error(reapplied ? "Desbloqueio abortado: proteção reaplicada."
+                    : "Desbloqueio abortado: proteção reaplicada parcialmente.");
+                return reapplied ? "ERR RESTORE" : "ERR RESTORE PARTIAL";
             }
 
             SetHealth(true);
             Log.Info("Proteção desativada com senha.");
             return "OK";
+        }
+    }
+
+    private static bool RunProtectionStep(Func<bool> step, string operation)
+    {
+        try { return step(); }
+        catch (Exception ex)
+        {
+            Log.Error($"{operation} da proteção falhou.", ex);
+            return false;
         }
     }
 

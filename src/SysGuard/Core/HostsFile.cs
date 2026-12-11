@@ -124,14 +124,24 @@ internal static class HostsFile
         {
             if (File.Exists(backupPath))
             {
-                WritePreservingAttributes(hostsPath, File.ReadAllBytes(backupPath), retryBudget ?? TimeSpan.FromSeconds(120));
+                byte[] original = File.ReadAllBytes(backupPath);
+                string text = Encoding.UTF8.GetString(original);
+                if (HasSection(text))
+                {
+                    if (!text.Contains(EndMarker, StringComparison.Ordinal))
+                        throw new InvalidDataException("O backup do hosts contém um bloco de proteção incompleto.");
+                    original = Encoding.UTF8.GetBytes(StripSection(text));
+                }
+                RestoreBytes(hostsPath, original, retryBudget);
                 return true;
             }
 
             if (!File.Exists(hostsPath)) return true;
             var content = File.ReadAllText(hostsPath, Encoding.UTF8);
             if (!HasSection(content)) return true;
-            WritePreservingAttributes(hostsPath, Encoding.UTF8.GetBytes(StripSection(content)), retryBudget ?? TimeSpan.FromSeconds(120));
+            if (!content.Contains(EndMarker, StringComparison.Ordinal))
+                throw new InvalidDataException("O hosts contém um bloco de proteção incompleto.");
+            RestoreBytes(hostsPath, Encoding.UTF8.GetBytes(StripSection(content)), retryBudget);
             return true;
         }
         catch (Exception ex)
@@ -140,6 +150,22 @@ internal static class HostsFile
             Log.Error("Falha ao restaurar o arquivo hosts.", ex);
             return false;
         }
+    }
+
+    private static void RestoreBytes(string path, byte[] original, TimeSpan? retryBudget)
+    {
+        try
+        {
+            if (File.ReadAllBytes(path).AsSpan().SequenceEqual(original)) return;
+        }
+        catch (IOException)
+        {
+            // Arquivo ausente ou ocupado: a rotina de gravação ainda pode restaurá-lo.
+        }
+
+        WritePreservingAttributes(path, original, retryBudget ?? TimeSpan.FromSeconds(120));
+        if (!File.ReadAllBytes(path).AsSpan().SequenceEqual(original))
+            throw new IOException("O conteúdo restaurado do hosts não pôde ser confirmado.");
     }
 
     /// <summary>

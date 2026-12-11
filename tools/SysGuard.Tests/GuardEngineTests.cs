@@ -187,6 +187,74 @@ public sealed class GuardEngineTests
     }
 
     [Fact]
+    public void Lock_retries_degraded_activation_instead_of_returning_success()
+    {
+        int applies = 0;
+        var (engine, _, root) = CreateEngine(apply: () => ++applies > 1);
+        try
+        {
+            Assert.Equal("OK PARTIAL", engine.HandleRequest("LOCK"));
+            Assert.Equal("OK PROTECTED DEGRADED", engine.HandleRequest("STATUS"));
+            Assert.Equal("OK", engine.HandleRequest("LOCK"));
+            Assert.Equal("OK PROTECTED", engine.HandleRequest("STATUS"));
+            Assert.Equal(2, applies);
+        }
+        finally
+        {
+            engine.Dispose();
+            TestPaths.TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public void Failed_unlock_reports_partial_recovery_if_reapplying_fails()
+    {
+        var (engine, _, root) = CreateEngine(apply: () => false, remove: () => false);
+        try
+        {
+            Assert.Equal("ERR RESTORE PARTIAL", engine.HandleRequest("UNLOCK " + TestPaths.Encode("senha-de-teste")));
+            Assert.Equal("OK PROTECTED DEGRADED", engine.HandleRequest("STATUS"));
+        }
+        finally
+        {
+            engine.Dispose();
+            TestPaths.TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public async Task Pipe_reports_a_busy_transition_while_restore_is_running()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var finish = new ManualResetEventSlim();
+        var (engine, _, root) = CreateEngine(remove: () =>
+        {
+            entered.SetResult();
+            return finish.Wait(TimeSpan.FromSeconds(8));
+        });
+        string pipeName = "SysGuard.Tests.Transition." + Guid.NewGuid().ToString("N");
+        using var server = new PipeServer(pipeName, engine.HandleRequest);
+        server.Start();
+        Task<string> unlock = Task.Run(() => PipeClient.Send("UNLOCK " + TestPaths.Encode("senha-de-teste"), 8000, pipeName));
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(4));
+            Assert.Equal("ERR BUSY", await Task.Run(() => PipeClient.Send("STATUS", 800, pipeName)));
+            Assert.Equal("ERR BUSY", await Task.Run(() => PipeClient.Send("LOCK", 800, pipeName)));
+            finish.Set();
+            Assert.Equal("OK", await unlock.WaitAsync(TimeSpan.FromSeconds(4)));
+            Assert.Equal("OK UNPROTECTED", await Task.Run(() => PipeClient.Send("STATUS", 1000, pipeName)));
+        }
+        finally
+        {
+            finish.Set();
+            await unlock.WaitAsync(TimeSpan.FromSeconds(6));
+            engine.Dispose();
+            TestPaths.TryDelete(root);
+        }
+    }
+
+    [Fact]
     public void Lockout_after_five_failures_blocks_even_the_right_password()
     {
         var now = new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);

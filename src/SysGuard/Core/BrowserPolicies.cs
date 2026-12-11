@@ -63,6 +63,7 @@ internal sealed class BrowserPolicies
     private readonly Dictionary<string, PolicySnapshot> _originals = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _gate = new();
     private bool _loaded;
+    private bool _snapshotDirty;
 
     public BrowserPolicies(string statePath) => _statePath = statePath;
 
@@ -74,29 +75,35 @@ internal sealed class BrowserPolicies
         lock (_gate)
         {
             EnsureLoadedLocked();
-            var added = false;
             foreach (var entry in Desired)
             {
                 var key = StateKey(entry.KeyPath, entry.ValueName);
                 if (_originals.ContainsKey(key)) continue;
                 _originals[key] = ReadCurrent(entry);
-                added = true;
+                _snapshotDirty = true;
             }
 
-            if (added || !File.Exists(_statePath)) SaveLocked();
+            if (_snapshotDirty || !File.Exists(_statePath)) SaveLocked();
         }
     }
 
     /// <summary>Reaplica o que estiver divergente. Devolve false quando algum valor não pôde ser escrito.</summary>
     public bool EnsureApplied()
     {
+        try { Snapshot(); }
+        catch (Exception ex)
+        {
+            Log.Error("Políticas: não foi possível guardar o estado original.", ex);
+            return false;
+        }
+
         var ok = true;
         foreach (var entry in Desired)
         {
             try
             {
                 if (Matches(entry)) continue;
-                if (!Write(entry)) ok = false;
+                if (!Write(entry) || !Matches(entry)) ok = false;
             }
             catch (Exception ex)
             {
@@ -157,6 +164,13 @@ internal sealed class BrowserPolicies
                 }
 
                 WriteValue(key, snapshot.ValueName, snapshot.Kind, snapshot.EncodedValue);
+                var current = key.GetValue(snapshot.ValueName, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+                if (current is null || key.GetValueKind(snapshot.ValueName) != snapshot.Kind
+                    || !string.Equals(Encode(current, snapshot.Kind), snapshot.EncodedValue, StringComparison.Ordinal))
+                {
+                    ok = false;
+                    Log.Error($"Política: restauração não confirmada para {snapshot.KeyPath} / {snapshot.ValueName}.");
+                }
             }
             catch (Exception ex)
             {
@@ -243,7 +257,7 @@ internal sealed class BrowserPolicies
         catch (Exception ex)
         {
             Log.Error($"Política: falha ao ler valor original {entry.KeyPath}\\{entry.ValueName}.", ex);
-            return new PolicySnapshot(entry.KeyPath, entry.ValueName, false, RegistryValueKind.None, string.Empty);
+            throw;
         }
     }
 
@@ -300,19 +314,27 @@ internal sealed class BrowserPolicies
                 dropped |= _originals.Remove(StateKey(entry.KeyPath, entry.ValueName));
 
             if (!dropped) return;
-            SaveLocked();
-            Log.Info("Políticas: estado salvo atualizado sem os valores legados do modo restrito do YouTube.");
+            _snapshotDirty = true;
+            try { SaveLocked(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Log.Error("Políticas: não foi possível atualizar o backup sem os valores legados.", ex);
+            }
         }
     }
 
     private void EnsureLoadedLocked()
     {
         if (_loaded) return;
-        _loaded = true;
         BrowserPoliciesSerializer.Load(_statePath, _originals);
+        _loaded = true;
     }
 
-    private void SaveLocked() => BrowserPoliciesSerializer.Save(_statePath, _originals.Values);
+    private void SaveLocked()
+    {
+        BrowserPoliciesSerializer.Save(_statePath, _originals.Values);
+        _snapshotDirty = false;
+    }
 
     private static class BrowserPoliciesSerializer
     {
@@ -334,7 +356,9 @@ internal sealed class BrowserPolicies
             }
             catch (Exception ex)
             {
+                target.Clear();
                 Log.Error("Falha ao ler o estado de políticas salvo.", ex);
+                throw;
             }
         }
 
@@ -364,6 +388,7 @@ internal sealed class BrowserPolicies
             catch (Exception ex)
             {
                 Log.Error("Falha ao gravar o estado de políticas.", ex);
+                throw;
             }
         }
 

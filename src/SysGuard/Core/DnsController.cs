@@ -55,6 +55,7 @@ internal sealed class DnsController
     private readonly Dictionary<string, OriginalDnsRecord> _originals = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _warningsShown = new(StringComparer.OrdinalIgnoreCase);
     private bool _loaded;
+    private bool _snapshotDirty;
 
     public DnsController(ICommandRunner runner, string statePath, Func<IReadOnlyList<AdapterDnsInfo>>? adapterProvider = null)
     {
@@ -92,55 +93,113 @@ internal sealed class DnsController
     public bool EnsureProtected()
     {
         var adapters = _adapterProvider().Where(a => a.IsUp && a.HasGateway).ToArray();
-        if (adapters.Length == 0)
-        {
-            Log.Info("DNS: nenhum adaptador ativo com rota padrão; aguardando.");
-            return true;
-        }
+        if (adapters.Length == 0) return true;
 
-        var changed = false;
-        var allOk = true;
-        lock (_gate)
+        bool changed = false;
+        bool allOk = true;
+        try
         {
-            EnsureLoadedLocked();
-            foreach (var adapter in adapters)
+            lock (_gate)
             {
-                bool v4 = EnsureResolverLocked(adapter, "ipv4", AdultV4, adapter.DnsV4);
-                bool v6 = EnsureResolverLocked(adapter, "ipv6", AdultV6, adapter.DnsV6);
-                changed |= v4 || v6;
-                allOk &= v4 && v6;
-            }
+                EnsureLoadedLocked();
+                foreach (var adapter in adapters)
+                {
+                    CaptureLocked(adapter, "ipv4", adapter.DnsV4);
+                    CaptureLocked(adapter, "ipv6", adapter.DnsV6);
+                }
 
-            SaveLocked();
+                // O backup precisa existir em disco antes da primeira alteração da interface.
+                SaveLocked(force: !File.Exists(_statePath));
+                foreach (var adapter in adapters)
+                {
+                    if (!SameServers(adapter.DnsV4, AdultV4))
+                    {
+                        changed = true;
+                        allOk &= SetStatic(adapter.Name, "ipv4", AdultV4);
+                    }
+                    if (!SameServers(adapter.DnsV6, AdultV6))
+                    {
+                        changed = true;
+                        allOk &= SetStatic(adapter.Name, "ipv6", AdultV6);
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            Log.Error("DNS: não foi possível salvar ou validar os originais.", ex);
+            return false;
         }
 
         if (changed) FlushDns();
-        if (allOk) VerifyApplied(adapters);
-        return allOk;
+        return allOk && (!changed || VerifyApplied(adapters));
     }
 
-    /// <summary>Devolve o DNS de todos os adaptadores registrados ao que era antes da instalação.</summary>
+    /// <summary>Devolve o DNS pelos IDs salvos, conservando registros de placas removidas.</summary>
     public bool Restore()
     {
         OriginalDnsRecord[] records;
-        lock (_gate)
+        try
         {
-            EnsureLoadedLocked();
-            records = _originals.Values.ToArray();
+            lock (_gate)
+            {
+                EnsureLoadedLocked();
+                records = _originals.Values.ToArray();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            Log.Error("DNS: não foi possível ler os originais para restaurar.", ex);
+            return false;
         }
 
-        var ok = true;
+        var adapters = _adapterProvider().ToDictionary(a => a.Id, StringComparer.OrdinalIgnoreCase);
+        bool ok = true;
+        bool changed = false;
         foreach (var record in records)
         {
-            bool applied = record is { HadStatic: true, Servers.Length: > 0 }
-                ? SetStatic(record.AdapterName, record.Family, record.Servers)
-                : ResetToDhcp(record.AdapterName, record.Family);
-            ok &= applied;
-            if (!applied) Log.Error($"DNS: não foi possível restaurar {record.AdapterName}/{record.Family}.");
+            if (!adapters.TryGetValue(record.AdapterId, out var adapter)) continue;
+
+            try
+            {
+                var effective = record.Family == "ipv4" ? adapter.DnsV4 : adapter.DnsV6;
+                if (MatchesOriginal(record, effective)) continue;
+                changed = true;
+                bool restored = record.HadStatic
+                    ? SetStatic(adapter.Name, record.Family, record.Servers)
+                    : ResetToDhcp(adapter.Name, record.Family);
+                if (!restored || !MatchesOriginal(record, effective))
+                {
+                    ok = false;
+                    Log.Error($"DNS: restauração não confirmada para {adapter.Name}/{record.Family}.");
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                ok = false;
+                Log.Error($"DNS: falha ao verificar o original de {adapter.Name}/{record.Family}.", ex);
+            }
         }
 
-        FlushDns();
+        var keys = records.Select(r => r.AdapterId + "|" + r.Family).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var adapter in adapters.Values)
+        {
+            if ((adapter.DnsV4.Any(IsOurResolver) && !keys.Contains(adapter.Id + "|ipv4"))
+                || (adapter.DnsV6.Any(IsOurResolver) && !keys.Contains(adapter.Id + "|ipv6")))
+            {
+                Log.Error($"DNS: {adapter.Name} usa o filtro e não tem original salvo.");
+                ok = false;
+            }
+        }
+
+        if (changed) FlushDns();
         return ok;
+    }
+
+    private static bool MatchesOriginal(OriginalDnsRecord record, string[] effective)
+    {
+        var (hadStatic, servers) = ReadStaticDns(record.AdapterId, record.Family, effective);
+        return hadStatic == record.HadStatic && (!hadStatic || SameServers(record.Servers, servers));
     }
 
     /// <summary>Lê o DNS original direto do registro (estático) ou marca como DHCP.</summary>
@@ -179,34 +238,12 @@ internal sealed class DnsController
 
     private static (bool HadStatic, string[] Servers) ReadStaticDns(string adapterId, string family, string[] effectiveDns)
     {
-        try
-        {
-            var id = adapterId.Trim();
-            if (!id.StartsWith('{')) id = "{" + id + "}";
-            var service = family == "ipv4" ? "Tcpip" : "Tcpip6";
-            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
-                $@"SYSTEM\CurrentControlSet\Services\{service}\Parameters\Interfaces\{id}");
-            return DecideOriginal(key?.GetValue("NameServer") as string, family, effectiveDns);
-        }
-        catch (Exception ex)
-        {
-            Log.Error("Falha ao ler o DNS original do registro.", ex);
-            return (false, Array.Empty<string>());
-        }
-    }
-
-    private bool EnsureResolverLocked(AdapterDnsInfo adapter, string family, string[] expected, string[] current)
-    {
-        CaptureLocked(adapter, family, current);
-        if (SameServers(current, expected)) return true;
-
-        if (!SetStatic(adapter.Name, family, expected))
-        {
-            WarnOnce(adapter.Name + family, $"DNS: falha ao configurar {family} em '{adapter.Name}'.");
-            return false;
-        }
-
-        return true;
+        var id = adapterId.Trim();
+        if (!id.StartsWith('{')) id = "{" + id + "}";
+        var service = family == "ipv4" ? "Tcpip" : "Tcpip6";
+        using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+            $@"SYSTEM\CurrentControlSet\Services\{service}\Parameters\Interfaces\{id}");
+        return DecideOriginal(key?.GetValue("NameServer") as string, family, effectiveDns);
     }
 
     private void CaptureLocked(AdapterDnsInfo adapter, string family, string[] effectiveDns)
@@ -214,10 +251,14 @@ internal sealed class DnsController
         var key = adapter.Id + "|" + family;
         if (_originals.ContainsKey(key)) return;
 
-        _originals[key] = ReadOriginal(adapter.Id, adapter.Name, family, effectiveDns);
+        var original = ReadOriginal(adapter.Id, adapter.Name, family, effectiveDns);
+        if (original.HadStatic && original.Servers.Length == 0)
+            throw new InvalidDataException($"DNS estático de {adapter.Name}/{family} sem endereços originais válidos.");
+        _originals[key] = original;
+        _snapshotDirty = true;
     }
 
-    /// <summary>Compara DNS normalizando IPv4 mapeado em IPv6 e a ordem dos servidores.</summary>
+    /// <summary>Compara a ordem dos servidores, normalizando endereços IPv4 mapeados em IPv6.</summary>
     internal static bool SameServers(IReadOnlyList<string> current, IReadOnlyList<string> expected)
     {
         var left = current.Where(IsIpAddress).Select(NormalizeIp).ToArray();
@@ -279,25 +320,21 @@ internal sealed class DnsController
         return result.Success;
     }
 
-    /// <summary>Releitura barata (sem subprocesso) para confirmar que o DNS efetivo é o do filtro Adult.</summary>
-    private void VerifyApplied(AdapterDnsInfo[] adapters)
+    /// <summary>Confirma o DNS efetivo depois de uma alteração, mesmo quando netsh informa sucesso.</summary>
+    private bool VerifyApplied(AdapterDnsInfo[] adapters)
     {
-        try
+        var fresh = _adapterProvider().ToDictionary(a => a.Id, StringComparer.OrdinalIgnoreCase);
+        bool ok = true;
+        foreach (var adapter in adapters)
         {
-            var fresh = _adapterProvider().Where(a => adapters.Any(x => x.Id == a.Id)).ToDictionary(a => a.Id, StringComparer.OrdinalIgnoreCase);
-            foreach (var adapter in adapters)
+            if (!fresh.TryGetValue(adapter.Id, out var now)
+                || !SameServers(now.DnsV4, AdultV4) || !SameServers(now.DnsV6, AdultV6))
             {
-                if (!fresh.TryGetValue(adapter.Id, out var now)) continue;
-                if (!SameServers(now.DnsV4, AdultV4) && now.DnsV4.Length > 0)
-                    WarnOnce(adapter.Id + "v4", $"DNS: {adapter.Name} ainda não usa {AdultV4Primary}.");
-                if (!SameServers(now.DnsV6, AdultV6) && now.DnsV6.Length > 0)
-                    WarnOnce(adapter.Id + "v6", $"DNS: {adapter.Name} ainda não usa {AdultV6Primary} (IPv6).");
+                ok = false;
+                WarnOnce(adapter.Id, $"DNS: filtro ainda não confirmado em {adapter.Name}.");
             }
         }
-        catch (Exception ex)
-        {
-            Log.Error("DNS: falha ao reler os adaptadores.", ex);
-        }
+        return ok;
     }
 
     private void WarnOnce(string key, string message)
@@ -308,66 +345,49 @@ internal sealed class DnsController
     private void EnsureLoadedLocked()
     {
         if (_loaded) return;
-        _loaded = true;
-
-        try
+        var records = new List<OriginalDnsRecord>();
+        if (File.Exists(_statePath))
         {
-            if (!File.Exists(_statePath)) return;
             foreach (var line in File.ReadAllLines(_statePath))
             {
                 var parts = line.Split('\t');
-                if (parts.Length != 5) continue;
-                if (!bool.TryParse(parts[3], out bool hadStatic)) continue;
-                var servers = parts[4].Length == 0
-                    ? Array.Empty<string>()
-                    : parts[4].Split(',', StringSplitOptions.RemoveEmptyEntries);
-                var record = new OriginalDnsRecord(parts[0], parts[1], parts[2], hadStatic, servers);
-                _originals[record.AdapterId + "|" + record.Family] = record;
+                if (parts.Length != 5 || parts[0].Length == 0 || parts[2] is not ("ipv4" or "ipv6")
+                    || !bool.TryParse(parts[3], out bool hadStatic))
+                    throw new InvalidDataException("Registro original de DNS inválido.");
+
+                var servers = parts[4].Split(',', StringSplitOptions.RemoveEmptyEntries);
+                if ((hadStatic && servers.Length == 0) || servers.Any(value => !IsIpAddress(value)))
+                    throw new InvalidDataException("Endereços de DNS originais inválidos.");
+                records.Add(new OriginalDnsRecord(parts[0], parts[1], parts[2], hadStatic, servers));
             }
         }
-        catch (Exception ex)
-        {
-            Log.Error("Falha ao ler o estado de DNS salvo.", ex);
-        }
+
+        foreach (var record in records) _originals[record.AdapterId + "|" + record.Family] = record;
+        _loaded = true;
     }
 
     private void SaveLocked(bool force = false)
     {
-        if (_originals.Count == 0 && !force) return;
-        try
-        {
-            var directory = Path.GetDirectoryName(_statePath);
-            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+        if (!_snapshotDirty && !force) return;
+        var directory = Path.GetDirectoryName(_statePath);
+        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
 
-            var lines = _originals.Values.Select(r => string.Join(
-                '\t',
-                r.AdapterId,
-                r.AdapterName,
-                r.Family,
-                r.HadStatic.ToString(CultureInfo.InvariantCulture),
-                string.Join(',', r.Servers)));
-
-            var temp = _statePath + ".tmp";
-            var content = _originals.Count == 0 ? string.Empty : string.Join('\n', lines) + "\n";
-            File.WriteAllText(temp, content);
-            File.Move(temp, _statePath, overwrite: true);
-        }
-        catch (Exception ex)
+        var lines = _originals.Values.Select(r => string.Join(
+            '\t', r.AdapterId, r.AdapterName, r.Family, r.HadStatic.ToString(CultureInfo.InvariantCulture),
+            string.Join(',', r.Servers)));
+        var temp = _statePath + ".tmp";
+        using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
         {
-            Log.Error("Falha ao gravar o estado de DNS.", ex);
+            using var writer = new StreamWriter(stream, leaveOpen: true);
+            foreach (var line in lines) writer.WriteLine(line);
+            writer.Flush();
+            stream.Flush(flushToDisk: true);
         }
+        File.Move(temp, _statePath, overwrite: true);
+        _snapshotDirty = false;
     }
 
     private static bool IsIpAddress(string value) => IPAddress.TryParse(value.Trim(), out _);
-
-    private static bool IsIpv4(string value) =>
-        IPAddress.TryParse(value, out var address) && address.AddressFamily == AddressFamily.InterNetwork;
-
-    private static bool IsIpv6(string value)
-    {
-        if (!IPAddress.TryParse(value, out var address)) return false;
-        return address.AddressFamily == AddressFamily.InterNetworkV6 && !address.IsIPv4MappedToIPv6;
-    }
 
     /// <summary>
     /// Limpa o cache do cliente DNS do Windows (equivalente ao <c>ipconfig /flushdns</c>), chamado ao
