@@ -11,6 +11,17 @@ internal static partial class NativeMethods
     public const int OBJID_CLIENT = -4;
     public const int SW_MINIMIZE = 6;
 
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public delegate bool EnumWindowCallback(IntPtr hwnd, IntPtr parameter);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool EnumWindows(EnumWindowCallback callback, IntPtr parameter);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool IsWindowVisible(IntPtr hwnd);
+
     [LibraryImport("user32.dll", EntryPoint = "GetWindowTextLengthW")]
     public static partial int GetWindowTextLengthW(IntPtr hwnd);
 

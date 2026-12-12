@@ -123,6 +123,51 @@ public class TampermonkeyWatchdogServiceTests
     }
 
     [Fact]
+    public async Task Native_browser_detection_ignores_hidden_and_minimized_windows_with_page_titles()
+    {
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                using var process = System.Diagnostics.Process.GetCurrentProcess();
+                var browsers = new HashSet<string> { process.ProcessName };
+                var window = new System.Windows.Window
+                {
+                    Title = "Example page - Test browser",
+                    ShowActivated = false,
+                    ShowInTaskbar = false,
+                    Left = -10000,
+                    Top = -10000,
+                    Width = 100,
+                    Height = 100,
+                };
+                try
+                {
+                    window.Show();
+                    Assert.True(TampermonkeyWatchdogService.HasBrowsablePage(browsers));
+
+                    window.WindowState = System.Windows.WindowState.Minimized;
+                    Assert.False(TampermonkeyWatchdogService.HasBrowsablePage(browsers));
+
+                    window.WindowState = System.Windows.WindowState.Normal;
+                    Assert.True(TampermonkeyWatchdogService.HasBrowsablePage(browsers));
+
+                    window.Hide();
+                    Assert.False(TampermonkeyWatchdogService.HasBrowsablePage(browsers));
+                }
+                finally { window.Close(); }
+
+                finished.SetResult();
+            }
+            catch (Exception ex) { finished.SetException(ex); }
+        }) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        await finished.Task.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
     public void Never_seen_script_never_punishes()
     {
         Harness h = Create();

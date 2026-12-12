@@ -6,6 +6,7 @@ using System.Text;
 using Island.Core.Abstractions;
 using Island.Core.Focus;
 using Island.Core.Pomodoro;
+using Island.Windows.Interop;
 using Microsoft.Extensions.Logging;
 
 namespace Island.Windows.Focus;
@@ -340,37 +341,32 @@ public sealed class TampermonkeyWatchdogService : IDisposable
         return processes is null ? DefaultHasBrowsablePage() : HasBrowsablePage(processes);
     }
 
-    private static bool HasBrowsablePage(HashSet<string> browsers)
+    internal static bool HasBrowsablePage(HashSet<string> browsers)
     {
-        bool sawBrowser = false;
-        bool sawTitledBrowser = false;
-        foreach (Process process in Process.GetProcesses())
+        bool hasPage = false;
+        NativeMethods.EnumWindows((window, _) =>
         {
+            if (!NativeMethods.IsWindowVisible(window) || NativeMethods.IsIconic(window)) return true;
+            if (NativeMethods.GetWindowThreadProcessId(window, out uint processId) == 0) return true;
+
             try
             {
-                if (!browsers.Contains(process.ProcessName)) continue;
-                sawBrowser = true;
+                using var process = Process.GetProcessById((int)processId);
+                if (!browsers.Contains(process.ProcessName)) return true;
+                // A minimized window keeps its title. Verify its state again after reading it.
+                if (IsPrivilegedBrowserTitle(NativeMethods.GetWindowTitle(window))
+                    || !NativeMethods.IsWindowVisible(window) || NativeMethods.IsIconic(window)) return true;
 
-                string title;
-                try { title = process.MainWindowTitle ?? string.Empty; }
-                catch (InvalidOperationException) { continue; }
-                if (title.Length == 0) continue;
-
-                sawTitledBrowser = true;
-                if (!IsPrivilegedBrowserTitle(title)) return true;
+                hasPage = true;
+                return false;
             }
-            catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException)
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception or NotSupportedException)
             {
-                // The process exited (or is unreadable) mid-enumeration; keep looking.
+                // The window or its process disappeared or could not be read; keep looking.
+                return true;
             }
-            finally
-            {
-                process.Dispose();
-            }
-        }
-
-        // Browsers exist but no window title could be read: treat as browsable rather than exempting forever.
-        return sawBrowser && !sawTitledBrowser;
+        }, IntPtr.Zero);
+        return hasPage;
     }
 
     internal static bool IsPrivilegedBrowserTitle(string? title)
