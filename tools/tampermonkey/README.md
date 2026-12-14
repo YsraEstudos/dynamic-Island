@@ -11,14 +11,14 @@ Userscript sempre ativo, **sem depender do modo Angry**, que faz três coisas:
 2. **Conteúdo adulto** — qualquer página com domínio adulto conhecido, ou link/título com termos
    pornográficos, fecha imediatamente (o link é trocado por `about:blank` antes de carregar).
 3. **Heartbeat identificado para o Dynamic Island** — a cada 30 s o script avisa o app em
-   `127.0.0.1:31737`, dizendo qual navegador/instância está pingando (ex.: `edge-…`). Se você
-   excluir/desativar o script **naquela** instalação, o app percebe — **só quando o navegador
-   dela estiver aberto numa página normal** — e deixa o computador mudo, com as cores invertidas,
-   até *aquela* instalação voltar. Outra instalação pingando não segura a punição nem a desfaz.
-   Quando o heartbeat da própria instância retorna, o som e as cores anteriores são restaurados.
+   `127.0.0.1:31737`, dizendo qual navegador/instância está pingando (ex.: `edge-…`). Após três
+   minutos sem sinal daquela instância, o app avisa se encontrar uma janela não minimizada
+   do navegador que parece estar em uma página normal. O aviso registra a instância e a hora
+   do último sinal recebido. A falta de sinal pode ocorrer com uma aba congelada, fechada,
+   descartada ou com uma falha na chamada local. O aviso não muda o som nem as cores.
 
-O custo é mínimo: nenhuma varredura contínua fora do X (no X, uma checagem leve de 1 s), e o app só
-acorda quando um ping chega. Sem ping por 3 minutos com uma página normal aberta = script sumiu.
+O app usa um listener local e agenda uma checagem no próximo vencimento. Cada instância gera
+um aviso por interrupção. Quando a própria instância volta a enviar sinais, o monitoramento é rearmado.
 
 A troca de conta foi validada no X real, nas duas variantes de página que ele serve: a que tem
 `data-testid` (alvo `button[data-testid="UserCell"]` com `aria-label` "Mudar para @...") e a que
@@ -42,25 +42,21 @@ Por isso o script usa seletores vários (testid, aria-label e texto) em vez de u
   Se só existir essa conta adicionada, a página é bloqueada.
 - Logado como outra conta: o X abre normal, sem troca.
 - Abrir um site adulto qualquer: fecha imediatamente, sem precisar do modo Angry.
-- Desativar este script num navegador (com ele aberto numa página normal): em ~3 min o PC fica
-  mudo e com cores invertidas, mesmo se outro navegador continuar pingando. Reativar e recarregar
-  uma página restaura tudo.
+- Quando todos os sinais de uma instância pararem e houver uma janela elegível do navegador,
+  após aproximadamente três minutos aparece o aviso «Sinal do Tampermonkey interrompido».
+  Outra instância pode continuar enviando sinais sem impedir esse aviso.
 
 ## Observações
 
-- A punição do Dynamic Island só existe na versão nova do app com o watchdog (a detecção foi
-  implementada junto com este script; é preciso publicar/instalar essa versão para ativar).
-- A punição só arma **depois do primeiro heartbeat** daquela instalação: antes disso, nada acontece.
+- O monitoramento começa **depois do primeiro heartbeat** daquela instalação.
   Atualize o script para a v1.2 (com identificação) nos navegadores onde ele estiver instalado —
-  script antigo (sem identificação) continua funcionando como uma única fonte legada.
-- Fechar o navegador inteiro daquela instalação não pune: a punição exige uma página normal
-  aberta **naquele** navegador.
-- Páginas onde userscript não roda (nova guia, `about:blank`, configurações do navegador) não
-  contam para a punição — se você ficar mais de 3 min só nessas páginas, nada acontece; ao abrir
-  uma página normal, o heartbeat volta e tudo se restaura.
-- Se um dia a punição pegar e você quiser desfazer na mão: reinstale/reative o script e abra
-  qualquer página — o som e as cores voltam sozinhos. Manualmente, dá para religar o som nas
-  teclas de volume e desligar o filtro em Configurações → Acessibilidade → Filtros de cor.
+  scripts antigos (sem identificação) usam uma fonte legada até chegar o primeiro heartbeat
+  identificado. A partir daí, só as instâncias identificadas são monitoradas.
+- Janelas minimizadas, processos em segundo plano sem janela e páginas internas conhecidas
+  adiam o aviso. O título da janela orienta a triagem. Ele não identifica o perfil, a aba
+  responsável pelo último sinal ou o estado da extensão.
+- Ao atualizar de uma versão que tenha deixado uma punição gravada, o Dynamic Island tenta
+  restaurar os controles de som e cor afetados no próximo início.
 
 ## Arquivos
 

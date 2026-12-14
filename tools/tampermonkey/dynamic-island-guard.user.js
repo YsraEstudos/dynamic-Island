@@ -2,7 +2,7 @@
 // @name         Dynamic Island Guard
 // @namespace    dynamic-island
 // @version      1.2.0
-// @description  Sempre ativo (sem depender do modo Angry): quando a conta LOGADA no X é a bloqueada, troca automaticamente para a outra conta adicionada (sem fechar a aba); se não houver outra conta, bloqueia a página. Fecha qualquer página adulta pelo domínio/link/título, e avisa o Dynamic Island por heartbeat local a cada 30s. Se este script for excluído, o Dynamic Island percebe e pune (mudo + cores invertidas).
+// @description  Sempre ativo (sem depender do modo Angry): quando a conta LOGADA no X é a bloqueada, troca automaticamente para a outra conta adicionada (sem fechar a aba); se não houver outra conta, bloqueia a página. Fecha qualquer página adulta pelo domínio/link/título e envia um sinal local ao Dynamic Island a cada 30 s.
 // @match        *://*/*
 // @run-at       document-start
 // @noframes

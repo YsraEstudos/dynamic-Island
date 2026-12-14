@@ -1,0 +1,72 @@
+[
+  {
+    "id": 1,
+    "priority": 1,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "requestDomains": [
+        "pornhub.com",
+        "pornhubpremium.com",
+        "xvideos.com",
+        "xnxx.com",
+        "xhamster.com",
+        "redtube.com",
+        "youporn.com",
+        "tube8.com",
+        "spankbang.com",
+        "eporner.com",
+        "chaturbate.com",
+        "stripchat.com",
+        "bongacams.com",
+        "camsoda.com",
+        "livejasmine.com",
+        "brazzers.com",
+        "realitykings.com",
+        "naughtyamerica.com",
+        "motherless.com",
+        "tnaflix.com",
+        "thumbzilla.com",
+        "beeg.com",
+        "onlyfans.com",
+        "fansly.com",
+        "manyvids.com",
+        "fapello.com",
+        "erome.com",
+        "redgifs.com",
+        "tubegalore.com",
+        "sunporno.com",
+        "hqporner.com",
+        "xvideos2.com",
+        "porntrex.com",
+        "hentaivideos.net",
+        "hanime.tv",
+        "rule34.xxx",
+        "e-hentai.org",
+        "nhentai.net",
+        "xvideosx.com",
+        "xnxx.es"
+      ],
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame"
+      ]
+    }
+  },
+  {
+    "id": 2,
+    "priority": 1,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "regexFilter": "^[a-z]+://([^/?#]*[.-])?(porn|porno|xxx|sex|sexo|hentai|nsfw|nudes|nude|adult|erotic|putaria|onlyfans)([.-][^/?#]*)?(:[0-9]+)?([/?#]|$)",
+      "isUrlFilterCaseSensitive": false,
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame"
+      ]
+    }
+  }
+]

@@ -182,21 +182,29 @@ public static class ServiceRegistration
             store: new Island.Windows.Pomodoro.JsonPomodoroScheduleStore(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DynamicIsland", "pomodoro-schedule.json"))));
         s.AddSingleton(sp => new PomodoroWeeklySchedule(
             sp.GetRequiredService<PomodoroTimer>(), sp.GetRequiredService<AngryPomodoro>(), sp.GetRequiredService<IIslandScheduler>(),
-            store: new Island.Windows.Pomodoro.JsonPomodoroWeeklyScheduleStore(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DynamicIsland", "pomodoro-weekly-schedule.json"))));
+            store: new Island.Windows.Pomodoro.JsonPomodoroWeeklyScheduleStore(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DynamicIsland", "pomodoro-weekly-schedule.json")),
+            reconcileOnCreate: false));
         s.AddSingleton(_ => new Island.Windows.Pomodoro.JsonAngryResumeStore(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DynamicIsland", "angry-resume.json")));
         // Live Angry state: %LocalAppData%\DynamicIsland\angry-live.json, written every 5 s while a session runs and read
         // by the startup resume and by SysGuard (format documented in Island.Windows.Pomodoro.AngryLiveState).
         s.AddSingleton(sp => new Island.Windows.Pomodoro.AngryLiveStateStore(
             log: sp.GetService<ILogger<Island.Windows.Pomodoro.AngryLiveStateStore>>()));
         s.AddSingleton(sp => new ForegroundSiteGuard(sp.GetService<ILogger<ForegroundSiteGuard>>()));
-        // Tampermonkey watchdog: loopback heartbeat listener. Constructing it binds nothing; App starts it
-        // (never in demo). demo gets no persisted punishment store.
-        s.AddSingleton(sp => new TampermonkeyWatchdogService(
-            sp.GetRequiredService<IVolumeService>(),
-            sp.GetRequiredService<IColorFilterService>(),
-            sp.GetRequiredService<IIslandScheduler>(),
-            store: demo ? null : new JsonTampermonkeyWatchdogStore(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DynamicIsland", "tampermonkey-watchdog.json"), sp.GetService<ILogger<JsonTampermonkeyWatchdogStore>>()),
-            log: sp.GetService<ILogger<TampermonkeyWatchdogService>>()));
+        // Blocking-extension watchdog: reads every Edge/Chrome profile and mutes + inverts colors while the extension
+        // is disabled or missing in any of them. Constructing it reads nothing; App starts it (never in demo), and demo
+        // gets an inspector that sees no profiles, no file repair and no persisted state.
+        s.AddSingleton(sp =>
+        {
+            var files = new GuardExtensionFiles(GuardExtensionFiles.DefaultDirectory);
+            return new GuardExtensionWatchdogService(
+                sp.GetRequiredService<IVolumeService>(),
+                sp.GetRequiredService<IColorFilterService>(),
+                sp.GetRequiredService<IIslandScheduler>(),
+                demo ? () => [] : GuardExtensionWatchdogService.RealInspector(files),
+                repairFiles: demo ? null : () => files.Repair(),
+                store: demo ? null : new JsonGuardPunishmentStore(JsonGuardPunishmentStore.DefaultPath, sp.GetService<ILogger<JsonGuardPunishmentStore>>()),
+                log: sp.GetService<ILogger<GuardExtensionWatchdogService>>());
+        });
         s.AddSingleton<ClipboardHistory>();
         s.AddSingleton<FileTray>();
         if (demo) s.AddSingleton<IClipboardService, FakeClipboardService>();

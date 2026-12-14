@@ -10,17 +10,24 @@ public class AngryResumeTests
     // A Tuesday, so the weekly block below falls on today.
     private static readonly DateTime Origin = new(2026, 10, 27, 9, 55, 0);
 
+    private sealed class WeeklyStore(PomodoroWeeklyBlock block) : IPomodoroWeeklyScheduleStore
+    {
+        public PomodoroWeeklyScheduleState Load() => new([block], true, null, false);
+        public void Save(PomodoroWeeklyScheduleState state) { }
+    }
+
     private sealed class Rig : IDisposable
     {
         private readonly DateTime _origin;
 
-        public Rig(DateTime origin)
+        public Rig(DateTime origin, IPomodoroWeeklyScheduleStore? weeklyStore = null, bool reconcileOnCreate = true)
         {
             _origin = origin;
             var settings = new IslandSettings { PomodoroFocusMinutes = 1, PomodoroBreakMinutes = 1, PomodoroAutoAdvance = true };
             Timer = new PomodoroTimer(Scheduler, () => settings, () => Now);
             Angry = new AngryPomodoro(Timer, () => "Eu desisto do meu foco agora, e sei disso.");
-            Weekly = new PomodoroWeeklySchedule(Timer, Angry, Scheduler, () => _origin + Scheduler.Now);
+            Weekly = new PomodoroWeeklySchedule(Timer, Angry, Scheduler, () => _origin + Scheduler.Now,
+                weeklyStore, reconcileOnCreate);
         }
 
         public ManualScheduler Scheduler { get; } = new();
@@ -98,6 +105,25 @@ public class AngryResumeTests
         using var rig = new Rig(Origin);
 
         Assert.Null(rig.Angry.CaptureSession());
+    }
+
+    [Fact]
+    public void A_loaded_weekly_block_waits_for_the_saved_session_before_starting()
+    {
+        var block = new PomodoroWeeklyBlock(Guid.NewGuid(), Origin.DayOfWeek, new TimeOnly(10, 0),
+            new TimeOnly(10, 8), ScheduledStartMode.Angry, "Estudo", 1, 1);
+        var store = new WeeklyStore(block);
+        using var before = new Rig(Origin.AddMinutes(5), store);
+        before.Advance(TimeSpan.FromSeconds(20));
+        var saved = Assert.IsType<AngryResumeState>(before.Angry.CaptureSession());
+
+        using var after = new Rig(Origin.AddMinutes(5).AddSeconds(23), store, reconcileOnCreate: false);
+        Assert.False(after.Angry.IsSessionActive);
+        after.Angry.RestoreSession(saved);
+        after.Weekly.RefreshNow();
+
+        Assert.True(after.Angry.IsScheduledSession);
+        Assert.Equal(TimeSpan.FromSeconds(40), after.Timer.Remaining);
     }
 
     [Fact]

@@ -61,7 +61,7 @@ public sealed class PomodoroWeeklySchedule : IDisposable
     private const string OverlapMessage = "Esta faixa se sobrepõe a outra em pelo menos um dos dias selecionados.";
 
     public PomodoroWeeklySchedule(PomodoroTimer timer, AngryPomodoro angry, IIslandScheduler scheduler,
-        Func<DateTime>? clock = null, IPomodoroWeeklyScheduleStore? store = null)
+        Func<DateTime>? clock = null, IPomodoroWeeklyScheduleStore? store = null, bool reconcileOnCreate = true)
     {
         _timer = timer ?? throw new ArgumentNullException(nameof(timer));
         _angry = angry ?? throw new ArgumentNullException(nameof(angry));
@@ -76,7 +76,7 @@ public sealed class PomodoroWeeklySchedule : IDisposable
         _resumePromptPending = saved.ResumePromptPending;
         _blocks.AddRange(Normalize(saved.Blocks));
         _timer.Transitioned += OnTimerTransitioned;
-        Reconcile();
+        if (reconcileOnCreate) Reconcile();
     }
 
     public event Action? Changed;

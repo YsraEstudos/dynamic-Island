@@ -9,4 +9,8 @@
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.0" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Blocking extension: GuardExtensionFiles writes these to %LocalAppData%\DynamicIsland\guard-extension. -->
+    <EmbeddedResource Include="..\..\tools\browser-extension\extension\**\*" Exclude="..\..\tools\browser-extension\extension\_metadata\**" LogicalName="GuardExtension/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
 </Project>

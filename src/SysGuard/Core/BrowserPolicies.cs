@@ -31,7 +31,11 @@ internal sealed record PolicyEntry(
 /// </summary>
 internal sealed class BrowserPolicies
 {
-    public static readonly IReadOnlyList<PolicyEntry> Desired = new PolicyEntry[]
+    public static readonly IReadOnlyList<PolicyEntry> Desired = BasePolicies
+        .Concat(GuardExtension.Policies(GuardExtension.EdgeId, GuardExtension.ChromeId))
+        .ToArray();
+
+    private static PolicyEntry[] BasePolicies => new PolicyEntry[]
     {
         // Chrome: DoH desligado, SafeSearch de busca do Google (sem restrição de vídeo do YouTube).
         new(@"SOFTWARE\Policies\Google\Chrome", "DnsOverHttpsMode", PolicyValueKind.String, "off"),

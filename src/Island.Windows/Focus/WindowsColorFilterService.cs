@@ -19,7 +19,7 @@ public sealed class WindowsColorFilterService(ILogger<WindowsColorFilterService>
 {
     private const string ColorFilteringKeyPath = @"Software\Microsoft\ColorFiltering";
     private const string AccessibilityKeyPath = @"Software\Microsoft\Windows NT\CurrentVersion\Accessibility";
-    private const int InvertedFilterType = 1;
+    internal const int InvertedFilterType = 1;
 
     public ColorFilterState GetState()
     {

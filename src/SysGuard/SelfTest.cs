@@ -188,6 +188,23 @@ internal static class SelfTest
             && BrowserPolicies.Desired.Any(p => p.KeyPath.Contains("Google\\Chrome", StringComparison.Ordinal))
             && BrowserPolicies.Desired.Any(p => p.KeyPath.Contains("Mozilla\\Firefox", StringComparison.Ordinal)));
 
+        Check("Extensão de bloqueio: anônima/convidado/perfil novo e forcelist", () =>
+        {
+            var none = GuardExtension.Policies("", "");
+            var both = GuardExtension.Policies(new string('a', 32), new string('b', 32));
+            return none.Any(p => p.ValueName == "IncognitoModeAvailability" && p.DwordValue == 1)
+                   && none.Any(p => p.ValueName == "InPrivateModeAvailability" && p.DwordValue == 1)
+                   && none.Count(p => p.ValueName == "BrowserGuestModeEnabled" && p.DwordValue == 0) == 2
+                   && !none.Any(p => p.KeyPath.EndsWith("ExtensionInstallForcelist", StringComparison.Ordinal))
+                   && both.Any(p => p.KeyPath == @"SOFTWARE\Policies\Microsoft\Edge\ExtensionInstallForcelist"
+                                    && p.StringValue == new string('a', 32) + ";" + GuardExtension.EdgeUpdateUrl)
+                   && both.Any(p => p.KeyPath == @"SOFTWARE\Policies\Google\Chrome\ExtensionInstallForcelist"
+                                    && p.StringValue == new string('b', 32) + ";" + GuardExtension.ChromeUpdateUrl)
+                   && !GuardExtension.IsValidId("abc")
+                   && !GuardExtension.IsValidId(new string('z', 32))
+                   && BrowserPolicies.Desired.Any(p => p.ValueName == "InPrivateModeAvailability");
+        });
+
         Check("Ícone da bandeja", () =>
         {
             using var icon = TrayIconFactory.Create();

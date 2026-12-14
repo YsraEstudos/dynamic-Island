@@ -313,15 +313,15 @@ public partial class App : System.Windows.Application
         siteGuard.SiteBlocked += site => coordinator.Post(new IslandEvent.NoticeRaised(
             new Notice($"{BlockedSites.DisplayName(site)} bloqueado", "Pomodoro raivoso ativo", "timer")));
 
-        // Tampermonkey watchdog: if the guard userscript disappears while a browser page is open, the
-        // machine is muted with inverted colors until the script (and its heartbeat) returns. Armed only
-        // by a real heartbeat, and never started in demo/smoke mode.
+        // The blocking extension must be enabled in every Edge/Chrome profile: otherwise sound off + inverted colors.
         if (!demo)
         {
-            var tampermonkeyWatchdog = sp.GetRequiredService<TampermonkeyWatchdogService>();
-            tampermonkeyWatchdog.ScriptMissing += () => coordinator.Post(new IslandEvent.NoticeRaised(
-                new Notice("Script do Tampermonkey não detectado", "Computador mudo e cores invertidas até a extensão voltar", "timer")));
-            tampermonkeyWatchdog.Start();
+            var guardWatchdog = sp.GetRequiredService<GuardExtensionWatchdogService>();
+            guardWatchdog.Violation += problems => coordinator.Post(new IslandEvent.NoticeRaised(
+                new Notice("Extensão de bloqueio desligada", GuardExtensionWatchdogService.DescribeForUser(problems), "timer")));
+            guardWatchdog.Cleared += () => coordinator.Post(new IslandEvent.NoticeRaised(
+                new Notice("Extensão de bloqueio ativa", "Som e cores restaurados", "timer")));
+            guardWatchdog.Start();
         }
 
         // A phone block follows each Angry focus and each timed break. With automatic advance, the focus block already
@@ -568,7 +568,7 @@ public partial class App : System.Windows.Application
             weeklyPomodoroSchedule.ResumeConfirmationRequested += ShowResumePrompt;
             if (weeklyPomodoroSchedule.HasPendingResumePrompt) ShowResumePrompt();
         }
-        if (!smoke) weeklyPomodoroSchedule.RefreshNow();
+        if (!smoke) weeklyPomodoroSchedule.RefreshNow(); // Startup has now restored any active session.
         var clipboard = sp.GetRequiredService<IClipboardService>();
         var history = sp.GetRequiredService<ClipboardHistory>();
         // One background FIFO compresses screenshots away from the clipboard thread and bounds queued + in-flight

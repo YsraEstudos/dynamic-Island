@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "Dynamic Island Guard",
+  "version": "2.0.0",
+  "description": "Bloqueio pessoal: troca de conta no X e bloqueio de conteúdo adulto.",
+  "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "permissions": ["declarativeNetRequest"],
+  "declarative_net_request": {
+    "rule_resources": [{ "id": "adult", "enabled": true, "path": "rules.json" }]
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["guard.js"],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ],
+  "incognito": "spanning"
+}

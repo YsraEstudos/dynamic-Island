@@ -7,11 +7,10 @@ using Microsoft.Extensions.Logging;
 namespace Island.Windows.Focus;
 
 /// <summary>
-/// Persists the active Tampermonkey punishment (previous mute + color-filter state) so an app restart
-/// re-applies it instead of forgetting how to restore the user's original settings.
+/// JSON file with the settings captured before the punishment. Same format (and, in the app, the same file) as the
+/// old Tampermonkey watchdog, so a punishment left by an older version is restored too.
 /// </summary>
-public sealed class JsonTampermonkeyWatchdogStore(string path, ILogger<JsonTampermonkeyWatchdogStore>? log = null)
-    : ITampermonkeyWatchdogStore
+public sealed class JsonGuardPunishmentStore(string path, ILogger<JsonGuardPunishmentStore>? log = null) : IGuardPunishmentStore
 {
     private static readonly JsonSerializerOptions Options = new()
     {
@@ -20,52 +19,52 @@ public sealed class JsonTampermonkeyWatchdogStore(string path, ILogger<JsonTampe
         WriteIndented = true,
     };
 
-    public TampermonkeyWatchdogState? Load()
+    public static string DefaultPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DynamicIsland", "tampermonkey-watchdog.json");
+
+    public GuardPunishmentState? Load()
     {
         try
         {
             if (!File.Exists(path)) return null;
             StoreFile? file = JsonSerializer.Deserialize<StoreFile>(File.ReadAllText(path), Options);
             if (file?.PreviousColorFilter is null) return null;
-            return new TampermonkeyWatchdogState(
+            return new GuardPunishmentState(
                 file.PreviousMuted,
                 new ColorFilterState(
                     file.PreviousColorFilter.Active,
                     file.PreviousColorFilter.FilterType,
                     file.PreviousColorFilter.HotkeyEnabled,
                     file.PreviousColorFilter.Configuration ?? string.Empty),
-                file.LastHeartbeatUtc,
                 file.Source ?? string.Empty);
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
-            log?.LogWarning(ex, "Could not load the Tampermonkey watchdog state.");
+            log?.LogWarning(ex, "Could not load the guard punishment state.");
             try { AtomicJsonFile.Quarantine(path); } catch (Exception) { /* recovery is best-effort */ }
             return null;
         }
     }
 
-    public void Save(TampermonkeyWatchdogState state)
+    public void Save(GuardPunishmentState state)
     {
-        try
+        ArgumentNullException.ThrowIfNull(state);
+        var file = new StoreFile
         {
-            AtomicJsonFile.Write(path, new StoreFile
+            PreviousMuted = state.PreviousMuted,
+            Source = state.Source,
+            PreviousColorFilter = new ColorFilterFile
             {
-                PreviousMuted = state.PreviousMuted,
-                LastHeartbeatUtc = state.LastHeartbeatUtc,
-                Source = state.Source,
-                PreviousColorFilter = new ColorFilterFile
-                {
-                    Active = state.PreviousColorFilter.Active,
-                    FilterType = state.PreviousColorFilter.FilterType,
-                    HotkeyEnabled = state.PreviousColorFilter.HotkeyEnabled,
-                    Configuration = state.PreviousColorFilter.Configuration,
-                },
-            }, Options);
-        }
+                Active = state.PreviousColorFilter.Active,
+                FilterType = state.PreviousColorFilter.FilterType,
+                HotkeyEnabled = state.PreviousColorFilter.HotkeyEnabled,
+                Configuration = state.PreviousColorFilter.Configuration,
+            },
+        };
+        try { AtomicJsonFile.Write(path, file, Options); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            log?.LogWarning(ex, "Could not save the Tampermonkey watchdog state.");
+            log?.LogWarning(ex, "Could not save the guard punishment state.");
         }
     }
 
@@ -74,14 +73,13 @@ public sealed class JsonTampermonkeyWatchdogStore(string path, ILogger<JsonTampe
         try { File.Delete(path); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            log?.LogWarning(ex, "Could not clear the Tampermonkey watchdog state.");
+            log?.LogWarning(ex, "Could not clear the guard punishment state.");
         }
     }
 
     private sealed class StoreFile
     {
         public bool PreviousMuted { get; set; }
-        public DateTimeOffset? LastHeartbeatUtc { get; set; }
         public string? Source { get; set; }
         public ColorFilterFile? PreviousColorFilter { get; set; }
     }
