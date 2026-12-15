@@ -13,6 +13,8 @@ internal sealed class GuardEngine : IDisposable
     private readonly AttemptLimiter _limiter;
     private readonly Func<bool> _applyProtection;
     private readonly Func<bool> _removeProtection;
+    private readonly Func<RestoreOutcome> _removeProtectionDetailed;
+    private readonly Func<bool> _retryHostsRestore;
     private readonly Func<bool> _applyHostsAndPolicies;
     private readonly Func<IReadOnlyList<string>> _detectVpn;
     private readonly object _gate = new();
@@ -26,6 +28,7 @@ internal sealed class GuardEngine : IDisposable
     private bool _stopping;
     private bool _uninstalling;
     private bool _restorationCompleted; // Guarded by _applyGate.
+    private bool _hostsRestorePending; // Guarded by _applyGate: desbloqueado, mas o hosts ainda não voltou.
     private volatile bool _lastApplyOk;
     private string? _lastVpnSignature;
 
@@ -36,14 +39,31 @@ internal sealed class GuardEngine : IDisposable
         Func<bool>? applyProtection = null,
         Func<bool>? removeProtection = null,
         Func<bool>? applyHostsAndPolicies = null,
-        Func<IReadOnlyList<string>>? detectVpn = null)
+        Func<IReadOnlyList<string>>? detectVpn = null,
+        Func<RestoreOutcome>? removeProtectionDetailed = null,
+        Func<bool>? retryHostsRestore = null)
     {
         _configPath = configPath;
         _limiter = limiter ?? new AttemptLimiter();
         _applyProtection = applyProtection ?? state.ApplyProtection;
         _removeProtection = removeProtection ?? state.RemoveProtection;
+        // No desbloqueio o hosts espera só 15 s: travado por outro programa, ele fica pendente e o resto é liberado.
+        _removeProtectionDetailed = removeProtectionDetailed
+            ?? (removeProtection is not null
+                ? () => { bool ok = removeProtection(); return new RestoreOutcome(ok, ok, ok); }
+                : () => state.RemoveProtectionDetailed(UnlockHostsRetryBudget));
+        _retryHostsRestore = retryHostsRestore ?? (() => state.RestoreHostsOnly(PendingHostsRetryBudget));
         _applyHostsAndPolicies = applyHostsAndPolicies ?? state.ApplyHostsAndPolicies;
         _detectVpn = detectVpn ?? VpnDetector.Detect;
+    }
+
+    internal static readonly TimeSpan UnlockHostsRetryBudget = TimeSpan.FromSeconds(15);
+    internal static readonly TimeSpan PendingHostsRetryBudget = TimeSpan.FromSeconds(2);
+
+    /// <summary>True quando o desbloqueio liberou DNS e políticas, mas o hosts ainda aguarda nova tentativa.</summary>
+    public bool HostsRestorePending
+    {
+        get { lock (_applyGate) return _hostsRestorePending; }
     }
 
     /// <summary>True quando a proteção está ativa (não desbloqueada).</summary>
@@ -156,16 +176,25 @@ internal sealed class GuardEngine : IDisposable
         _pipe = null;
     }
 
-    private void Tick()
+    /// <summary>Um ciclo do watchdog (internal: os testes disparam o ciclo sem o timer).</summary>
+    internal void Tick()
     {
         if (Interlocked.Exchange(ref _tickBusy, 1) != 0) return;
         try
         {
             lock (_applyGate)
             {
+                bool unlocked;
                 lock (_gate)
                 {
-                    if (_stopping || _unlocked) return;
+                    if (_stopping) return;
+                    unlocked = _unlocked;
+                }
+
+                if (unlocked)
+                {
+                    RetryPendingHostsRestore();
+                    return;
                 }
 
                 _tickCount++;
@@ -310,6 +339,7 @@ internal sealed class GuardEngine : IDisposable
             }
 
             _restorationCompleted = false;
+            _hostsRestorePending = false;
             bool applied = RunProtectionStep(_applyProtection, "Aplicação");
             SetHealth(applied);
             Log.Info("Proteção reativada pela bandeja.");
@@ -331,7 +361,19 @@ internal sealed class GuardEngine : IDisposable
                 _unlocked = true;
             }
 
-            _restorationCompleted = RunProtectionStep(_removeProtection, "Restauração");
+            RestoreOutcome outcome = RunRestore();
+            _restorationCompleted = outcome.All;
+            if (!outcome.All && outcome.Dns && outcome.Policies)
+            {
+                // Só o hosts não voltou (outro programa o mantém travado). Cancelar aqui deixaria a proteção
+                // impossível de desativar enquanto a trava durar: o resto fica liberado e o hosts é tentado
+                // de novo a cada ciclo do watchdog até voltar.
+                _hostsRestorePending = true;
+                SetHealth(true);
+                Log.Error("Desbloqueio parcial: DNS e políticas restaurados; hosts travado por outro processo, nova tentativa a cada ciclo.");
+                return "OK PARTIAL";
+            }
+
             if (!_restorationCompleted)
             {
                 lock (_gate) _unlocked = false;
@@ -346,6 +388,34 @@ internal sealed class GuardEngine : IDisposable
             Log.Info("Proteção desativada com senha.");
             return "OK";
         }
+    }
+
+    private RestoreOutcome RunRestore()
+    {
+        try { return _removeProtectionDetailed(); }
+        catch (Exception ex)
+        {
+            Log.Error("Restauração da proteção falhou.", ex);
+            return new RestoreOutcome(false, false, false);
+        }
+    }
+
+    /// <summary>Chamado com _applyGate: devolve o hosts pendente de um desbloqueio parcial.</summary>
+    private void RetryPendingHostsRestore()
+    {
+        if (!_hostsRestorePending) return;
+        bool restored;
+        try { restored = _retryHostsRestore(); }
+        catch (Exception ex)
+        {
+            Log.Error("Nova tentativa de restaurar o hosts falhou.", ex);
+            restored = false;
+        }
+
+        if (!restored) return;
+        _hostsRestorePending = false;
+        _restorationCompleted = true;
+        Log.Info("Hosts restaurado após o desbloqueio parcial; proteção totalmente desativada.");
     }
 
     private static bool RunProtectionStep(Func<bool> step, string operation)

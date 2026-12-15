@@ -46,7 +46,9 @@ public sealed class GuardEngineTests
         Func<bool>? apply = null,
         Func<bool>? remove = null,
         Func<bool>? applyPartial = null,
-        Func<IReadOnlyList<string>>? vpn = null)
+        Func<IReadOnlyList<string>>? vpn = null,
+        Func<RestoreOutcome>? removeDetailed = null,
+        Func<bool>? retryHosts = null)
     {
         var root = TestPaths.NewDirectory();
         var runner = new RecordingCommandRunner();
@@ -68,7 +70,9 @@ public sealed class GuardEngineTests
             remove ?? (() => true),
             applyPartial ?? (() => true),
             // Testes determinísticos: a máquina de teste pode ter VPN/WARP ativa e o status mudaria.
-            vpn ?? (() => Array.Empty<string>()));
+            vpn ?? (() => Array.Empty<string>()),
+            removeDetailed,
+            retryHosts ?? (() => true));
         return (engine, configPath, root);
     }
 
@@ -325,6 +329,82 @@ public sealed class GuardEngineTests
         try
         {
             Assert.Equal("ERR RESTORE", engine.HandleRequest("UNLOCK " + TestPaths.Encode("senha-de-teste")));
+            Assert.Equal("OK PROTECTED", engine.HandleRequest("STATUS"));
+        }
+        finally
+        {
+            engine.Dispose();
+            TestPaths.TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public void Unlock_with_only_the_hosts_file_locked_still_unlocks_and_retries_the_hosts()
+    {
+        int retries = 0;
+        bool hostsFree = false;
+        var (engine, _, root) = CreateEngine(
+            removeDetailed: () => new RestoreOutcome(Hosts: false, Dns: true, Policies: true),
+            retryHosts: () => { retries++; return hostsFree; });
+        try
+        {
+            Assert.Equal("OK PARTIAL", engine.HandleRequest("UNLOCK " + TestPaths.Encode("senha-de-teste")));
+            Assert.Equal("OK UNPROTECTED", engine.HandleRequest("STATUS"));
+            Assert.True(engine.HostsRestorePending);
+
+            engine.Tick();
+            Assert.Equal(1, retries);
+            Assert.True(engine.HostsRestorePending);
+
+            hostsFree = true;
+            engine.Tick();
+            Assert.False(engine.HostsRestorePending);
+            Assert.Equal("OK UNPROTECTED", engine.HandleRequest("STATUS"));
+
+            engine.Tick();
+            Assert.Equal(2, retries); // nothing left to retry
+        }
+        finally
+        {
+            engine.Dispose();
+            TestPaths.TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public void Unlock_is_still_aborted_when_dns_or_policies_fail()
+    {
+        foreach (var outcome in new[] { new RestoreOutcome(true, false, true), new RestoreOutcome(true, true, false), new RestoreOutcome(false, false, true) })
+        {
+            var (engine, _, root) = CreateEngine(removeDetailed: () => outcome);
+            try
+            {
+                Assert.Equal("ERR RESTORE", engine.HandleRequest("UNLOCK " + TestPaths.Encode("senha-de-teste")));
+                Assert.Equal("OK PROTECTED", engine.HandleRequest("STATUS"));
+                Assert.False(engine.HostsRestorePending);
+            }
+            finally
+            {
+                engine.Dispose();
+                TestPaths.TryDelete(root);
+            }
+        }
+    }
+
+    [Fact]
+    public void Locking_again_drops_a_pending_hosts_restore()
+    {
+        int retries = 0;
+        var (engine, _, root) = CreateEngine(
+            removeDetailed: () => new RestoreOutcome(false, true, true),
+            retryHosts: () => { retries++; return false; });
+        try
+        {
+            Assert.Equal("OK PARTIAL", engine.HandleRequest("UNLOCK " + TestPaths.Encode("senha-de-teste")));
+            Assert.Equal("OK", engine.HandleRequest("LOCK"));
+            Assert.False(engine.HostsRestorePending);
+            engine.Tick();
+            Assert.Equal(0, retries);
             Assert.Equal("OK PROTECTED", engine.HandleRequest("STATUS"));
         }
         finally

@@ -69,15 +69,25 @@ internal sealed class SystemState
     }
 
     /// <summary>Remove o bloqueio e devolve o sistema ao estado original.</summary>
-    public bool RemoveProtection()
+    public bool RemoveProtection() => RemoveProtectionDetailed().All;
+
+    /// <summary>
+    /// Restaura as três camadas e diz qual não voltou. <paramref name="hostsRetryBudget"/> limita a espera pelo
+    /// hosts quando outro programa (antivírus, por exemplo) o mantém travado; null usa o prazo padrão (120 s).
+    /// </summary>
+    public RestoreOutcome RemoveProtectionDetailed(TimeSpan? hostsRetryBudget = null)
     {
-        bool hosts = HostsFile.TryRestore(_hostsPath, _hostsBackupPath, out var hostsError);
+        bool hosts = HostsFile.TryRestore(_hostsPath, _hostsBackupPath, out var hostsError, hostsRetryBudget);
         if (!hosts) Log.Error("Proteção: hosts não restaurado. " + hostsError);
 
         bool dns = _dns.Restore();
         bool policies = _policies.Restore();
-        return hosts && dns && policies;
+        return new RestoreOutcome(hosts, dns, policies);
     }
+
+    /// <summary>Só o hosts: nova tentativa curta de devolvê-lo ao original (desbloqueio com hosts pendente).</summary>
+    public bool RestoreHostsOnly(TimeSpan retryBudget) =>
+        HostsFile.TryRestore(_hostsPath, _hostsBackupPath, out _, retryBudget);
 
     /// <summary>
     /// Reversão de emergência quando os arquivos de estado sumiram (obrigatório só em reparo de instalação
@@ -220,4 +230,10 @@ internal sealed class SystemState
         Log.Error("Proteção: hosts não aplicado. " + error);
         return false;
     }
+}
+
+/// <summary>Resultado da restauração por camada.</summary>
+internal readonly record struct RestoreOutcome(bool Hosts, bool Dns, bool Policies)
+{
+    public bool All => Hosts && Dns && Policies;
 }

@@ -238,7 +238,7 @@ internal sealed class TrayApplication : ApplicationContext
                 if (password is null) return;
 
                 string response = await Task.Run(() => PipeClient.SendEncoded("UNLOCK", PipeClient.ProtectionOperationTimeoutMs, password));
-                HandleResponse(response, "Proteção desativada.", "A desativação ficou parcial. Verifique o status e os logs.");
+                HandleResponse(response, "Proteção desativada.", "Proteção desativada. O arquivo hosts está travado por outro programa (antivírus?) e será liberado assim que possível.");
             }
             else
             {
