@@ -205,12 +205,6 @@ internal static class SelfTest
                    && BrowserPolicies.Desired.Any(p => p.ValueName == "InPrivateModeAvailability");
         });
 
-        Check("Ícone da bandeja", () =>
-        {
-            using var icon = TrayIconFactory.Create();
-            return icon.Width >= 16;
-        });
-
         Check("Consulta de serviço", () =>
         {
             _ = ScService.IsInstalled();

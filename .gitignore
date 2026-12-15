@@ -3,3 +3,12 @@ obj/
 .vs/
 *.user
 release-out/
+.dotnet-home/
+.superpowers/
+.nightshift/
+# capturas e pacotes soltos na raiz
+/*.png
+/*.jpg
+/*.zip
+/*.exe
+/*.dll
