@@ -182,6 +182,7 @@ public partial class App : System.Windows.Application
         Log.Logger = new LoggerConfiguration()
             .WriteTo.File(Path.Combine(logDir, "island-.log"), rollingInterval: RollingInterval.Day, retainedFileCountLimit: 5)
             .CreateLogger();
+        Island.App.Diagnostics.SerilogTraceListener.Install(Log.Logger);
         var loggerFactory = new Serilog.Extensions.Logging.SerilogLoggerFactory(Log.Logger);
         if (e.Args.Contains("--elevated-handoff"))
             Log.Information("Instância elevada assumiu após transferência (Reiniciar como administrador)");
@@ -289,6 +290,7 @@ public partial class App : System.Windows.Application
         var angry = sp.GetRequiredService<AngryPomodoro>();
         var siteGuard = sp.GetRequiredService<ForegroundSiteGuard>();
         var focusTimer = sp.GetRequiredService<PomodoroTimer>();
+        focusTimer.ListenerFailed += ex => Log.Error(ex, "A Pomodoro timer subscriber failed; the timer keeps running");
         _angry = angry;
         // Twitter/X and Instagram open only in the final minute of a running break; the rest of the break keeps them
         // blocked, and adult content is blocked throughout. The timer is observed too because that minute starts
@@ -407,6 +409,52 @@ public partial class App : System.Windows.Application
             new Notice("Tarefa vinculada", task.Title, "check")));
         focusTasks.TaskCompleted += task => coordinator.Post(new IslandEvent.NoticeRaised(
             new Notice("Tarefa concluída", task.Title, "check")));
+        // The interlude window is big and topmost: over a fullscreen game or video it is in the way. While something
+        // is fullscreen it is held back and shown when fullscreen ends, if it still asks something (start the next
+        // phase, or review the task); an interlude that only announced an automatic change is dropped.
+        PomodoroTransition? heldInterlude = null;
+        PomodoroTransition? shownInterlude = null;
+        bool FullscreenBlocksInterlude() => display.IsFullscreenAppActive && holder.Current.HideInFullscreen;
+        bool StillRelevant(PomodoroTransition t) =>
+            focusTasks.PendingReview is not null
+            || (!t.AutoStarted && pomodoro.IsAwaitingNextPhase && pomodoro.Phase == t.Next);
+        void ShowInterlude(PomodoroTransition t)
+        {
+            _pomodoroTransitionWindow?.Close();
+            FocusTaskReview? review = focusTasks.PendingReview;
+            // A finished plan normally has no interlude; a review still has to be asked.
+            if (review is null && t.PlanFinished) return;
+            if (_window is not { IsLoaded: true }) return;
+            if (FullscreenBlocksInterlude())
+            {
+                heldInterlude = t;
+                return;
+            }
+            var interlude = new PomodoroTransitionWindow(t, holder.Current.ReduceAnimations, pomodoro.SessionGoal,
+                t.AutoStarted ? null : () =>
+                {
+                    if (pomodoro.IsAwaitingNextPhase && pomodoro.Phase == t.Next) pomodoro.Start();
+                },
+                review,
+                answer =>
+                {
+                    switch (answer)
+                    {
+                        case TaskReviewAnswer.Completed: focusTasks.MarkReviewCompleted(); break;
+                        case TaskReviewAnswer.KeepForNext: focusTasks.KeepForNextPomodoro(); break;
+                        case TaskReviewAnswer.Release: focusTasks.ReleaseReview(); break;
+                    }
+                });
+            _pomodoroTransitionWindow = interlude;
+            shownInterlude = t;
+            interlude.Closed += (_, _) =>
+            {
+                if (!ReferenceEquals(_pomodoroTransitionWindow, interlude)) return;
+                _pomodoroTransitionWindow = null;
+                shownInterlude = null;
+            };
+            interlude.ShowOnIslandMonitor(_window);
+        }
         pomodoro.Transitioned += t =>
         {
             coordinator.Post(new IslandEvent.NoticeRaised(PomodoroNotices.For(t)));
@@ -414,34 +462,26 @@ public partial class App : System.Windows.Application
                 sp.GetRequiredService<PomodoroSoundPlayer>().Play(sound);
             Dispatcher.BeginInvoke(() =>
             {
-                _pomodoroTransitionWindow?.Close();
-                FocusTaskReview? review = focusTasks.PendingReview;
-                // A finished plan normally has no interlude; a review still has to be asked.
-                if (review is null && t.PlanFinished) return;
-                if (_window is not { IsLoaded: true }) return;
-                var interlude = new PomodoroTransitionWindow(t, holder.Current.ReduceAnimations, pomodoro.SessionGoal,
-                    t.AutoStarted ? null : () =>
-                    {
-                        if (pomodoro.IsAwaitingNextPhase && pomodoro.Phase == t.Next) pomodoro.Start();
-                    },
-                    review,
-                    answer =>
-                    {
-                        switch (answer)
-                        {
-                            case TaskReviewAnswer.Completed: focusTasks.MarkReviewCompleted(); break;
-                            case TaskReviewAnswer.KeepForNext: focusTasks.KeepForNextPomodoro(); break;
-                            case TaskReviewAnswer.Release: focusTasks.ReleaseReview(); break;
-                        }
-                    });
-                _pomodoroTransitionWindow = interlude;
-                interlude.Closed += (_, _) =>
-                {
-                    if (ReferenceEquals(_pomodoroTransitionWindow, interlude)) _pomodoroTransitionWindow = null;
-                };
-                interlude.ShowOnIslandMonitor(_window);
+                heldInterlude = null;
+                ShowInterlude(t);
             });
         };
+        display.FullscreenChanged += (_, fullscreen) => Dispatcher.BeginInvoke(() =>
+        {
+            if (fullscreen && holder.Current.HideInFullscreen)
+            {
+                // A game or video went fullscreen over an open interlude: put it away until fullscreen ends.
+                if (_pomodoroTransitionWindow is { } open && shownInterlude is { } t)
+                {
+                    heldInterlude = t;
+                    open.Close();
+                }
+                return;
+            }
+            if (fullscreen || heldInterlude is not { } held) return;
+            heldInterlude = null;
+            if (StillRelevant(held)) ShowInterlude(held);
+        });
         pomodoro.BreakApproaching += () => Dispatcher.BeginInvoke(() =>
         {
             if (!pomodoro.IsPreparingForBreak) return;
@@ -838,13 +878,45 @@ public partial class App : System.Windows.Application
     private void OnSessionSwitch(object? s, SessionSwitchEventArgs e)
     {
         if (e.Reason == SessionSwitchReason.SessionUnlock) Dispatcher.BeginInvoke(() => _window?.Nudge());
-        if (e.Reason == SessionSwitchReason.SessionLock) Dispatcher.BeginInvoke(() => _pomodoroContinuity?.Lock());
+        if (e.Reason == SessionSwitchReason.SessionLock)
+        {
+            Dispatcher.BeginInvoke(() => _pomodoroContinuity?.Lock());
+            StopRecordingFor("a sessão do Windows foi bloqueada");
+        }
+    }
+
+    /// <summary>
+    /// A screen recording must not keep capturing the lock screen or a sleeping machine: stop it and finalize the file,
+    /// and say why. Fire-and-forget; the controller's own timeout and notices cover a slow finalize.
+    /// </summary>
+    private void StopRecordingFor(string reason)
+    {
+        if (_services?.GetService<CaptureController>() is not { } capture) return;
+        if (capture.Phase is not (RecordingPhase.Starting or RecordingPhase.Recording)) return;
+
+        Log.Information("Stopping the screen recording: {Reason}", reason);
+        _ = StopAsync();
+
+        async Task StopAsync()
+        {
+            try
+            {
+                if (await capture.StopRecordingAsync().ConfigureAwait(false))
+                    _noticeCoordinator?.Post(new IslandEvent.NoticeRaised(new Notice(
+                        "Gravação parada", $"Salva porque {reason}", CaptureController.RecordGlyph)));
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "Stopping the screen recording failed");
+            }
+        }
     }
 
     private void OnPowerModeChanged(object? s, PowerModeChangedEventArgs e)
     {
         if (e.Mode == PowerModes.Suspend)
         {
+            StopRecordingFor("o computador entrou em suspensão");
             Dispatcher.Invoke(() => _pomodoroContinuity?.Suspend());
             return;
         }

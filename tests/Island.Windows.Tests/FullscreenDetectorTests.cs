@@ -78,4 +78,23 @@ public sealed class FullscreenDetectorTests
         Assert.False(FullscreenDetector.MatchesGameList("", [""]));
         Assert.False(FullscreenDetector.MatchesGameList("   ", ["eldenring"]));
     }
+
+    private const long Maximize = 0x01000000;
+    private const long Caption = 0x00C00000;
+    private const long Popup = 0x80000000;
+
+    [Theory]
+    // Borderless game or browser fullscreen video still flagged as maximized: fullscreen (this used to be missed).
+    [InlineData(Popup | Maximize, true, true)]
+    // Borderless window that is not maximized: fullscreen.
+    [InlineData(Popup, true, true)]
+    // Exclusive-style window that keeps a caption but is not maximized and covers the monitor: fullscreen.
+    [InlineData(Caption, true, true)]
+    // Ordinary maximized window over an auto-hidden taskbar: not fullscreen.
+    [InlineData(Caption | Maximize, true, false)]
+    // Anything that does not cover its monitor: not fullscreen.
+    [InlineData(Popup | Maximize, false, false)]
+    [InlineData(Popup, false, false)]
+    public void IsFullscreenGeometry_TreatsOnlyTitledMaximizedWindowsAsOrdinary(long style, bool covers, bool expected) =>
+        Assert.Equal(expected, FullscreenDetector.IsFullscreenGeometry(style, covers));
 }

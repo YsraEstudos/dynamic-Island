@@ -165,7 +165,12 @@ public static class ServiceRegistration
             sp.GetRequiredService<PomodoroTimer>(), sp.GetRequiredService<FocusTaskBoard>()));
         s.AddSingleton(sp => new SettingsHolder(sp.GetRequiredService<ISettingsStore>().Load()));
         s.AddSingleton<Func<IslandSettings>>(sp => () => sp.GetRequiredService<SettingsHolder>().Current);
-        s.AddSingleton<IIslandScheduler, SystemIslandScheduler>();
+        // A scheduled callback that throws is logged instead of ending the process (it runs on a thread-pool timer).
+        s.AddSingleton<IIslandScheduler>(sp =>
+        {
+            ILogger<SystemIslandScheduler> log = sp.GetRequiredService<ILogger<SystemIslandScheduler>>();
+            return new SystemIslandScheduler(ex => log.LogError(ex, "A scheduled callback failed"));
+        });
         s.AddSingleton<MonitorService>();
 
         if (demo)

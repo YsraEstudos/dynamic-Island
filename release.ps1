@@ -12,12 +12,16 @@ ao commit e à tag publicados. O commit da release leva apenas a mudança de ver
 .PARAMETER Version
 Número da nova versão (ex.: 0.5.0). Sem ele, sobe o último número (0.4.2 -> 0.4.3).
 
+.PARAMETER SkipTests
+Pula `dotnet test`. Só para ambientes que não conseguem rodar os testes (sandbox sem pasta temporária gravável);
+quem usar precisa ter rodado as três suítes em outro lugar. O smoke test do build publicado continua obrigatório.
+
 .EXAMPLE
 .\release.ps1
 .\release.ps1 -Version 1.0.0
 #>
 [CmdletBinding()]
-param([string]$Version)
+param([string]$Version, [switch]$SkipTests)
 
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
@@ -36,6 +40,25 @@ $dirty = git status --porcelain
 if ($LASTEXITCODE -ne 0) { throw 'git status falhou.' }
 if ($dirty) {
     throw "Há alterações não commitadas. Faça commit (ou descarte) antes de publicar, para que o zip corresponda ao commit da release:`n$($dirty -join "`n")"
+}
+
+# Gate de testes: as três suítes (Core, Windows, SysGuard) precisam passar antes de qualquer mudança.
+# WindowsClipboardServiceTests.ExcludedFormat_IsIgnored_WhileNormalCopyIsCaptured depende do clipboard real e é
+# instável: roda à parte, com até três tentativas.
+$flaky = 'FullyQualifiedName~WindowsClipboardServiceTests.ExcludedFormat_IsIgnored_WhileNormalCopyIsCaptured'
+if ($SkipTests) {
+    Write-Warning 'Testes pulados (-SkipTests). Publique só se as três suítes passaram em outro ambiente.'
+} else {
+    Write-Host 'Rodando os testes...'
+    dotnet test DynamicIsland.slnx --filter ($flaky.Replace('~', '!~'))
+    if ($LASTEXITCODE -ne 0) { throw 'Os testes falharam. Nada foi publicado.' }
+    $flakyPassed = $false
+    foreach ($attempt in 1..3) {
+        dotnet test tests/Island.Windows.Tests/Island.Windows.Tests.csproj --no-build --filter $flaky
+        if ($LASTEXITCODE -eq 0) { $flakyPassed = $true; break }
+        Write-Warning "Teste instável de clipboard falhou (tentativa $attempt de 3)."
+    }
+    if (-not $flakyPassed) { throw 'O teste de clipboard falhou nas três tentativas. Nada foi publicado.' }
 }
 
 $originalProps = $text

@@ -116,7 +116,8 @@ internal static class UpdateRules
     /// <item>Waits for the old process. An instance that hung while closing (a WPF shutdown deadlock) would keep its files
     /// locked forever, so every instance still running from the install folder is stopped.</item>
     /// <item>Mirrors the install folder to <paramref name="backupDir"/>. If that fails nothing is touched.</item>
-    /// <item>Copies the new files over the install folder. If that fails the backup is restored.</item>
+    /// <item>Mirrors the new files onto the install folder, so files a release dropped are removed (except the user's
+    /// <c>tools</c> folder). If that fails the backup is restored.</item>
     /// <item>Starts the new version and waits up to <see cref="ConfirmTimeoutSeconds"/> for it to confirm its startup through
     /// <see cref="UpdateHandshake"/>. If it closes or stays silent, it is stopped, the backup restored and the previous
     /// version started.</item>
@@ -156,7 +157,9 @@ internal static class UpdateRules
             $"  robocopy {install} {backup} /MIR {robocopyFlags}",
             "  if ($LASTEXITCODE -ge 8) { throw ('backup failed with code ' + $LASTEXITCODE) }",
             "  $backedUp = $true",
-            $"  robocopy {Quote(sourceDir)} {install} /E {robocopyFlags}",
+            // /MIR so a DLL dropped from a release does not linger (the app folder is searched first for DLLs). The
+            // "tools" folder is where the user drops ffmpeg.exe (FileTools.Find); /XD keeps it from being purged.
+            $"  robocopy {Quote(sourceDir)} {install} /MIR /XD tools {robocopyFlags}",
             "  if ($LASTEXITCODE -ge 8) { throw ('robocopy failed with code ' + $LASTEXITCODE) }",
             "  $installed = $true",
             "  Log 'installed'",

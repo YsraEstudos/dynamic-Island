@@ -1,4 +1,5 @@
 using Island.Core.Abstractions;
+using Island.Core.Application;
 using Island.Core.Configuration;
 
 namespace Island.Core.Pomodoro;
@@ -194,6 +195,12 @@ public sealed class PomodoroTimer : IDisposable
 
     /// <summary>Raised after <see cref="PhaseCompleted"/> on every natural phase end, with or without a plan. Arbitrary thread.</summary>
     public event Action<PomodoroTransition>? Transitioned;
+
+    /// <summary>
+    /// A subscriber of one of this timer's events threw. The timer keeps going and the other subscribers still run:
+    /// the countdown fires on a thread-pool timer, where an escaping exception would end the process.
+    /// </summary>
+    public event Action<Exception>? ListenerFailed;
 
     /// <summary>Starts counting down. No-op while already running.</summary>
     public void Start()
@@ -463,7 +470,7 @@ public sealed class PomodoroTimer : IDisposable
             transition = transition with { Skipped = true };
         }
         RaiseChanged();
-        Transitioned?.Invoke(transition);
+        SafeEvents.Raise(Transitioned, transition, ReportListenerFailure);
         return true;
     }
 
@@ -582,11 +589,11 @@ public sealed class PomodoroTimer : IDisposable
         }
 
         RaiseChanged();
-        if (warn) BreakApproaching?.Invoke();
+        if (warn) SafeEvents.Raise(BreakApproaching, ReportListenerFailure);
         if (transition is { } t)
         {
-            PhaseCompleted?.Invoke(t.Ended);
-            Transitioned?.Invoke(t);
+            SafeEvents.Raise(PhaseCompleted, t.Ended, ReportListenerFailure);
+            SafeEvents.Raise(Transitioned, t, ReportListenerFailure);
         }
     }
 
@@ -706,7 +713,18 @@ public sealed class PomodoroTimer : IDisposable
         return duration + TimeSpan.FromTicks((PhaseMinutes(settings.PomodoroLongBreakMinutes) - BreakDuration(settings)).Ticks * count);
     }
 
-    private void RaiseChanged() => Changed?.Invoke();
+    private void RaiseChanged() => SafeEvents.Raise(Changed, ReportListenerFailure);
+
+    private void ReportListenerFailure(Exception ex)
+    {
+        Action<Exception>? sink = ListenerFailed;
+        if (sink is null) return;
+        foreach (Action<Exception> subscriber in sink.GetInvocationList().Cast<Action<Exception>>())
+        {
+            try { subscriber(ex); }
+            catch (Exception) { /* A failing error sink must not bring down the timer either. */ }
+        }
+    }
 
     private static TimeSpan FocusDuration(IslandSettings s) => TimeSpan.FromMinutes(ClampSettingMinutes(s.PomodoroFocusMinutes));
 

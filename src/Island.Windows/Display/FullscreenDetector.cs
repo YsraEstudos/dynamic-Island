@@ -9,7 +9,8 @@ namespace Island.Windows.Display;
 
 /// <summary>
 /// Reports whether the foreground window covers its whole monitor (a fullscreen game or video).
-/// Event-driven through WinEvent hooks; there is no polling timer.
+/// Driven by WinEvent hooks, plus a cheap re-check every <see cref="RecheckInterval"/>: a game that switches to exclusive
+/// fullscreen or changes the display mode does not always raise a foreground or location event.
 /// <para>
 /// <see cref="Start"/> must run on a thread that pumps window messages (the WPF UI thread).
 /// Out-of-context WinEvent callbacks are delivered through that thread's message queue.
@@ -20,14 +21,21 @@ public sealed class FullscreenDetector : IDisplayService
 
     private static readonly Func<IReadOnlyList<string>> NoGameProcesses = () => Array.Empty<string>();
 
+    /// <summary>Safety net between events. One check is a few Win32 calls on the foreground window.</summary>
+    public static readonly TimeSpan RecheckInterval = TimeSpan.FromSeconds(2);
+
     private readonly ILogger<FullscreenDetector>? _logger;
     private readonly Func<IReadOnlyList<string>> _gameProcesses;
     private readonly object _gate = new();
+    // Serializes whole evaluations: the hook (UI thread) and the re-check timer (thread pool) must not publish an older
+    // result after a newer one.
+    private readonly object _evaluateGate = new();
     // Rooted here for the lifetime of the instance; the OS keeps only a raw function pointer.
     private readonly NativeMethods.WinEventDelegate _winEventProc;
     private IntPtr _foregroundHook;
     private IntPtr _locationHook;
     private uint _locationHookPid;
+    private Timer? _recheck;
     private bool _started;
     private bool _disposed;
     private volatile bool _isFullscreen;
@@ -64,8 +72,16 @@ public sealed class FullscreenDetector : IDisplayService
             if (_foregroundHook == IntPtr.Zero)
                 _logger?.LogWarning("Could not install foreground WinEvent hook; fullscreen detection disabled.");
             RetargetLocationHookLocked();
+            _recheck = new Timer(_ => RecheckSafely(), null, RecheckInterval, RecheckInterval);
         }
         Evaluate();
+    }
+
+    private void RecheckSafely()
+    {
+        // Runs on a thread-pool timer: nothing may escape.
+        try { Evaluate(); }
+        catch (Exception ex) { _logger?.LogDebug(ex, "Periodic fullscreen check failed."); }
     }
 
     /// <summary>
@@ -73,6 +89,11 @@ public sealed class FullscreenDetector : IDisplayService
     /// <see cref="FullscreenChanged"/> only when it actually changed. Safe to call without <see cref="Start"/>.
     /// </summary>
     public bool Evaluate()
+    {
+        lock (_evaluateGate) return EvaluateSerialized();
+    }
+
+    private bool EvaluateSerialized()
     {
         if (_disposed) return _isFullscreen;
 
@@ -116,11 +137,21 @@ public sealed class FullscreenDetector : IDisplayService
         // The shell reports D3D/exclusive fullscreen even when the window rect does not cover the monitor.
         if (IsFullscreenNotificationState()) return true;
 
-        // A maximized window with auto-hidden taskbar also covers the monitor; it is not a fullscreen app.
         long style = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_STYLE).ToInt64();
-        if ((style & NativeMethods.WS_MAXIMIZE) != 0) return false;
+        return IsFullscreenGeometry(style, WindowInspection.CoversMonitor(hwnd));
+    }
 
-        return WindowInspection.CoversMonitor(hwnd);
+    /// <summary>
+    /// A window covering its whole monitor is fullscreen, except an ordinary maximized window (it keeps its title bar)
+    /// that covers the monitor only because the taskbar auto-hides. Borderless games and a browser's fullscreen video
+    /// drop the title bar but often stay flagged as maximized, so the maximize flag alone must not exclude them.
+    /// </summary>
+    internal static bool IsFullscreenGeometry(long style, bool coversMonitor)
+    {
+        if (!coversMonitor) return false;
+        bool maximized = (style & NativeMethods.WS_MAXIMIZE) != 0;
+        bool hasTitleBar = (style & NativeMethods.WS_CAPTION) == NativeMethods.WS_CAPTION;
+        return !(maximized && hasTitleBar);
     }
 
     private static bool IsShellWindow(IntPtr hwnd) => WindowInspection.IsShellWindow(hwnd);
@@ -279,6 +310,8 @@ public sealed class FullscreenDetector : IDisplayService
         {
             if (_disposed) return;
             _disposed = true;
+            _recheck?.Dispose();
+            _recheck = null;
             if (_foregroundHook != IntPtr.Zero) NativeMethods.UnhookWinEvent(_foregroundHook);
             if (_locationHook != IntPtr.Zero) NativeMethods.UnhookWinEvent(_locationHook);
             _foregroundHook = IntPtr.Zero;

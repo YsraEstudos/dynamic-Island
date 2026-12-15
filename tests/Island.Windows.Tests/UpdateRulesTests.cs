@@ -153,7 +153,7 @@ public sealed class UpdateRulesTests
 
         int wait = script.IndexOf("Wait-Process -Id 4242", StringComparison.Ordinal);
         int kill = script.IndexOf("$_.Path -eq 'C:/app/DynamicIsland.exe' } | Stop-Process -Force", Math.Max(wait, 0), StringComparison.Ordinal);
-        int copy = script.IndexOf("robocopy 'C:/u/it''s' 'C:/app' /E", StringComparison.Ordinal);
+        int copy = script.IndexOf("robocopy 'C:/u/it''s' 'C:/app' /MIR /XD tools", StringComparison.Ordinal);
         int start = script.IndexOf("Start-Process -FilePath 'C:/app/DynamicIsland.exe' -PassThru", StringComparison.Ordinal);
         Assert.True(wait >= 0, "must wait for the old process");
         Assert.True(kill > wait, "instances that hung while closing are stopped after the wait");
@@ -202,7 +202,7 @@ public sealed class UpdateRulesTests
         int kill = script.IndexOf("Stop-Process -Force", script.IndexOf("Wait-Process", StringComparison.Ordinal), StringComparison.Ordinal);
         int backup = script.IndexOf("robocopy 'C:/app' 'C:/app.previous' /MIR", StringComparison.Ordinal);
         int backupCheck = script.IndexOf("throw ('backup failed", StringComparison.Ordinal);
-        int copy = script.IndexOf("robocopy 'C:/u' 'C:/app' /E", StringComparison.Ordinal);
+        int copy = script.IndexOf("robocopy 'C:/u' 'C:/app' /MIR /XD tools", StringComparison.Ordinal);
         Assert.True(backup > kill, "the backup is made after every old instance stopped");
         Assert.True(backupCheck > backup && copy > backupCheck, "a failed backup throws before the new files are copied");
         Assert.Contains("Result 'failed' $reason", script);

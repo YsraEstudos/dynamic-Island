@@ -9,6 +9,8 @@ internal static partial class NativeMethods
     public const int GWL_STYLE = -16;
     public const int GWL_EXSTYLE = -20;
     public const int WS_MAXIMIZE = 0x01000000;
+    /// <summary>Title bar (WS_BORDER | WS_DLGFRAME). Fullscreen games and videos drop it; an ordinary window keeps it.</summary>
+    public const int WS_CAPTION = 0x00C00000;
     public const int WS_EX_TOOLWINDOW = 0x00000080;
     public const int WS_EX_NOACTIVATE = 0x08000000;
 
