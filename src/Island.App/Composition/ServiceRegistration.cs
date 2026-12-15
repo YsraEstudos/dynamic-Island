@@ -50,26 +50,65 @@ public sealed class SettingsHolder(IslandSettings initial)
     public IslandSettings Current { get; set; } = initial;
 }
 
-/// <summary>Single place that updates live settings, persists them and tells the window to re-apply.</summary>
+/// <summary>
+/// Single place that updates live settings, persists them and tells the window to re-apply.
+/// The new values take effect immediately even when the save fails; the failure is reported through
+/// <see cref="SaveFailed"/> and the next <see cref="Apply"/> simply tries to save again.
+/// </summary>
 public sealed class SettingsApplier(SettingsHolder holder, ISettingsStore store, ILogger<SettingsApplier> log)
 {
+    private bool _saveFailing;
+
     public Action? Applied { get; set; }
 
-    /// <summary>Raised right after a save this process made, so the settings tamper watch can tell it from a hand edit.</summary>
+    /// <summary>
+    /// Raised right after a save this process made succeeded, so the settings tamper watch can tell it from a hand edit.
+    /// Not raised when the save fails: the file did not change, and re-snapshotting it would hide an external edit.
+    /// </summary>
     public Action? Saved { get; set; }
+
+    /// <summary>
+    /// Raised when saving starts failing (once per run of failures, not on every attempt). The in-memory values stay applied.
+    /// </summary>
+    public Action<Exception>? SaveFailed { get; set; }
+
+    /// <summary>True while the last save attempt failed: what is on disk differs from what is running.</summary>
+    public bool IsSaveFailing => _saveFailing;
 
     public void Apply(IslandSettings s)
     {
         bool startupChanged = holder.Current.StartWithWindows != s.StartWithWindows;
         holder.Current = s;
-        try { store.Save(s); } catch (Exception ex) { log.LogError(ex, "Saving settings failed"); }
-        try { Saved?.Invoke(); } catch (Exception ex) { log.LogDebug(ex, "Settings saved handler failed"); }
+        Persist(s);
         if (startupChanged)
         {
             try { Island.Windows.Shell.StartupRegistration.Set(s.StartWithWindows); }
             catch (Exception ex) { log.LogWarning(ex, "Startup registration failed"); }
         }
         Applied?.Invoke();
+    }
+
+    private void Persist(IslandSettings s)
+    {
+        try
+        {
+            store.Save(s);
+        }
+        catch (Exception ex)
+        {
+            log.LogError(ex, "Saving settings failed");
+            bool firstFailure = !_saveFailing;
+            _saveFailing = true;
+            if (firstFailure)
+            {
+                try { SaveFailed?.Invoke(ex); } catch (Exception handlerEx) { log.LogDebug(handlerEx, "Settings save-failed handler failed"); }
+            }
+            return;
+        }
+
+        if (_saveFailing) log.LogInformation("Saving settings works again");
+        _saveFailing = false;
+        try { Saved?.Invoke(); } catch (Exception ex) { log.LogDebug(ex, "Settings saved handler failed"); }
     }
 }
 

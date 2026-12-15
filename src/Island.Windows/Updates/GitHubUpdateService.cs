@@ -13,7 +13,9 @@ namespace Island.Windows.Updates;
 /// Looks for a newer release of the app on GitHub and installs its .zip. The check runs shortly after startup and then
 /// every six hours; the result is cached in <see cref="Available"/> so the context menu reads it without I/O.
 /// Install downloads the zip to %LocalAppData%\DynamicIsland\updates and unpacks it; the caller then exits the app and a
-/// hidden PowerShell copies the new files over the install folder and starts the app again. Only trusted GitHub addresses are downloaded from.
+/// hidden PowerShell backs up the install folder, copies the new files over it and starts the app again, restoring the
+/// backup if the copy fails or the new version does not confirm its startup (see <see cref="UpdateRules.BuildUpdateScript"/>
+/// and <see cref="UpdateHandshake"/>). Only trusted GitHub addresses are downloaded from.
 /// </summary>
 public sealed class GitHubUpdateService : IUpdateService, IDisposable
 {
@@ -35,12 +37,14 @@ public sealed class GitHubUpdateService : IUpdateService, IDisposable
     private readonly string _downloadDirectory;
     private readonly string _installDirectory;
     private readonly string _exePath;
+    private readonly UpdateHandshake _handshake;
     private readonly ILogger? _log;
     private readonly Action<string> _launchInstaller;
     private readonly TimeSpan _downloadStallTimeout;
     private readonly CancellationTokenSource _stop = new();
 
     private volatile UpdateInfo? _available;
+    private UpdateInfo? _pendingInstall;
     private int _started;
     private int _installing;
 
@@ -50,7 +54,7 @@ public sealed class GitHubUpdateService : IUpdateService, IDisposable
     /// <param name="downloadDirectory">Defaults to %LocalAppData%\DynamicIsland\updates.</param>
     public GitHubUpdateService(HttpClient http, Func<string> repository, Version currentVersion,
         string? downloadDirectory = null, ILogger? log = null, Action<string>? launchInstaller = null,
-        TimeSpan? downloadStallTimeout = null)
+        TimeSpan? downloadStallTimeout = null, UpdateHandshake? handshake = null)
     {
         _http = http ?? throw new ArgumentNullException(nameof(http));
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
@@ -61,7 +65,12 @@ public sealed class GitHubUpdateService : IUpdateService, IDisposable
         _log = log;
         _launchInstaller = launchInstaller ?? LaunchInstaller;
         _downloadStallTimeout = downloadStallTimeout ?? DefaultDownloadStallTimeout;
+        _handshake = handshake ?? new UpdateHandshake();
     }
+
+    /// <summary>Where the script keeps the running version while it installs: a sibling of the install folder.</summary>
+    public static string BackupDirectoryFor(string installDirectory) =>
+        Path.TrimEndingDirectorySeparator(installDirectory) + ".previous";
 
     /// <summary>%LocalAppData%\DynamicIsland\updates</summary>
     public static string DefaultDownloadDirectory { get; } = Path.Combine(
@@ -161,6 +170,7 @@ public sealed class GitHubUpdateService : IUpdateService, IDisposable
             ct.ThrowIfCancellationRequested();
             if (beforeLaunch is not null && !await beforeLaunch().ConfigureAwait(false)) return false;
             ct.ThrowIfCancellationRequested();
+            _pendingInstall = update;
             _launchInstaller(source);
             launched = true; // Stays set until the caller exits.
             return true;
@@ -285,7 +295,9 @@ public sealed class GitHubUpdateService : IUpdateService, IDisposable
     {
         Directory.CreateDirectory(Path.GetDirectoryName(InstallLogPath)!);
         string scriptPath = Path.Combine(_downloadDirectory, "install-update.ps1");
-        File.WriteAllText(scriptPath, UpdateRules.BuildUpdateScript(Environment.ProcessId, sourceDir, _installDirectory, _exePath, InstallLogPath));
+        UpdateInfo update = _pendingInstall ?? throw new InvalidOperationException("No update is being installed.");
+        File.WriteAllText(scriptPath, UpdateRules.BuildUpdateScript(Environment.ProcessId, sourceDir, _installDirectory, _exePath,
+            InstallLogPath, BackupDirectoryFor(_installDirectory), _handshake, update.Version, update.Tag));
 
         var start = new ProcessStartInfo("powershell.exe")
         {

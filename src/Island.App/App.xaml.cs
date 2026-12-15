@@ -26,7 +26,6 @@ using Island.Core.GameNotes;
 using Island.Core.Models;
 using Island.Core.Notes;
 using Island.Core.Performance;
-using Island.Core.Phone;
 using Island.Windows.Configuration;
 using Island.Windows.Display;
 using Island.Windows.Guardian;
@@ -62,16 +61,8 @@ public partial class App : System.Windows.Application
     private IslandCoordinator? _noticeCoordinator;
     private AngryLiveStateWriter? _liveState;
     private PomodoroContinuity? _pomodoroContinuity;
-    private PhoneBlockAckListener? _ackListener;
-    private PhoneTokenSyncListener? _phoneTokenSync;
+    private PhoneBlockFlow? _phoneBlock;
     private SettingsTamperWatch? _settingsTamperWatch;
-    private readonly PhoneBlockTracker _phoneTracker = new();
-    private readonly object _phoneBlockGate = new();
-    private long _phoneAttemptGeneration;
-    private bool _phoneAttemptPending;
-    private CancellationTokenSource? _phoneAckLifetime;
-    private string? _lastPhoneNotice;
-    private DateTime _lastPhoneNoticeAt;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -244,6 +235,9 @@ public partial class App : System.Windows.Application
             _window?.ApplySettings();
             _quickNotesHotkey?.SetEnabled(holder.Current.QuickNotesHotkeyEnabled);
         });
+        // The change stays applied in memory; tell the user it will not survive a restart until a later save works.
+        applier.SaveFailed = _ => coordinator.Post(new IslandEvent.NoticeRaised(
+            new Notice("Configurações não foram salvas", "A mudança vale até fechar a ilha; tente de novo.", "timer", Urgent: true)));
         _quickNotesHotkey.SetEnabled(holder.Current.QuickNotesHotkeyEnabled);
         _window.OpenSettingsRequested += () => OpenSettings(holder, applier, monitors);
         _window.OpenTasksRequested += () =>
@@ -324,114 +318,24 @@ public partial class App : System.Windows.Application
             guardWatchdog.Start();
         }
 
-        // A phone block follows each Angry focus and each timed break. With automatic advance, the focus block already
-        // covers the break up to its final three minutes; the break notification refreshes that deadline when the break starts.
-        // Manual plans start a break block only when the user starts that timer, so an indefinite wait is not counted as
-        // a break. Adult content stays blocked through each focus and its break, including the phone's final free minutes.
-        // Breaks of three minutes or less have no full-phone block. Leaving Angry early never sends an unblock; the phone honors the
-        // original deadline (or the phrase entered on the phone). Timer and Angry events are both observed because a
-        // manually started break does not change IsLocked.
-        var phone = sp.GetRequiredService<IPhoneBlockNotifier>();
-        _ackListener = sp.GetService<PhoneBlockAckListener>();
-        if (_ackListener is not null) _ackListener.AckReceived += OnPhoneAckReceived;
-
-        // The phone publishes its FCM token whenever the app starts (a reinstall always creates a new one). Applying it
-        // here is what keeps the block working without anyone copying the token into the settings again.
-        _phoneTokenSync = sp.GetService<PhoneTokenSyncListener>();
-        if (_phoneTokenSync is not null)
-        {
-            _phoneTokenSync.TokenReceived += token => Dispatcher.BeginInvoke(() =>
+        // The phone side of Angry (block per focus and timed break, ack seal, token sync) lives in PhoneBlockFlow.
+        _phoneBlock = new PhoneBlockFlow(
+            sp.GetRequiredService<IPhoneBlockNotifier>(),
+            sp.GetService<PhoneBlockAckListener>(),
+            sp.GetService<PhoneTokenSyncListener>(),
+            () => holder.Current,
+            () => PhoneSessionSnapshot.From(angry, focusTimer),
+            () => angry.IsSessionActive,
+            notice => coordinator.Post(new IslandEvent.NoticeRaised(notice)),
+            work => Dispatcher.BeginInvoke(work),
+            token =>
             {
-                if (string.Equals(holder.Current.PhoneFcmToken, token, StringComparison.Ordinal)) return;
                 Log.Information("Phone FCM token synced from the device");
                 applier.Apply(holder.Current with { PhoneFcmToken = token });
-                // Keep the ACK channel closed while idle. If a block is already being tracked, restart it on the new
-                // token-derived topic without losing the expected message id or early-ACK cache.
-                lock (_phoneBlockGate)
-                {
-                    if (_phoneTracker.MessageId is not null) _ackListener?.Start(token);
-                }
             });
-            _phoneTokenSync.Start();
-        }
-
-        bool wasActive = false;
-        bool wasLocked = false;
-        bool wasBreakRunning = false;
-        void SyncPhoneBlock()
-        {
-            bool startFocus;
-            bool startBreak;
-            bool stopped;
-            long attemptGeneration;
-            lock (_phoneBlockGate)
-            {
-                bool active = angry.IsSessionActive;
-                bool locked = active && angry.IsLocked;
-                bool breakRunning = active && focusTimer.Phase == PomodoroPhase.Break && focusTimer.IsRunning;
-                startFocus = locked && !wasLocked;
-                startBreak = breakRunning && !wasBreakRunning;
-                stopped = wasActive && !active;
-                wasActive = active;
-                wasLocked = locked;
-                wasBreakRunning = breakRunning;
-
-                if (startFocus || startBreak)
-                {
-                    attemptGeneration = Interlocked.Increment(ref _phoneAttemptGeneration);
-                    _phoneAttemptPending = true;
-                    _phoneTracker.Reset();
-                    StopPhoneAckLifetime();
-                    _ackListener?.Stop();
-                }
-                else
-                {
-                    attemptGeneration = Volatile.Read(ref _phoneAttemptGeneration);
-                }
-
-                // A tracker belongs to one session: an ack heartbeat for an ended session must not re-seal the island,
-                // and the stream can be closed while there is nothing to wait for.
-                if (stopped)
-                {
-                    Interlocked.Increment(ref _phoneAttemptGeneration);
-                    _phoneAttemptPending = false;
-                    _phoneTracker.Reset();
-                    StopPhoneAckLifetime();
-                    _ackListener?.Stop();
-                }
-
-                if (!holder.Current.PhoneBlockEnabled && (_phoneAttemptPending || _phoneTracker.MessageId is not null))
-                {
-                    Interlocked.Increment(ref _phoneAttemptGeneration);
-                    _phoneAttemptPending = false;
-                    _phoneTracker.Reset();
-                    StopPhoneAckLifetime();
-                    _ackListener?.Stop();
-                }
-            }
-
-            IslandSettings currentSettings = holder.Current;
-            if (!currentSettings.PhoneBlockEnabled) return;
-
-            if (startFocus)
-            {
-                TimeSpan duration = PhoneSpanFromFocus(focusTimer);
-                if (duration > TimeSpan.Zero)
-                    _ = BlockPhoneAsync(phone, coordinator, duration, AdultSpanFromFocus(focusTimer), currentSettings.PhoneFcmToken,
-                        attemptGeneration, () => angry.IsSessionActive && holder.Current.PhoneBlockEnabled);
-                else lock (_phoneBlockGate) _phoneAttemptPending = false;
-            }
-            else if (startBreak)
-            {
-                TimeSpan duration = PhoneSpanFromBreak(focusTimer.Remaining);
-                if (duration > TimeSpan.Zero)
-                    _ = BlockPhoneAsync(phone, coordinator, duration, focusTimer.Remaining, currentSettings.PhoneFcmToken,
-                        attemptGeneration, () => angry.IsSessionActive && holder.Current.PhoneBlockEnabled);
-                else lock (_phoneBlockGate) _phoneAttemptPending = false;
-            }
-        }
-        angry.LockChanged += SyncPhoneBlock;
-        focusTimer.Changed += SyncPhoneBlock;
+        _phoneBlock.Start();
+        angry.LockChanged += _phoneBlock.Sync;
+        focusTimer.Changed += _phoneBlock.Sync;
         // A settings edit made by hand while a focus runs (PC-02) is repaired by re-applying the in-memory settings.
         angry.LockChanged += () =>
         {
@@ -635,6 +539,10 @@ public partial class App : System.Windows.Application
             _soak.Start();
         }
 
+        // Last step of startup: the update script (if it just installed this version) waits for this confirmation and
+        // restores the previous version without it. Demo and smoke runs are not installs and must not answer for one.
+        if (!demo) ReportUpdateHandshake(coordinator);
+
         if (smoke)
         {
             // Runs the post-resume surface refresh (Nudge, then a re-show 1.5 s later) so the published build exercises it.
@@ -648,158 +556,26 @@ public partial class App : System.Windows.Application
         }
     }
 
+    /// <summary>
+    /// Confirms to a waiting update script that this version opened, and tells the user when the last update was rolled
+    /// back or not installed (the script's reason goes to the log).
+    /// </summary>
+    private static void ReportUpdateHandshake(IslandCoordinator coordinator)
+    {
+        var handshake = new Island.Windows.Updates.UpdateHandshake();
+        Version running = Island.Windows.Updates.GitHubUpdateService.RunningVersion(typeof(App).Assembly);
+        if (handshake.ConfirmStartup(running)) Log.Information("Confirmed the startup of updated version {Version}", running);
+
+        if (handshake.TakeOutcome() is not { } outcome) return;
+        Log.Warning("Update {Tag} was not kept ({Kind}): {Reason}", outcome.Tag, outcome.Kind, outcome.Reason);
+        coordinator.Post(new IslandEvent.NoticeRaised(outcome.RolledBack
+            ? new Notice("Atualização desfeita", $"{outcome.Tag} não abriu; a versão anterior voltou.", "timer", Urgent: true)
+            : new Notice("Atualização não instalada", $"{outcome.Tag} não foi copiada; nada mudou.", "timer", Urgent: true)));
+    }
+
     /// <summary>Routes passive Windows signals through the coordinator's shared priorities and timer.</summary>
     private void OnSystemNoticeRaised(object? sender, Notice notice) =>
         _noticeCoordinator?.Post(new IslandEvent.NoticeRaised(notice));
-
-    /// <summary>
-    /// Fire-and-forget phone block. The FCM HTTP 2xx only proves Google accepted the message, so the island shows
-    /// "enviando…" and then waits for the phone's ntfy ack with the same message id: only <c>applied &amp;&amp; a11y</c>
-    /// becomes "Celular bloqueado ✓" (PC-11). A failed ack or the 20 s timeout says the block was NOT applied.
-    /// The notifier and the listener never throw, so Angry keeps running either way.
-    /// </summary>
-    private async Task BlockPhoneAsync(IPhoneBlockNotifier phone, IslandCoordinator coordinator, TimeSpan remaining,
-        TimeSpan adultRemaining, string token, long attemptGeneration, Func<bool> isSessionActive)
-    {
-        PostPhoneNotice(coordinator, "Enviando bloqueio ao celular…", "Aguardando a confirmação do celular", urgent: false);
-
-        PhoneBlockOutcome outcome = await phone.NotifyAsync(remaining, token, adultRemaining).ConfigureAwait(false);
-        string messageId;
-        DateTimeOffset end;
-        lock (_phoneBlockGate)
-        {
-            if (attemptGeneration != Volatile.Read(ref _phoneAttemptGeneration) || !isSessionActive()) return;
-            _phoneAttemptPending = false;
-            if (!outcome.Delivered || string.IsNullOrEmpty(outcome.MessageId))
-            {
-                PostPhoneFailure(coordinator, outcome.Detail);
-                return;
-            }
-
-            messageId = outcome.MessageId;
-            end = outcome.End ?? DateTimeOffset.Now + remaining;
-            _phoneTracker.Expect(messageId, end);
-            if (!_phoneTracker.IsActive)
-            {
-                _phoneTracker.Reset();
-                PostPhoneFailure(coordinator, "o bloqueio do celular expirou antes de ser confirmado");
-                return;
-            }
-            StartPhoneAckLifetime(messageId, attemptGeneration);
-
-            if (_ackListener is null)
-            {
-                // Only demo/smoke reach this: there is no ack channel, so the old "sent" result is shown without the seal.
-                PostPhoneNotice(coordinator, $"Celular bloqueado até {end.ToLocalTime():HH:mm}", outcome.Detail, urgent: false);
-                return;
-            }
-
-            _ackListener.TrackBlock(messageId);
-            _ackListener.Start(token);
-        }
-
-        if (_ackListener is null) return;
-        PhoneBlockAck? ack = await _ackListener
-            .WaitForAckAsync(messageId, PhoneBlockTracker.AckTimeout).ConfigureAwait(false);
-        lock (_phoneBlockGate)
-        {
-            if (attemptGeneration != Volatile.Read(ref _phoneAttemptGeneration) || !isSessionActive()) return;
-            if (ack is null)
-            {
-                if (_phoneTracker.CheckTimeout()) PostPhoneStatus(coordinator);
-                return;
-            }
-
-            // The AckReceived handler usually already posted the status; this covers the race where the wait completed first.
-            _phoneTracker.Observe(ack, out _);
-            PostPhoneStatus(coordinator);
-        }
-    }
-
-    private void StartPhoneAckLifetime(string messageId, long generation)
-    {
-        StopPhoneAckLifetime();
-        var lifetime = new CancellationTokenSource();
-        _phoneAckLifetime = lifetime;
-        _ = MonitorPhoneAckLifetimeAsync(messageId, generation, lifetime.Token);
-    }
-
-    private async Task MonitorPhoneAckLifetimeAsync(string messageId, long generation, CancellationToken ct)
-    {
-        try
-        {
-            while (true)
-            {
-                TimeSpan remaining;
-                lock (_phoneBlockGate)
-                {
-                    if (generation != Volatile.Read(ref _phoneAttemptGeneration)
-                        || !string.Equals(_phoneTracker.MessageId, messageId, StringComparison.Ordinal)) return;
-                    remaining = _phoneTracker.End - DateTimeOffset.Now;
-                    if (remaining <= TimeSpan.Zero)
-                    {
-                        _phoneTracker.Reset();
-                        _ackListener?.Stop();
-                        return;
-                    }
-                }
-
-                await Task.Delay(remaining, ct).ConfigureAwait(false);
-            }
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-    }
-
-    private void StopPhoneAckLifetime()
-    {
-        CancellationTokenSource? lifetime = Interlocked.Exchange(ref _phoneAckLifetime, null);
-        if (lifetime is null) return;
-        try { lifetime.Cancel(); } catch (ObjectDisposedException) { }
-        lifetime.Dispose();
-    }
-
-    // Heartbeats (about every 60 s from the phone) keep the seal fresh: the notice is shown again for a confirmed block
-    // and a heartbeat that reports failure downgrades it. Acks for another block are ignored by the tracker.
-    private void OnPhoneAckReceived(PhoneBlockAck ack)
-    {
-        lock (_phoneBlockGate)
-        {
-            if (!_phoneTracker.IsActive) return;
-            if (!_phoneTracker.Observe(ack, out bool changed)) return;
-            if (changed || _phoneTracker.Status == PhoneBlockStatus.Confirmed)
-                PostPhoneStatus(_noticeCoordinator);
-        }
-    }
-
-    private void PostPhoneStatus(IslandCoordinator? coordinator)
-    {
-        if (coordinator is null) return;
-        switch (_phoneTracker.Status)
-        {
-            case PhoneBlockStatus.Confirmed:
-                PostPhoneNotice(coordinator, $"Celular bloqueado ✓ {_phoneTracker.End.ToLocalTime():HH:mm}",
-                    "Confirmado pelo celular", urgent: false);
-                break;
-            case PhoneBlockStatus.Failed:
-                PostPhoneFailure(coordinator, _phoneTracker.FailureReason ?? "o celular não confirmou o bloqueio");
-                break;
-        }
-    }
-
-    private static void PostPhoneFailure(IslandCoordinator coordinator, string reason) =>
-        coordinator.Post(new IslandEvent.NoticeRaised(
-            new Notice("Bloqueio NÃO aplicado no celular", reason, "timer", Urgent: true)));
-
-    // A duplicate toast can happen when the ack arrives between the wait and the event; same text twice in a row is noise.
-    private void PostPhoneNotice(IslandCoordinator coordinator, string title, string? subtitle, bool urgent)
-    {
-        DateTime now = DateTime.UtcNow;
-        if (string.Equals(title, _lastPhoneNotice, StringComparison.Ordinal) && now - _lastPhoneNoticeAt < TimeSpan.FromSeconds(3))
-            return;
-        _lastPhoneNotice = title;
-        _lastPhoneNoticeAt = now;
-        coordinator.Post(new IslandEvent.NoticeRaised(new Notice(title, subtitle, "timer", urgent)));
-    }
 
     /// <summary>
     /// settings.json changed under a running app (the user edited it by hand during a focus). Put the in-memory values
@@ -820,32 +596,6 @@ public partial class App : System.Windows.Application
                 Urgent: true)));
         }));
     }
-
-    /// <summary>
-    /// How long the phone keeps adult content blocked from now: the focus that is starting, then its break. The break is
-    /// the one the plan captured when it started (a weekly block has its own), not the current setting. A plan ends
-    /// after its last break, so the last focus counts its break too. A single focus (no plan) gives zero, because the
-    /// session ends with it and the full block already covers it.
-    /// </summary>
-    private static TimeSpan AdultSpanFromFocus(PomodoroTimer timer)
-    {
-        if (!timer.PlanActive) return TimeSpan.Zero;
-        return timer.Remaining + timer.PlanBreakDuration;
-    }
-
-    private static readonly TimeSpan PhoneFreeBreakTail = TimeSpan.FromMinutes(3);
-
-    /// <summary>Fully blocks the phone through a focus and all but the final three minutes of its automatically timed break.</summary>
-    private static TimeSpan PhoneSpanFromFocus(PomodoroTimer timer)
-    {
-        TimeSpan remaining = timer.Remaining;
-        if (!timer.PlanActive || !timer.AutoAdvance) return remaining;
-        return remaining + TimeSpan.FromTicks(Math.Max(0, timer.PlanBreakDuration.Ticks - PhoneFreeBreakTail.Ticks));
-    }
-
-    /// <summary>Leaves the final three minutes of a running break available on the phone.</summary>
-    private static TimeSpan PhoneSpanFromBreak(TimeSpan remaining) =>
-        remaining > PhoneFreeBreakTail ? remaining - PhoneFreeBreakTail : TimeSpan.Zero;
 
     /// <summary>
     /// Reinicia a ilha elevada (UAC) a partir da bandeja: sobe a nova instância com
@@ -1206,14 +956,7 @@ public partial class App : System.Windows.Application
         _pomodoroContinuity?.Dispose();
         _soak?.Dispose();
         _liveState?.Dispose();
-        _ackListener?.AckReceived -= OnPhoneAckReceived;
-        lock (_phoneBlockGate)
-        {
-            Interlocked.Increment(ref _phoneAttemptGeneration);
-            StopPhoneAckLifetime();
-            _ackListener?.Dispose();
-        }
-        _phoneTokenSync?.Dispose();
+        _phoneBlock?.Dispose();
         _settingsTamperWatch?.Dispose();
         _hotkey?.Dispose();
         _quickNotesHotkey?.Dispose();

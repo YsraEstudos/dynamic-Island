@@ -149,12 +149,12 @@ public sealed class UpdateRulesTests
     [Fact]
     public void The_update_script_waits_copies_then_reopens_the_app()
     {
-        string script = UpdateRules.BuildUpdateScript(4242, "C:/u/it's", "C:/app", "C:/app/DynamicIsland.exe", "C:/logs/update.log");
+        string script = Script("C:/u/it's");
 
         int wait = script.IndexOf("Wait-Process -Id 4242", StringComparison.Ordinal);
-        int kill = script.IndexOf("$_.Path -eq 'C:/app/DynamicIsland.exe' } | Stop-Process -Force", StringComparison.Ordinal);
-        int copy = script.IndexOf("robocopy 'C:/u/it''s' 'C:/app'", StringComparison.Ordinal);
-        int start = script.IndexOf("Start-Process -FilePath 'C:/app/DynamicIsland.exe'", StringComparison.Ordinal);
+        int kill = script.IndexOf("$_.Path -eq 'C:/app/DynamicIsland.exe' } | Stop-Process -Force", Math.Max(wait, 0), StringComparison.Ordinal);
+        int copy = script.IndexOf("robocopy 'C:/u/it''s' 'C:/app' /E", StringComparison.Ordinal);
+        int start = script.IndexOf("Start-Process -FilePath 'C:/app/DynamicIsland.exe' -PassThru", StringComparison.Ordinal);
         Assert.True(wait >= 0, "must wait for the old process");
         Assert.True(kill > wait, "instances that hung while closing are stopped after the wait");
         Assert.True(copy > kill, "files are copied only after the old app exited, and paths are quoted");
@@ -165,7 +165,7 @@ public sealed class UpdateRulesTests
     [Fact]
     public void The_update_script_reopens_the_app_even_when_the_copy_fails()
     {
-        string script = UpdateRules.BuildUpdateScript(4242, "C:/u", "C:/app", "C:/app/DynamicIsland.exe", "C:/logs/update.log");
+        string script = Script();
 
         int copyCatch = script.IndexOf("} catch", StringComparison.Ordinal);
         int start = script.IndexOf("Start-Process -FilePath", StringComparison.Ordinal);
@@ -175,7 +175,7 @@ public sealed class UpdateRulesTests
     [Fact]
     public void The_update_script_refreshes_a_legacy_sysguard_once_before_relaunching()
     {
-        string script = UpdateRules.BuildUpdateScript(4242, "C:/u", "C:/app", "C:/app/DynamicIsland.exe", "C:/logs/update.log");
+        string script = Script();
 
         int installed = script.IndexOf("Log 'installed'", StringComparison.Ordinal);
         int refresh = script.IndexOf("Start-Process -FilePath 'C:/app/DynamicIsland.exe' -ArgumentList '--setup','--silent' -Verb RunAs -Wait -PassThru", StringComparison.Ordinal);
@@ -187,5 +187,63 @@ public sealed class UpdateRulesTests
         Assert.Contains("Log ('sysguard refresh: ' + $_.Exception.Message)", script);
         Assert.True(refresh > installed, "the legacy SysGuard refresh runs after the copy");
         Assert.True(relaunch > refresh, "the app is still relaunched after the SysGuard refresh");
+    }
+    private static readonly UpdateHandshake Handshake = new("C:/state");
+
+    private static string Script(string source = "C:/u") =>
+        UpdateRules.BuildUpdateScript(4242, source, "C:/app", "C:/app/DynamicIsland.exe", "C:/logs/update.log",
+            "C:/app.previous", Handshake, new Version(0, 5, 1), "v0.5.1", confirmTimeoutSeconds: 90);
+
+    [Fact]
+    public void The_update_script_backs_up_the_install_before_copying_and_skips_the_copy_without_a_backup()
+    {
+        string script = Script();
+
+        int kill = script.IndexOf("Stop-Process -Force", script.IndexOf("Wait-Process", StringComparison.Ordinal), StringComparison.Ordinal);
+        int backup = script.IndexOf("robocopy 'C:/app' 'C:/app.previous' /MIR", StringComparison.Ordinal);
+        int backupCheck = script.IndexOf("throw ('backup failed", StringComparison.Ordinal);
+        int copy = script.IndexOf("robocopy 'C:/u' 'C:/app' /E", StringComparison.Ordinal);
+        Assert.True(backup > kill, "the backup is made after every old instance stopped");
+        Assert.True(backupCheck > backup && copy > backupCheck, "a failed backup throws before the new files are copied");
+        Assert.Contains("Result 'failed' $reason", script);
+    }
+
+    [Fact]
+    public void The_update_script_restores_the_backup_when_the_copy_fails()
+    {
+        string script = Script();
+
+        int restore = script.IndexOf("robocopy 'C:/app.previous' 'C:/app' /MIR", StringComparison.Ordinal);
+        Assert.True(restore >= 0, "the backup is mirrored back over the install folder");
+        Assert.Contains("if ($backedUp) { Restore $reason }", script);
+        Assert.Contains("Result 'rolled-back' $why", script);
+        Assert.Contains("($kind + '|' + 'v0.5.1' + '|' + $why)", script);
+    }
+
+    [Fact]
+    public void The_update_script_waits_for_the_new_version_to_confirm_and_rolls_back_otherwise()
+    {
+        string script = Script();
+
+        int pending = script.IndexOf("Set-Content -LiteralPath '" + Handshake.PendingPath + "' -Value '0.5.1.0'", StringComparison.Ordinal);
+        int launch = script.IndexOf("$app = Start-Process -FilePath 'C:/app/DynamicIsland.exe' -PassThru", StringComparison.Ordinal);
+        int wait = script.IndexOf("AddSeconds(90)", StringComparison.Ordinal);
+        int confirmed = script.IndexOf("-eq '0.5.1.0')) { $confirmed = $true; break }", StringComparison.Ordinal);
+        int exited = script.IndexOf("if ($app.HasExited) { break }", StringComparison.Ordinal);
+        int dropBackup = script.IndexOf("Remove-Item -LiteralPath 'C:/app.previous' -Recurse", StringComparison.Ordinal);
+        int rollback = script.IndexOf("Restore $why", StringComparison.Ordinal);
+        int relaunchPrevious = script.LastIndexOf("Start-Process -FilePath 'C:/app/DynamicIsland.exe'", StringComparison.Ordinal);
+
+        Assert.True(pending >= 0 && launch > pending, "the expected version is written before the new version starts");
+        Assert.True(wait > launch && confirmed > wait && exited > confirmed, "the script polls for the confirmation and a crash");
+        Assert.True(dropBackup > confirmed, "the backup is dropped only once the new version confirmed");
+        Assert.True(rollback > dropBackup && relaunchPrevious > rollback, "without confirmation the previous version is restored and started");
+    }
+
+    [Fact]
+    public void The_backup_folder_is_a_sibling_of_the_install_folder()
+    {
+        Assert.Equal(Path.Combine("C:", "Programs", "DynamicIsland.previous"),
+            GitHubUpdateService.BackupDirectoryFor(Path.Combine("C:", "Programs", "DynamicIsland") + Path.DirectorySeparatorChar));
     }
 }

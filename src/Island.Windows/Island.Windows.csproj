@@ -8,6 +8,7 @@
     <ProjectReference Include="..\Island.Core\Island.Core.csproj" />
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.0" />
+    <InternalsVisibleTo Include="Island.Windows.Tests" />
   </ItemGroup>
   <ItemGroup>
     <!-- Blocking extension: GuardExtensionFiles writes these to %LocalAppData%\DynamicIsland\guard-extension. -->

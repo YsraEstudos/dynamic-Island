@@ -107,42 +107,110 @@ internal static class UpdateRules
     /// <summary>A PowerShell single-quoted literal: the only character needing an escape is the quote itself, doubled.</summary>
     public static string Quote(string value) => "'" + value.Replace("'", "''") + "'";
 
+    /// <summary>Seconds the script waits for the new version to confirm its startup before restoring the previous one.</summary>
+    public const int ConfirmTimeoutSeconds = 120;
+
     /// <summary>
-    /// The script that finishes an update after the app exited: waits for the old process, copies the new files over the
-    /// install folder, logs the outcome and starts the app again. An app instance that hung while closing (a WPF
-    /// shutdown deadlock) would keep its files locked forever, so every instance still running from the install folder is
-    /// stopped before the copy. The app is reopened even when the copy fails, so an update never leaves it closed.
+    /// The script that finishes an update after the app exited, as a recoverable transaction:
+    /// <list type="number">
+    /// <item>Waits for the old process. An instance that hung while closing (a WPF shutdown deadlock) would keep its files
+    /// locked forever, so every instance still running from the install folder is stopped.</item>
+    /// <item>Mirrors the install folder to <paramref name="backupDir"/>. If that fails nothing is touched.</item>
+    /// <item>Copies the new files over the install folder. If that fails the backup is restored.</item>
+    /// <item>Starts the new version and waits up to <see cref="ConfirmTimeoutSeconds"/> for it to confirm its startup through
+    /// <see cref="UpdateHandshake"/>. If it closes or stays silent, it is stopped, the backup restored and the previous
+    /// version started.</item>
+    /// </list>
+    /// The app is reopened in every path, so an update never leaves it closed. A rollback or a skipped install is written
+    /// to the handshake's result file for the next start to report.
     /// </summary>
-    public static string BuildUpdateScript(int processId, string sourceDir, string installDir, string exePath, string logPath) =>
-        string.Join("\r\n",
+    public static string BuildUpdateScript(int processId, string sourceDir, string installDir, string exePath, string logPath,
+        string backupDir, UpdateHandshake handshake, Version version, string tag, int confirmTimeoutSeconds = ConfirmTimeoutSeconds)
+    {
+        string exe = Quote(exePath);
+        string install = Quote(installDir);
+        string backup = Quote(backupDir);
+        string expected = Quote(Normalize(version).ToString());
+        string stopInstances =
+            $"Get-Process -Name {Quote(Path.GetFileNameWithoutExtension(exePath))} -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -eq {exe} }} | Stop-Process -Force -ErrorAction SilentlyContinue";
+        const string robocopyFlags = "/R:10 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null";
+
+        return string.Join("\r\n",
             "$ErrorActionPreference = 'Stop'",
             $"function Log($m) {{ Add-Content -LiteralPath {Quote(logPath)} -Value ((Get-Date -Format o) + ' ' + $m) }}",
+            $"function Result($kind, $why) {{ New-Item -ItemType Directory -Force -Path {Quote(handshake.Directory)} | Out-Null; Set-Content -LiteralPath {Quote(handshake.ResultPath)} -Value ($kind + '|' + {Quote(tag)} + '|' + $why) }}",
+            "function Restore($why) {",
+            $"  {stopInstances}",
+            "  Start-Sleep -Milliseconds 500",
+            $"  robocopy {backup} {install} /MIR {robocopyFlags}",
+            "  if ($LASTEXITCODE -ge 8) { Log ('rollback failed with code ' + $LASTEXITCODE) } else { Log 'rolled back' }",
+            $"  Result '{UpdateHandshake.RolledBack}' $why",
+            "}",
+            "$backedUp = $false",
+            "$installed = $false",
+            "$reason = ''",
             "try {",
             $"  Wait-Process -Id {processId} -Timeout 20 -ErrorAction SilentlyContinue",
-            $"  Get-Process -Name {Quote(Path.GetFileNameWithoutExtension(exePath))} -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -eq {Quote(exePath)} }} | Stop-Process -Force -ErrorAction SilentlyContinue",
+            $"  {stopInstances}",
             "  Start-Sleep -Milliseconds 500",
-            $"  robocopy {Quote(sourceDir)} {Quote(installDir)} /E /R:10 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null",
+            $"  robocopy {install} {backup} /MIR {robocopyFlags}",
+            "  if ($LASTEXITCODE -ge 8) { throw ('backup failed with code ' + $LASTEXITCODE) }",
+            "  $backedUp = $true",
+            $"  robocopy {Quote(sourceDir)} {install} /E {robocopyFlags}",
             "  if ($LASTEXITCODE -ge 8) { throw ('robocopy failed with code ' + $LASTEXITCODE) }",
+            "  $installed = $true",
             "  Log 'installed'",
-            "} catch { Log $_.Exception.Message }",
+            "} catch { $reason = $_.Exception.Message; Log $reason }",
+            "if (-not $installed) {",
+            $"  try {{ if ($backedUp) {{ Restore $reason }} else {{ Result '{UpdateHandshake.Failed}' $reason }} }} catch {{ Log ('restore: ' + $_.Exception.Message) }}",
+            "}",
             // Refresh único do serviço SysGuard em instalação LEGADA (sem component.dat), antes do relaunch e em
             // try/catch próprio: falha aqui jamais pode impedir o relaunch. Installs novos já nascem com
             // component.dat; bumps futuros do componente são aplicados silenciosamente pelo host na subida
             // seguinte (uma vez, via marcador) — este bloco existe só para carimbar o legado uma vez.
+            "if ($installed) {",
             "try {",
             "  if (Get-Service -Name 'SysGuardSvc' -ErrorAction SilentlyContinue) {",
             "    $comp = Join-Path $env:ProgramData 'SysGuard\\component.dat'",
             "    if (-not (Test-Path -LiteralPath $comp)) {",
-            $"      $sg = Start-Process -FilePath {Quote(exePath)} -ArgumentList '--setup','--silent' -Verb RunAs -Wait -PassThru",
+            $"      $sg = Start-Process -FilePath {exe} -ArgumentList '--setup','--silent' -Verb RunAs -Wait -PassThru",
             "      Log ('sysguard refresh exit ' + $sg.ExitCode)",
             "    }",
             "  }",
             "} catch { Log ('sysguard refresh: ' + $_.Exception.Message) }",
+            "}",
             "try {",
-            $"  Start-Process -FilePath {Quote(exePath)}",
+            $"  Remove-Item -LiteralPath {Quote(handshake.PendingPath)},{Quote(handshake.ConfirmedPath)} -Force -ErrorAction SilentlyContinue",
+            "  if ($installed) {",
+            $"    New-Item -ItemType Directory -Force -Path {Quote(handshake.Directory)} | Out-Null",
+            $"    Set-Content -LiteralPath {Quote(handshake.PendingPath)} -Value {expected}",
+            "  }",
+            $"  $app = Start-Process -FilePath {exe} -PassThru",
             "  Log 'relaunched'",
+            "  if ($installed) {",
+            $"    $deadline = (Get-Date).AddSeconds({confirmTimeoutSeconds})",
+            "    $confirmed = $false",
+            "    while ((Get-Date) -lt $deadline) {",
+            $"      if ((Test-Path -LiteralPath {Quote(handshake.ConfirmedPath)}) -and ((Get-Content -LiteralPath {Quote(handshake.ConfirmedPath)} -Raw).Trim() -eq {expected})) {{ $confirmed = $true; break }}",
+            "      if ($app.HasExited) { break }",
+            "      Start-Sleep -Milliseconds 500",
+            "    }",
+            "    if ($confirmed) {",
+            "      Log 'confirmed'",
+            $"      Remove-Item -LiteralPath {Quote(handshake.ConfirmedPath)} -Force -ErrorAction SilentlyContinue",
+            $"      Remove-Item -LiteralPath {backup} -Recurse -Force -ErrorAction SilentlyContinue",
+            "    } else {",
+            $"      if ($app.HasExited) {{ $why = 'the new version closed during startup (exit ' + $app.ExitCode + ')' }} else {{ $why = 'the new version did not confirm its startup in {confirmTimeoutSeconds} s' }}",
+            "      Log $why",
+            $"      Remove-Item -LiteralPath {Quote(handshake.PendingPath)} -Force -ErrorAction SilentlyContinue",
+            "      Restore $why",
+            $"      Start-Process -FilePath {exe}",
+            "      Log 'relaunched previous version'",
+            "    }",
+            "  }",
             "} catch { Log $_.Exception.Message }",
             "");
+    }
 
     private static string? ReadString(JsonElement obj, string name) =>
         obj.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;

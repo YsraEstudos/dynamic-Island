@@ -6,6 +6,8 @@ Publica uma nova versão: sobe o número, compila, gera o .zip, envia o código 
 .DESCRIPTION
 Um comando só. Os apps instalados veem a Release na próxima verificação (menu da ilha -> Check for updates) e se atualizam sozinhos.
 Sem certificado, sem senha. Precisa de: dotnet, git e gh (GitHub CLI, já logado com `gh auth login`).
+A árvore de trabalho precisa estar limpa (tudo commitado): o zip é compilado da pasta, então só assim ele corresponde
+ao commit e à tag publicados. O commit da release leva apenas a mudança de versão em Directory.Build.props.
 
 .PARAMETER Version
 Número da nova versão (ex.: 0.5.0). Sem ele, sobe o último número (0.4.2 -> 0.4.3).
@@ -30,46 +32,55 @@ $tag = "v$Version"
 
 if (git tag --list $tag) { throw "A tag $tag já existe." }
 
+$dirty = git status --porcelain
+if ($LASTEXITCODE -ne 0) { throw 'git status falhou.' }
+if ($dirty) {
+    throw "Há alterações não commitadas. Faça commit (ou descarte) antes de publicar, para que o zip corresponda ao commit da release:`n$($dirty -join "`n")"
+}
+
 $originalProps = $text
 $text = $text -replace '<Version>[^<]+</Version>', "<Version>$Version</Version>"
 Set-Content -LiteralPath $props -Value $text -NoNewline
 
-$out = Join-Path $PSScriptRoot 'release-out'
-$publish = Join-Path $out 'publish'
-$zip = Join-Path $out "DynamicIsland-$Version-win-x64.zip"
-Remove-Item -LiteralPath $out -Recurse -Force -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force -Path $out | Out-Null
-
-Write-Host "Compilando $tag..."
-dotnet publish src/Island.App/Island.App.csproj -c Release -r win-x64 --self-contained false -o $publish
-if ($LASTEXITCODE -ne 0) { throw 'dotnet publish falhou.' }
-
-# Smoke test: abre o build publicado (serviços falsos, sem travar na instância aberta) e exige código de saída 0.
-# Pega "o app compila mas não abre" (ex.: serviço não registrado na injeção de dependência) ANTES de publicar.
-Write-Host 'Teste de abertura do build publicado...'
-# Via Process direto (sem shell): Start-Process pode ser cancelado pelo SmartScreen/UAC no exe recém-compilado.
-$smokeInfo = [System.Diagnostics.ProcessStartInfo]::new((Join-Path $publish 'DynamicIsland.exe'), '--smoke-test')
-$smokeInfo.WorkingDirectory = $publish
-$smokeInfo.UseShellExecute = $false
+# Qualquer falha até o commit devolve Directory.Build.props à versão anterior: nada foi publicado.
 try {
-    $smoke = [System.Diagnostics.Process]::Start($smokeInfo)
+    $out = Join-Path $PSScriptRoot 'release-out'
+    $publish = Join-Path $out 'publish'
+    $zip = Join-Path $out "DynamicIsland-$Version-win-x64.zip"
+    Remove-Item -LiteralPath $out -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path $out | Out-Null
+
+    Write-Host "Compilando $tag..."
+    dotnet publish src/Island.App/Island.App.csproj -c Release -r win-x64 --self-contained false -o $publish
+    if ($LASTEXITCODE -ne 0) { throw 'dotnet publish falhou.' }
+
+    # Smoke test: abre o build publicado (serviços falsos, sem travar na instância aberta) e exige código de saída 0.
+    # Pega "o app compila mas não abre" (ex.: serviço não registrado na injeção de dependência) ANTES de publicar.
+    Write-Host 'Teste de abertura do build publicado...'
+    # Via Process direto (sem shell): Start-Process pode ser cancelado pelo SmartScreen/UAC no exe recém-compilado.
+    $smokeInfo = [System.Diagnostics.ProcessStartInfo]::new((Join-Path $publish 'DynamicIsland.exe'), '--smoke-test')
+    $smokeInfo.WorkingDirectory = $publish
+    $smokeInfo.UseShellExecute = $false
+    try {
+        $smoke = [System.Diagnostics.Process]::Start($smokeInfo)
+    } catch {
+        throw "O build publicado não conseguiu ser aberto para o smoke test: $($_.Exception.Message) Nada foi publicado."
+    }
+    if (-not $smoke.WaitForExit(30000)) {
+        $smoke.Kill()
+        throw 'O build publicado não terminou o teste de abertura em 30 s. Nada foi publicado.'
+    }
+    if ($smoke.ExitCode -ne 0) {
+        throw "O build publicado NÃO abre (código $($smoke.ExitCode)). Veja %LocalAppData%\DynamicIsland\logs\island-*.log. Nada foi publicado."
+    }
+
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($publish, $zip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
 } catch {
     Set-Content -LiteralPath $props -Value $originalProps -NoNewline
-    throw "O build publicado não conseguiu ser aberto para o smoke test: $($_.Exception.Message) Nada foi publicado."
-}
-if (-not $smoke.WaitForExit(30000)) {
-    $smoke.Kill()
-    Set-Content -LiteralPath $props -Value $originalProps -NoNewline
-    throw 'O build publicado não terminou o teste de abertura em 30 s. Nada foi publicado.'
-}
-if ($smoke.ExitCode -ne 0) {
-    Set-Content -LiteralPath $props -Value $originalProps -NoNewline
-    throw "O build publicado NÃO abre (código $($smoke.ExitCode)). Veja %LocalAppData%\DynamicIsland\logs\island-*.log. Nada foi publicado."
+    throw
 }
 
-[System.IO.Compression.ZipFile]::CreateFromDirectory($publish, $zip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
-
-git add -A -- . ':(exclude).claude/**' ':(exclude).superpowers/**' ':(exclude).nightshift/**'
+git add -- Directory.Build.props
 git commit -m "Release $tag"
 if ($LASTEXITCODE -ne 0) { throw 'git commit falhou.' }
 git tag $tag

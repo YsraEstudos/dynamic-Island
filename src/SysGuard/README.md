@@ -321,8 +321,8 @@ automática. Não ative em rede pública.
 Projetos em `tools/` (fora da solução do Dynamic Island, de propósito):
 
 - `src/SysGuard/` — app (WinForms mínimo + dois hosts de serviço + P/Invoke).
-- `src/SysGuard.Tests/` — testes unitários; roda com `dotnet test` fora do sandbox, ou
-  `dotnet run --project src/SysGuard.Tests` (runner próprio para ambientes restritos).
+- `tools/SysGuard.Tests/` — testes unitários; roda com `dotnet test DynamicIsland.slnx` (junto com as outras suítes) fora do sandbox, ou
+  `dotnet run --project tools/SysGuard.Tests` (runner próprio para ambientes restritos).
 
 Publicar o exe:
 
