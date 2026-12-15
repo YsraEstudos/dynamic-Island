@@ -1,6 +1,6 @@
 # Dynamic Island Guard (extensão Edge/Chrome)
 
-Substitui o userscript do Tampermonkey (`tools/tampermonkey`). Faz o mesmo:
+Substituiu o antigo userscript do Tampermonkey (removido). Faz:
 
 1. **Troca de conta no X**: se a conta logada for `@_israelita`, troca para a outra conta adicionada;
    sem outra conta, bloqueia a página. Mesma lógica validada do userscript.
@@ -22,6 +22,10 @@ O app (`GuardExtensionWatchdogService`) lê a cada 10 s o `Secure Preferences`/`
 obrigatórios (`RequiredProfiles`: hoje só o **Edge · Perfil 1**, pasta `Default`). Se neles a extensão estiver desativada ou ausente,
 o som fica mudo e as cores invertidas; mexer no som ou no filtro é desfeito na checagem seguinte. Quando todos os
 perfis voltam a ter a extensão ativa, som e cores voltam ao que eram (o estado fica salvo, vale após reiniciar).
+
+O SysGuard (1.1.6+) também bloqueia `edge://extensions` no Edge (política `URLBlocklist`, reaplicada pelo
+serviço): a extensão não pode ser desativada nem removida por ali. Desativar a proteção do SysGuard com a senha
+libera a página até o próximo reinício.
 
 Só conta a cópia carregada de `%LocalAppData%\DynamicIsland\guard-extension`: o app grava essa pasta a partir
 dos arquivos embutidos e reescreve qualquer arquivo apagado ou editado. Carregue a extensão ("Carregar sem
@@ -60,7 +64,6 @@ Com os dois IDs: preencher `EdgeId` e `ChromeId` em `GuardExtension.cs`, subir `
 (um UAC) e o serviço grava as políticas. Feche e reabra os navegadores; confira em `edge://policy` e
 `chrome://policy`, e em `edge://extensions` a extensão aparece com o aviso "instalada pela organização".
 
-Depois disso, o Tampermonkey e o heartbeat (`TampermonkeyWatchdogService`) deixam de ser necessários.
 
 ## Limites conhecidos
 

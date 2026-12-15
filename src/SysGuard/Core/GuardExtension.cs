@@ -10,7 +10,7 @@ namespace SysGuard;
 /// não publicada: nada é gravado para aquele navegador.
 /// </para>
 /// Junto vão as políticas que fecham as saídas por onde a extensão não roda: janela anônima/InPrivate,
-/// modo convidado e criação de perfil novo.
+/// modo convidado e criação de perfil novo; e o bloqueio da página de extensões do Edge.
 /// </summary>
 internal static class GuardExtension
 {
@@ -41,6 +41,10 @@ internal static class GuardExtension
             new(Edge, "BrowserGuestModeEnabled", PolicyValueKind.Dword, DwordValue: 0),
             new(Chrome, "BrowserAddPersonEnabled", PolicyValueKind.Dword, DwordValue: 0),
             new(Edge, "BrowserAddPersonEnabled", PolicyValueKind.Dword, DwordValue: 0),
+            // Página de extensões do Edge bloqueada: é por ela que a extensão é desativada ou removida (e onde o
+            // modo de desenvolvedor, de que a cópia sem pacote depende, é desligado). O Edge aceita os dois nomes.
+            new(Edge + @"\URLBlocklist", "1", PolicyValueKind.String, "edge://extensions"),
+            new(Edge + @"\URLBlocklist", "2", PolicyValueKind.String, "chrome://extensions"),
         };
 
         if (IsValidId(edgeId))
