@@ -100,7 +100,9 @@ Principais defesas (staging em `docs/redteam/patches/android/` e `docs/redteam/p
   `PhoneBlockTracker` (Awaiting→Confirmed/Failed, timeout 20 s, heartbeat 60 s). A ilha só mostra
   "Celular bloqueado ✓ HH:mm" com ack `applied && a11y` do id certo (ou heartbeat `guardian*`); falha → "NÃO aplicado: motivo".
 - **PC-02/04/05**: settings de segurança travados durante o foco; matar a ilha + editar `settings.json` não desliga
-  o bloqueio na retomada; detecção de navegador por **classe de janela** (Chromium/Gecko/IE) + msedgewebview2/steamwebhelper/electron.
+  o bloqueio na retomada; detecção de navegador por processo + **classe de janela** para Gecko/IE e **metadados do
+  executável** para Chromium portátil renomeado; apps Electron/WebView2/Steam (`msedgewebview2`, `steamwebhelper`,
+  Electron) não são tratados como navegador.
 - Validação: `dotnet test DynamicIsland.slnx` → **Core 1226/1226; Windows 474/477** (3 falhas
   `NamedPipeProgressFeedTests` são do sandbox DSH — `UnauthorizedAccessException` em `NamedPipeClientStream.Connect`,
   comprovadamente ambientais; ver evidência); publish Release + `--smoke-test` → **exit 0**.

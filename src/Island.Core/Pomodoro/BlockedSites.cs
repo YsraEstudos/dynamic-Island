@@ -10,6 +10,13 @@ namespace Island.Core.Pomodoro;
 public sealed record BlockedSite(string Name, IReadOnlyList<Regex> TitlePatterns, bool IsAdult = false,
     bool IsReleasedOnBreak = false);
 
+/// <summary>
+/// What the guards know about a window before matching its title: process, native class and (when readable)
+/// the executable metadata that tells a renamed Chromium browser from an Electron/WebView2 app sharing its class.
+/// </summary>
+public sealed record BrowserWindowIdentity(string? ProcessName, string? WindowClass,
+    string? FileDescription = null, string? ProductName = null, string? CompanyName = null);
+
 /// <summary>Sites and adult content blocked during angry focus, matched by window title, and the browser processes that can show them.</summary>
 public static class BlockedSites
 {
@@ -60,14 +67,42 @@ public static class BlockedSites
         }, IsAdult: true),
     };
 
-    // Only standalone browsers count. Embedded Chromium hosts (msedgewebview2, steamwebhelper, Electron apps such as
-    // VS Code/Discord/OpenCode, and any other app that shares Chrome_WidgetWin_1) are deliberately excluded: a title
-    // that mentions Reddit or YouTube inside them must not minimize the whole app. This is not a network block.
+    // Standalone browsers are recognized by process name. Embedded Chromium hosts (msedgewebview2, steamwebhelper,
+    // Electron apps such as VS Code/Discord/OpenCode) are never browsers: a title that mentions Reddit or YouTube
+    // inside them must not minimize the whole app. This is not a network block.
     private static readonly HashSet<string> BrowserProcesses = new(StringComparer.OrdinalIgnoreCase)
     {
         "chrome", "msedge", "firefox", "brave", "opera", "opera_gx", "vivaldi", "arc", "chromium",
         "iexplore", "zen", "librewolf", "waterfox", "thorium",
     };
+
+    private static readonly HashSet<string> EmbeddedProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "msedgewebview2", "steamwebhelper", "electron",
+    };
+
+    // Gecko/IE classes are not shared with Electron/WebView2, so they still identify a renamed portable browser.
+    private static readonly HashSet<string> GeckoAndIeWindowClasses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "MozillaWindowClass", "MozillaUIWindowClass", "IEFrame",
+    };
+
+    // Non-browser apps that use a Gecko class (mail client) must not be mistaken for a browser.
+    private static readonly HashSet<string> NonBrowserGeckoProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "thunderbird",
+    };
+
+    // Chromium/Electron/WebView2 all share these classes; the process metadata decides who is a browser.
+    private static readonly HashSet<string> ChromiumWindowClasses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Chrome_WidgetWin_1", "Chrome_WidgetWin_0",
+    };
+
+    // Installed browser brands as they appear in FileDescription/ProductName/CompanyName (also on renamed copies).
+    private static readonly Regex BrowserExecutablePattern = new(
+        @"\b(?:chrome|chromium|microsoft edge|msedge|brave|opera|vivaldi|firefox|librewolf|waterfox|zen browser|thorium|internet explorer)\b",
+        Options, TimeSpan.FromMilliseconds(MatchTimeoutMs));
 
     public static IReadOnlyList<BlockedSite> Default { get; } = Sites;
 
@@ -120,19 +155,54 @@ public static class BlockedSites
     /// <summary>True for a browser's process name, with or without a ".exe" suffix, in any letter case.</summary>
     public static bool IsBrowserProcess(string? processName)
     {
-        if (string.IsNullOrWhiteSpace(processName)) return false;
-
-        var name = processName.Trim();
-        if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
-        return BrowserProcesses.Contains(name);
+        string? name = NormalizeProcessName(processName);
+        return name is not null && BrowserProcesses.Contains(name);
     }
 
     /// <summary>
-    /// True only when the process name is a standalone browser. Window classes are not used as a fallback because
-    /// Electron/WebView2 apps share <c>Chrome_WidgetWin_1</c> with Chromium browsers; treating them as browsers would
-    /// minimize unrelated apps whose title happens to mention a blocked site.
+    /// True when the window belongs to a standalone browser. A process allowlist catches the common browsers; a
+    /// renamed Gecko/IE portable browser is still caught by its native class. Chromium's classes are shared with
+    /// Electron/WebView2, so for an unknown process name those require browser brand metadata (FileDescription,
+    /// ProductName or CompanyName); Electron/WebView2/Steam processes are always rejected. If the process lookup
+    /// failed, the class alone keeps the old fallback so an elevated browser is still caught.
     /// </summary>
-    public static bool IsBrowserWindow(string? processName) => IsBrowserProcess(processName);
+    public static bool IsBrowserWindow(BrowserWindowIdentity window)
+    {
+        if (IsBrowserProcess(window.ProcessName)) return true;
+
+        string? windowClass = window.WindowClass?.Trim();
+        if (string.IsNullOrEmpty(windowClass)) return false;
+
+        string? process = NormalizeProcessName(window.ProcessName);
+        if (process is not null && EmbeddedProcesses.Contains(process)) return false;
+
+        if (GeckoAndIeWindowClasses.Contains(windowClass))
+            return process is null || !NonBrowserGeckoProcesses.Contains(process);
+
+        if (!ChromiumWindowClasses.Contains(windowClass)) return false;
+        // Process lookup failed (e.g. an elevated browser): keep the class fallback.
+        if (process is null) return true;
+        return LooksLikeBrowserExecutable(window);
+    }
+
+    /// <summary>Convenience overload for a window described only by its process name and native class.</summary>
+    public static bool IsBrowserWindow(string? processName, string? windowClass) =>
+        IsBrowserWindow(new BrowserWindowIdentity(processName, windowClass));
+
+    private static bool LooksLikeBrowserExecutable(BrowserWindowIdentity window)
+    {
+        string metadata = string.Join(' ', window.FileDescription, window.ProductName, window.CompanyName).Trim();
+        if (metadata.Length == 0) return false;
+        return IsMatch(BrowserExecutablePattern, metadata);
+    }
+
+    private static string? NormalizeProcessName(string? processName)
+    {
+        if (string.IsNullOrWhiteSpace(processName)) return null;
+        string name = processName.Trim();
+        if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
+        return name;
+    }
 
     private static Regex Pattern(string pattern) =>
         new(pattern, Options, TimeSpan.FromMilliseconds(MatchTimeoutMs));

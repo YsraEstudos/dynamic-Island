@@ -110,6 +110,12 @@ internal static class UpdateRules
     /// <summary>Seconds the script waits for the new version to confirm its startup before restoring the previous one.</summary>
     public const int ConfirmTimeoutSeconds = 120;
 
+    /// <summary>Robocopy flags shared by the backup, install and rollback mirror operations.</summary>
+    internal const string RobocopyFlags = "/R:10 /W:1 /NFL /NDL /NJH /NJS /NP";
+
+    /// <summary>Mirror the release while keeping the user's <c>tools</c> folder (ffmpeg.exe lives there).</summary>
+    internal const string InstallMirrorOptions = "/MIR /XD tools";
+
     /// <summary>
     /// The script that finishes an update after the app exited, as a recoverable transaction:
     /// <list type="number">
@@ -134,7 +140,7 @@ internal static class UpdateRules
         string expected = Quote(Normalize(version).ToString());
         string stopInstances =
             $"Get-Process -Name {Quote(Path.GetFileNameWithoutExtension(exePath))} -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -eq {exe} }} | Stop-Process -Force -ErrorAction SilentlyContinue";
-        const string robocopyFlags = "/R:10 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null";
+        const string robocopyFlags = RobocopyFlags + " | Out-Null";
 
         return string.Join("\r\n",
             "$ErrorActionPreference = 'Stop'",
@@ -159,7 +165,7 @@ internal static class UpdateRules
             "  $backedUp = $true",
             // /MIR so a DLL dropped from a release does not linger (the app folder is searched first for DLLs). The
             // "tools" folder is where the user drops ffmpeg.exe (FileTools.Find); /XD keeps it from being purged.
-            $"  robocopy {Quote(sourceDir)} {install} /MIR /XD tools {robocopyFlags}",
+            $"  robocopy {Quote(sourceDir)} {install} {InstallMirrorOptions} {robocopyFlags}",
             "  if ($LASTEXITCODE -ge 8) { throw ('robocopy failed with code ' + $LASTEXITCODE) }",
             "  $installed = $true",
             "  Log 'installed'",

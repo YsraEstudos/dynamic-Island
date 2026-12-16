@@ -86,8 +86,9 @@ internal static partial class NativeMethods
     }
 
     /// <summary>
-    /// Window class name (for example <c>Chrome_WidgetWin_1</c>), or an empty string when it cannot be read. The class
-    /// identifies a Chromium/Gecko browser even when the executable was renamed, which the process name cannot.
+    /// Window class name (for example <c>Chrome_WidgetWin_1</c>), or an empty string when it cannot be read. Gecko/IE
+    /// classes identify a browser even when the executable was renamed; Chromium classes are shared with
+    /// Electron/WebView2, so callers pair them with executable metadata (see <c>BlockedSites.IsBrowserWindow</c>).
     /// </summary>
     public static string GetWindowClass(IntPtr hwnd)
     {

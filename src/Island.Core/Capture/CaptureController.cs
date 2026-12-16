@@ -144,15 +144,69 @@ public sealed class CaptureController : IDisposable
         return await completion.Task.ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Stops the active recording, joining a stop already in progress or waiting for an in-flight start to finish
+    /// first (the lock-screen/suspend path can arrive while the backend is still creating the encoder).
+    /// </summary>
     public async Task<bool> StopRecordingAsync()
     {
-        Task<bool>? operation = await BeginOrJoinStopAsync().ConfigureAwait(false);
-        if (operation is null) return false;
-        try { return await operation.WaitAsync(RecordingOperationTimeout).ConfigureAwait(false); }
-        catch (TimeoutException)
+        long startedAt = Stopwatch.GetTimestamp();
+        while (true)
         {
-            _notify(new Notice("Gravação finalizando", "Aguarde a conclusão antes de fechar", RecordGlyph));
-            return false;
+            TimeSpan remaining = RecordingOperationTimeout - Stopwatch.GetElapsedTime(startedAt);
+            if (remaining <= TimeSpan.Zero
+                || !await _recordingOperations.WaitAsync(remaining).ConfigureAwait(false)) return false;
+
+            Task<bool>? pendingStart = null;
+            Task<bool>? pendingStop = null;
+            TaskCompletionSource<bool>? startStop = null;
+            TimeSpan stopLength = TimeSpan.Zero;
+            try
+            {
+                lock (_gate)
+                {
+                    if (_disposed) return false;
+                    pendingStop = _stopOperation;
+                    pendingStart = pendingStop is null ? _startOperation : null;
+                    if (pendingStart is null && pendingStop is null)
+                    {
+                        if (!_state.BeginStop()) return false;
+                        stopLength = _clock.GetUtcNow() - _recordingStarted;
+                        startStop = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                        pendingStop = _stopOperation = startStop.Task;
+                    }
+                }
+
+                if (startStop is not null)
+                {
+                    RaiseChanged();
+                    _ = CompleteStopAsync(startStop, stopLength);
+                }
+            }
+            finally { _recordingOperations.Release(); }
+
+            remaining = RecordingOperationTimeout - Stopwatch.GetElapsedTime(startedAt);
+            if (remaining <= TimeSpan.Zero)
+            {
+                _notify(new Notice("Gravação finalizando", "Aguarde a conclusão antes de fechar", RecordGlyph));
+                return false;
+            }
+            try
+            {
+                if (pendingStart is not null)
+                {
+                    // Start failed: the next pass sees Idle and returns false; start succeeded: the next pass stops it.
+                    _ = await pendingStart.WaitAsync(remaining).ConfigureAwait(false);
+                    continue;
+                }
+                if (pendingStop is not null) return await pendingStop.WaitAsync(remaining).ConfigureAwait(false);
+                return false;
+            }
+            catch (TimeoutException)
+            {
+                _notify(new Notice("Gravação finalizando", "Aguarde a conclusão antes de fechar", RecordGlyph));
+                return false;
+            }
         }
     }
 
@@ -233,34 +287,6 @@ public sealed class CaptureController : IDisposable
         {
             if (!_disposed) _handoffRequested = false;
         }
-    }
-
-    private async Task<Task<bool>?> BeginOrJoinStopAsync()
-    {
-        if (!await _recordingOperations.WaitAsync(RecordingOperationTimeout).ConfigureAwait(false)) return null;
-        TaskCompletionSource<bool>? startStop = null;
-        Task<bool>? operation = null;
-        TimeSpan length = TimeSpan.Zero;
-        try
-        {
-            lock (_gate)
-            {
-                if (_disposed) return null;
-                if (_stopOperation is not null) return _stopOperation;
-                if (!_state.BeginStop()) return null;
-
-                length = _clock.GetUtcNow() - _recordingStarted;
-                startStop = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                operation = _stopOperation = startStop.Task;
-            }
-        }
-        finally { _recordingOperations.Release(); }
-        if (startStop is not null)
-        {
-            RaiseChanged();
-            _ = CompleteStopAsync(startStop, length);
-        }
-        return operation;
     }
 
     /// <summary>Stops a running recording before the app exits. Waits a few seconds so the file is finalized.</summary>

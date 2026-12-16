@@ -161,6 +161,47 @@ public sealed class CaptureControllerTests
     }
 
     [Fact]
+    public async Task Stop_waits_for_a_start_in_flight_then_finalizes_the_recording()
+    {
+        var capture = new DelayedStopCaptureService { DelayStart = true };
+        using var controller = new CaptureController(capture, Folder, _ => { }, fileExists: _ => false);
+
+        Task<bool> start = controller.StartRecordingAsync();
+        await capture.StartEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Task<bool> stop = controller.StopRecordingAsync();
+        await Task.Delay(50);
+        Assert.False(stop.IsCompleted);
+
+        capture.ReleaseStart.TrySetResult();
+        Assert.True(await start.WaitAsync(TimeSpan.FromSeconds(2)));
+        await capture.StopEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(stop.IsCompleted);
+
+        capture.ReleaseStop.TrySetResult();
+        Assert.True(await stop.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.False(capture.IsRecording);
+        Assert.Equal(RecordingPhase.Idle, controller.Phase);
+    }
+
+    [Fact]
+    public async Task Stop_returns_false_when_the_in_flight_start_fails()
+    {
+        var capture = new DelayedStopCaptureService { DelayStart = true, FailStart = true };
+        using var controller = new CaptureController(capture, Folder, _ => { }, fileExists: _ => false);
+
+        Task<bool> start = controller.StartRecordingAsync();
+        await capture.StartEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Task<bool> stop = controller.StopRecordingAsync();
+        await Task.Delay(50);
+        Assert.False(stop.IsCompleted);
+
+        capture.ReleaseStart.TrySetResult();
+        Assert.False(await start.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.False(await stop.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.Equal(RecordingPhase.Idle, controller.Phase);
+    }
+
+    [Fact]
     public async Task Handoff_waits_for_a_start_in_flight_then_finalizes_the_recording()
     {
         var capture = new DelayedStopCaptureService { DelayStart = true };
@@ -244,6 +285,8 @@ public sealed class CaptureControllerTests
             if (!handoff.IsCompleted) await handoff.WaitAsync(TimeSpan.FromSeconds(2));
         }
 
+        var deadline = DateTime.UtcNow.AddSeconds(2);
+        while (controller.Phase != RecordingPhase.Idle && DateTime.UtcNow < deadline) await Task.Delay(10);
         Assert.Equal(RecordingPhase.Idle, controller.Phase);
     }
 
@@ -276,6 +319,7 @@ public sealed class CaptureControllerTests
         public event EventHandler? RecordingEnded { add { } remove { } }
         public bool DelayStart { get; set; }
         public bool DelayStop { get; set; } = true;
+        public bool FailStart { get; set; }
         public bool FailStop { get; set; }
         public TaskCompletionSource StartEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource ReleaseStart { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -290,8 +334,8 @@ public sealed class CaptureControllerTests
         {
             StartEntered.TrySetResult();
             if (DelayStart) await ReleaseStart.Task;
-            lock (_gate) _recording = true;
-            return true;
+            if (!FailStart) lock (_gate) _recording = true;
+            return !FailStart;
         }
 
         public async Task StopRecordingAsync()

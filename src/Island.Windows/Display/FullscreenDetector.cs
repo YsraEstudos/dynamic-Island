@@ -142,17 +142,22 @@ public sealed class FullscreenDetector : IDisplayService
     }
 
     /// <summary>
-    /// A window covering its whole monitor is fullscreen, except an ordinary maximized window (it keeps its title bar)
-    /// that covers the monitor only because the taskbar auto-hides. Borderless games and a browser's fullscreen video
-    /// drop the title bar but often stay flagged as maximized, so the maximize flag alone must not exclude them.
+    /// A window covering its whole monitor is fullscreen, except an ordinary or custom-titlebar maximized window
+    /// (it keeps a native frame: caption or resize frame) that covers the monitor only because the taskbar auto-hides.
+    /// Borderless games and a browser's fullscreen video drop the native frame but often stay flagged as maximized,
+    /// so the maximize flag alone must not exclude them.
     /// </summary>
     internal static bool IsFullscreenGeometry(long style, bool coversMonitor)
     {
         if (!coversMonitor) return false;
         bool maximized = (style & NativeMethods.WS_MAXIMIZE) != 0;
-        bool hasTitleBar = (style & NativeMethods.WS_CAPTION) == NativeMethods.WS_CAPTION;
-        return !(maximized && hasTitleBar);
+        bool hasNativeFrame = (style & NativeMethods.WS_CAPTION) == NativeMethods.WS_CAPTION
+            || (style & WsThickFrame) != 0;
+        return !(maximized && hasNativeFrame);
     }
+
+    /// <summary>WS_THICKFRAME: resize frame kept by ordinary and custom-titlebar (Electron/Chromium) maximized apps.</summary>
+    private const long WsThickFrame = 0x00040000;
 
     private static bool IsShellWindow(IntPtr hwnd) => WindowInspection.IsShellWindow(hwnd);
 

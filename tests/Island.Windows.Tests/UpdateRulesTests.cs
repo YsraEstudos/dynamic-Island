@@ -241,6 +241,51 @@ public sealed class UpdateRulesTests
     }
 
     [Fact]
+    public void The_install_mirror_removes_stale_files_and_preserves_the_users_tools_folder()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "island-mirror-" + Guid.NewGuid().ToString("N"));
+        string source = Path.Combine(root, "new");
+        string install = Path.Combine(root, "install");
+        string tools = Path.Combine(install, "tools");
+        Directory.CreateDirectory(source);
+        Directory.CreateDirectory(tools);
+        File.WriteAllText(Path.Combine(source, "app.dll"), "v2");
+        File.WriteAllText(Path.Combine(install, "app.dll"), "v1");
+        File.WriteAllText(Path.Combine(install, "removed-in-v2.dll"), "stale");
+        File.WriteAllText(Path.Combine(tools, "ffmpeg.exe"), "user binary");
+        try
+        {
+            var start = new System.Diagnostics.ProcessStartInfo("robocopy")
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            start.ArgumentList.Add(source);
+            start.ArgumentList.Add(install);
+            foreach (string option in (UpdateRules.InstallMirrorOptions + " " + UpdateRules.RobocopyFlags)
+                         .Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                start.ArgumentList.Add(option);
+            using var process = System.Diagnostics.Process.Start(start) ?? throw new InvalidOperationException("robocopy did not start");
+            process.StandardOutput.ReadToEnd();
+            process.StandardError.ReadToEnd();
+            Assert.True(process.WaitForExit(30_000), "robocopy timed out");
+            Assert.True(process.ExitCode < 8, $"robocopy failed with exit code {process.ExitCode}");
+
+            Assert.Equal("v2", File.ReadAllText(Path.Combine(install, "app.dll")));
+            Assert.False(File.Exists(Path.Combine(install, "removed-in-v2.dll")), "a DLL dropped from the release must not linger");
+            Assert.True(File.Exists(Path.Combine(tools, "ffmpeg.exe")), "/XD tools must keep the user's tools folder");
+            Assert.Equal("user binary", File.ReadAllText(Path.Combine(tools, "ffmpeg.exe")));
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    [Fact]
     public void The_backup_folder_is_a_sibling_of_the_install_folder()
     {
         Assert.Equal(Path.Combine("C:", "Programs", "DynamicIsland.previous"),

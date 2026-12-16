@@ -81,6 +81,7 @@ public sealed class FullscreenDetectorTests
 
     private const long Maximize = 0x01000000;
     private const long Caption = 0x00C00000;
+    private const long ThickFrame = 0x00040000;
     private const long Popup = 0x80000000;
 
     [Theory]
@@ -92,9 +93,13 @@ public sealed class FullscreenDetectorTests
     [InlineData(Caption, true, true)]
     // Ordinary maximized window over an auto-hidden taskbar: not fullscreen.
     [InlineData(Caption | Maximize, true, false)]
+    [InlineData(Caption | ThickFrame | Maximize, true, false)]
+    // Custom-titlebar Electron/Chromium app maximized (keeps the resize frame, no caption): not fullscreen.
+    [InlineData(Popup | ThickFrame | Maximize, true, false)]
+    [InlineData(ThickFrame | Maximize, true, false)]
     // Anything that does not cover its monitor: not fullscreen.
     [InlineData(Popup | Maximize, false, false)]
     [InlineData(Popup, false, false)]
-    public void IsFullscreenGeometry_TreatsOnlyTitledMaximizedWindowsAsOrdinary(long style, bool covers, bool expected) =>
+    public void IsFullscreenGeometry_TreatsMaximizedWindowsWithANativeFrameAsOrdinary(long style, bool covers, bool expected) =>
         Assert.Equal(expected, FullscreenDetector.IsFullscreenGeometry(style, covers));
 }

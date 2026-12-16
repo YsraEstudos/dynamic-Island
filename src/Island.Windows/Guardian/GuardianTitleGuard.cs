@@ -1,3 +1,4 @@
+using Island.Core.Pomodoro;
 using Island.Windows.Focus;
 using Island.Windows.Interop;
 using Microsoft.Extensions.Logging;
@@ -141,28 +142,11 @@ public sealed class GuardianTitleGuard : IDisposable
     {
         if (hwnd == IntPtr.Zero) return;
         string title = NativeMethods.GetWindowTitle(hwnd);
-        string? processName = TryGetProcessName(hwnd);
-        if (!ForegroundSiteGuard.ShouldBlock(processName, title, _mode, out string? siteName)) return;
+        BrowserWindowIdentity window = ForegroundSiteGuard.IdentifyWindow(hwnd);
+        if (!ForegroundSiteGuard.ShouldBlock(window, title, browserTitle: null, _mode, out string? siteName)) return;
 
         NativeMethods.ShowWindowAsync(hwnd, NativeMethods.SW_MINIMIZE);
         _log?.LogInformation("Guardian minimized a {Site} browser window while the island was down", siteName);
-    }
-
-    /// <summary>Process name without ".exe", or null when the window belongs to this process or cannot be read.</summary>
-    private static string? TryGetProcessName(IntPtr hwnd)
-    {
-        NativeMethods.GetWindowThreadProcessId(hwnd, out uint pid);
-        if (pid == 0 || pid == (uint)Environment.ProcessId) return null;
-
-        try
-        {
-            using var process = System.Diagnostics.Process.GetProcessById((int)pid);
-            return process.ProcessName;
-        }
-        catch (Exception)
-        {
-            return null;
-        }
     }
 
     public void Dispose()
