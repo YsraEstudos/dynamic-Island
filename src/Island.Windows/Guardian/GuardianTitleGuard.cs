@@ -142,8 +142,7 @@ public sealed class GuardianTitleGuard : IDisposable
         if (hwnd == IntPtr.Zero) return;
         string title = NativeMethods.GetWindowTitle(hwnd);
         string? processName = TryGetProcessName(hwnd);
-        string windowClass = NativeMethods.GetWindowClass(hwnd);
-        if (!ForegroundSiteGuard.ShouldBlockWithWindowClass(processName, windowClass, title, _mode, out string? siteName)) return;
+        if (!ForegroundSiteGuard.ShouldBlock(processName, title, _mode, out string? siteName)) return;
 
         NativeMethods.ShowWindowAsync(hwnd, NativeMethods.SW_MINIMIZE);
         _log?.LogInformation("Guardian minimized a {Site} browser window while the island was down", siteName);

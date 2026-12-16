@@ -60,27 +60,13 @@ public static class BlockedSites
         }, IsAdult: true),
     };
 
+    // Only standalone browsers count. Embedded Chromium hosts (msedgewebview2, steamwebhelper, Electron apps such as
+    // VS Code/Discord/OpenCode, and any other app that shares Chrome_WidgetWin_1) are deliberately excluded: a title
+    // that mentions Reddit or YouTube inside them must not minimize the whole app. This is not a network block.
     private static readonly HashSet<string> BrowserProcesses = new(StringComparer.OrdinalIgnoreCase)
     {
         "chrome", "msedge", "firefox", "brave", "opera", "opera_gx", "vivaldi", "arc", "chromium",
         "iexplore", "zen", "librewolf", "waterfox", "thorium",
-        // Embedded browsers (PC-05): WebView2 and Steam's CEF. They are tagged for review, never blocked as a whole:
-        // a title match on a blocked site is still required.
-        "msedgewebview2", "steamwebhelper", "electron",
-    };
-
-    /// <summary>
-    /// Native window classes of browsers, checked in addition to the process name so a portable/renamed browser is still
-    /// recognized (PC-04). Chromium-based browsers, Electron apps and WebView2 share <c>Chrome_WidgetWin_1</c>, which is
-    /// why the match alone never blocks: the window title must still name a blocked site.
-    /// </summary>
-    private static readonly HashSet<string> BrowserWindowClasses = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Chrome_WidgetWin_1",
-        "Chrome_WidgetWin_0",
-        "MozillaWindowClass",
-        "IEFrame",
-        "MozillaUIWindowClass",
     };
 
     public static IReadOnlyList<BlockedSite> Default { get; } = Sites;
@@ -142,19 +128,11 @@ public static class BlockedSites
     }
 
     /// <summary>
-    /// True for a window class used by browsers (Chromium/Electron/WebView2, Gecko, IE). The class survives renaming a
-    /// portable browser's executable, which is the cheap bypass of a process-name allowlist. A class match alone is
-    /// weak (many apps embed Chromium), so callers always require the title to name a blocked site too.
+    /// True only when the process name is a standalone browser. Window classes are not used as a fallback because
+    /// Electron/WebView2 apps share <c>Chrome_WidgetWin_1</c> with Chromium browsers; treating them as browsers would
+    /// minimize unrelated apps whose title happens to mention a blocked site.
     /// </summary>
-    public static bool IsBrowserWindowClass(string? className)
-    {
-        if (string.IsNullOrWhiteSpace(className)) return false;
-        return BrowserWindowClasses.Contains(className.Trim());
-    }
-
-    /// <summary>True when either the process name or the window class identifies a browser window.</summary>
-    public static bool IsBrowserWindow(string? processName, string? windowClass) =>
-        IsBrowserProcess(processName) || IsBrowserWindowClass(windowClass);
+    public static bool IsBrowserWindow(string? processName) => IsBrowserProcess(processName);
 
     private static Regex Pattern(string pattern) =>
         new(pattern, Options, TimeSpan.FromMilliseconds(MatchTimeoutMs));

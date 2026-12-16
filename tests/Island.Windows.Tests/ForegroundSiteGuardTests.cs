@@ -18,6 +18,8 @@ public sealed class ForegroundSiteGuardTests
 
     [Theory]
     [InlineData("notepad", "YouTube notes.txt - Notepad")]   // a blocked name in a non-browser window
+    [InlineData("OpenCode", "reddit - OpenCode")]             // Electron app, not a browser
+    [InlineData("Discord", "r/brasil - Discord")]            // Electron app, not a browser
     [InlineData("chrome", "Gmail - Inbox")]                   // a browser on an allowed site
     [InlineData(null, "Lo-fi - YouTube - Google Chrome")]     // process lookup failed: never block
     [InlineData("chrome", null)]                              // no title to match

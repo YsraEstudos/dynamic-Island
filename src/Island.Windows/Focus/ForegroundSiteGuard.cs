@@ -106,32 +106,15 @@ public sealed class ForegroundSiteGuard : IDisposable
         ShouldBlock(processName, windowTitle, browserTitle, SiteGuardMode.All, out siteName);
 
     /// <summary>
-    /// Same decision with the native window class, so a portable/renamed browser (which the process name allowlist
-    /// misses) is still recognized by <c>Chrome_WidgetWin_1</c>/<c>MozillaWindowClass</c> (PC-04). A class alone never
-    /// blocks: the window title (or accessible client title) must still name a blocked site.
-    /// </summary>
-    public static bool ShouldBlockWithWindowClass(string? processName, string? windowClass, string? windowTitle,
-        SiteGuardMode mode, [NotNullWhen(true)] out string? siteName) =>
-        ShouldBlock(processName, windowClass, windowTitle, browserTitle: null, mode, out siteName);
-
-    /// <summary>
     /// <see cref="SiteGuardMode"/> decides which matched sites block: <see cref="SiteGuardMode.BreakRelease"/>
-    /// leaves the sites released at the end of a break alone.
+    /// leaves the sites released at the end of a break alone. Only standalone browsers are considered; Electron,
+    /// WebView2 and Steam windows are ignored even when their title names a blocked site.
     /// </summary>
     public static bool ShouldBlock(string? processName, string? windowTitle, string? browserTitle, SiteGuardMode mode,
-        [NotNullWhen(true)] out string? siteName) =>
-        ShouldBlock(processName, windowClass: null, windowTitle, browserTitle, mode, out siteName);
-
-    /// <summary>
-    /// The block decision with process name, window class, native title and accessible client title. Only browser
-    /// windows are considered, so a Notepad file titled "YouTube notes" is not blocked, and the title must still name a
-    /// site that <paramref name="mode"/> blocks.
-    /// </summary>
-    public static bool ShouldBlock(string? processName, string? windowClass, string? windowTitle, string? browserTitle,
-        SiteGuardMode mode, [NotNullWhen(true)] out string? siteName)
+        [NotNullWhen(true)] out string? siteName)
     {
         siteName = null;
-        if (mode == SiteGuardMode.Off || !BlockedSites.IsBrowserWindow(processName, windowClass)) return false;
+        if (mode == SiteGuardMode.Off || !BlockedSites.IsBrowserWindow(processName)) return false;
 
         var site = FindBlocked(windowTitle, mode) ?? FindBlocked(browserTitle, mode);
         if (site is null) return false;
@@ -207,21 +190,19 @@ public sealed class ForegroundSiteGuard : IDisposable
 
         string title = NativeMethods.GetWindowTitle(hwnd);
         string? processName = TryGetProcessName(hwnd);
-        string windowClass = NativeMethods.GetWindowClass(hwnd);
-        if (!BlockedSites.IsBrowserWindow(processName, windowClass)) return;
+        if (!BlockedSites.IsBrowserWindow(processName)) return;
 
         if (foregroundChanged) StartForegroundGracePeriod(hwnd);
         if (IsInForegroundGracePeriod(hwnd)) return;
 
-        if (ShouldBlockWithWindowClass(processName, windowClass, title, _mode, out string? siteName)) MinimizeWindow(hwnd, siteName);
+        if (ShouldBlock(processName, title, _mode, out string? siteName)) MinimizeWindow(hwnd, siteName);
         else _browserTitles.Queue(hwnd, SynchronizationContext.Current);
     }
 
     private void OnBrowserTitleRead(IntPtr hwnd, string? browserTitle)
     {
         if (_mode == SiteGuardMode.Off || hwnd != NativeMethods.GetForegroundWindow() || IsInForegroundGracePeriod(hwnd)) return;
-        if (ShouldBlock(TryGetProcessName(hwnd), NativeMethods.GetWindowClass(hwnd), NativeMethods.GetWindowTitle(hwnd),
-                browserTitle, _mode, out string? siteName))
+        if (ShouldBlock(TryGetProcessName(hwnd), NativeMethods.GetWindowTitle(hwnd), browserTitle, _mode, out string? siteName))
             MinimizeWindow(hwnd, siteName);
     }
 

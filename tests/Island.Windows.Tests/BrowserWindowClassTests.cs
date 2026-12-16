@@ -5,77 +5,71 @@ using Island.Windows.Focus;
 namespace Island.Windows.Tests;
 
 /// <summary>
-/// PC-04/PC-05: a portable or renamed browser escapes a process-name allowlist, but its native window class still
-/// identifies a Chromium/Gecko window. These tests guard the class fallback used by the island and by the guardian.
+/// The site guard only minimizes standalone browsers. Electron/WebView2/Steam windows share Chrome_WidgetWin_1
+/// with Chromium browsers, but they are not browsers: a title that mentions Reddit or YouTube must not close them.
 /// </summary>
 public sealed class BrowserWindowClassTests
 {
     [Theory]
-    [InlineData("Chrome_WidgetWin_1", true)]
-    [InlineData("chrome_widgetwin_1", true)] // the class comparison ignores case
-    [InlineData("MozillaWindowClass", true)]
-    [InlineData("IEFrame", true)]
-    [InlineData("Notepad", false)]
-    [InlineData("HwndWrapper[DefaultDomain;;guid]", false)]
+    [InlineData("chrome", true)]
+    [InlineData("MSEDGE.EXE", true)]
+    [InlineData("firefox", true)]
+    [InlineData("brave", true)]
+    [InlineData("opera_gx", true)]
+    [InlineData("vivaldi", true)]
+    [InlineData("meubrowser", false)]       // no longer guessed from the window class
+    [InlineData("msedgewebview2", false)]
+    [InlineData("steamwebhelper", false)]
+    [InlineData("electron", false)]
+    [InlineData("OpenCode", false)]
+    [InlineData("Code", false)]
+    [InlineData("Discord", false)]
+    [InlineData("notepad", false)]
     [InlineData("", false)]
     [InlineData(null, false)]
-    public void Browser_window_classes_are_recognized(string? windowClass, bool expected)
+    public void Only_standalone_browsers_are_recognized(string? processName, bool expected)
     {
-        Assert.Equal(expected, BlockedSites.IsBrowserWindowClass(windowClass));
+        Assert.Equal(expected, BlockedSites.IsBrowserProcess(processName));
+        Assert.Equal(expected, BlockedSites.IsBrowserWindow(processName));
     }
 
     [Fact]
-    public void A_renamed_portable_browser_is_caught_by_its_window_class()
+    public void Electron_webview_and_steam_apps_are_never_blocked_even_when_the_title_mentions_reddit()
     {
-        // "ff.exe" / "meubrowser.exe" are not in the process allowlist; the native class still identifies the browser.
-        Assert.False(BlockedSites.IsBrowserProcess("meubrowser"));
-        Assert.True(BlockedSites.IsBrowserWindow("meubrowser", "MozillaWindowClass"));
-
-        Assert.True(ForegroundSiteGuard.ShouldBlockWithWindowClass("meubrowser", "MozillaWindowClass",
-            "XVideos - Perfil", SiteGuardMode.All, out string? siteName));
-        Assert.Equal("Conteúdo adulto", siteName);
+        foreach (var process in new[] { "OpenCode", "Code", "Discord", "msedgewebview2", "steamwebhelper", "electron", "notepad", "meubrowser" })
+        {
+            Assert.False(ForegroundSiteGuard.ShouldBlock(process, "reddit.com/r/brasil - Reddit", SiteGuardMode.All, out _), process);
+            Assert.False(ForegroundSiteGuard.ShouldBlock(process, "reddit.com/r/brasil - Reddit", "Reddit - Dive into anything", SiteGuardMode.All, out _), process);
+            Assert.False(ForegroundSiteGuard.ShouldBlock(process, "Lo-fi - YouTube", SiteGuardMode.BreakRelease, out _), process);
+        }
     }
 
     [Fact]
-    public void A_class_match_alone_never_blocks_a_harmless_title()
+    public void Browsers_with_blocked_words_in_the_title_are_still_minimized()
     {
-        Assert.False(ForegroundSiteGuard.ShouldBlockWithWindowClass("code", "Chrome_WidgetWin_1",
-            "Program.cs - Visual Studio Code", SiteGuardMode.All, out _));
-        Assert.False(ForegroundSiteGuard.ShouldBlockWithWindowClass("meubrowser", "MozillaWindowClass",
-            "Notas da reunião", SiteGuardMode.All, out _));
+        Assert.True(ForegroundSiteGuard.ShouldBlock("chrome", "r/brasil - Reddit - Google Chrome", SiteGuardMode.All, out string? site));
+        Assert.Equal("Reddit", site);
+
+        Assert.True(ForegroundSiteGuard.ShouldBlock("msedge", "Home / X - Microsoft Edge", SiteGuardMode.All, out site));
+        Assert.Equal("Twitter/X", site);
+
+        Assert.False(ForegroundSiteGuard.ShouldBlock("chrome", "Gmail - Inbox", SiteGuardMode.All, out _));
     }
 
     [Fact]
-    public void Electron_and_webview_windows_are_checked_with_the_same_rules()
+    public void The_break_release_mode_applies_to_browsers()
     {
-        Assert.True(ForegroundSiteGuard.ShouldBlockWithWindowClass("msedgewebview2", "Chrome_WidgetWin_1",
-            "reddit.com/r/brasil - WebView", SiteGuardMode.All, out string? siteName));
-        Assert.Equal("Reddit", siteName);
-
-        Assert.True(ForegroundSiteGuard.ShouldBlockWithWindowClass("steamwebhelper", "Chrome_WidgetWin_1",
-            "YouTube - Steam Overlay", SiteGuardMode.All, out siteName));
-        Assert.Equal("YouTube", siteName);
+        Assert.False(ForegroundSiteGuard.ShouldBlock("chrome", "Instagram", SiteGuardMode.BreakRelease, out _));
+        Assert.True(ForegroundSiteGuard.ShouldBlock("chrome", "Instagram", SiteGuardMode.All, out _));
+        Assert.True(ForegroundSiteGuard.ShouldBlock("firefox", "XVideos", SiteGuardMode.BreakRelease, out _));
     }
 
     [Fact]
-    public void The_break_release_mode_applies_to_class_matched_windows_too()
+    public void The_guard_is_off_when_the_mode_is_off()
     {
-        Assert.False(ForegroundSiteGuard.ShouldBlockWithWindowClass("meubrowser", "MozillaWindowClass",
-            "Instagram", SiteGuardMode.BreakRelease, out _));
-        Assert.True(ForegroundSiteGuard.ShouldBlockWithWindowClass("meubrowser", "MozillaWindowClass",
-            "Instagram", SiteGuardMode.All, out _));
-        Assert.True(ForegroundSiteGuard.ShouldBlockWithWindowClass("meubrowser", "MozillaWindowClass",
-            "XVideos", SiteGuardMode.BreakRelease, out _));
-    }
-
-    [Fact]
-    public void The_class_fallback_is_off_when_the_guard_is_off()
-    {
-        Assert.False(ForegroundSiteGuard.ShouldBlockWithWindowClass("meubrowser", "MozillaWindowClass",
-            "YouTube", SiteGuardMode.Off, out _));
+        Assert.False(ForegroundSiteGuard.ShouldBlock("chrome", "YouTube", SiteGuardMode.Off, out _));
     }
 }
-
 public sealed class SettingsTamperWatchTests : IDisposable
 {
     private readonly string _path = Path.Combine(Path.GetTempPath(), $"settings-watch-{Guid.NewGuid():N}.json");
