@@ -8,6 +8,9 @@ ou USB conectam/desconectam. O aviso mostra um ícone e o nome do dispositivo po
 `noticeSeconds`), depois recolhe. A enumeração inicial é silenciosa e interfaces do mesmo dispositivo são agrupadas
 para evitar avisos repetidos. Bluetooth pareado sem conexão não gera aviso. Como os demais avisos normais, esses
 eventos respeitam pausa, tela cheia, Mini e painéis abertos; a opção de reduzir animações continua sendo respeitada.
+Em tela cheia a ilha se esconde conforme **Settings → Hide in fullscreen**; quando o primeiro plano é um jogo em tela
+cheia ela se esconde sempre, mesmo com essa opção desligada. O Pomodoro não abre mais janela de transição: a mudança
+de fase só mostra um aviso curto e discreto na cápsula.
 O modo `--demo` mostra exemplos desses avisos sem alterar teclado ou dispositivos.
 
 ## Executar
@@ -126,7 +129,7 @@ O botão **···** abre o painel de sessão:
 
 Nos últimos 30 segundos do foco, o widget mostra um realce âmbar e um lembrete para concluir o raciocínio. Com ele recolhido, a ilha mostra um aviso curto, sem som. O aviso aparece uma vez por foco, sem repetir ao pausar e retomar; se o PC voltar da suspensão após o foco já ter terminado, segue direto para o descanso.
 
-A cada transição natural, uma tela de 6 segundos apresenta o descanso ou o retorno ao foco. **Esc** e **Fechar** dispensam a tela; no modo manual, somente **Iniciar** avança o cronômetro. Entradas, trocas de perfil e pulsação respeitam a opção de reduzir animações. Em **Settings → Sons do Pomodoro**, escolha e ouça Sino suave, Piano, Digital ou Café separadamente para foco e descanso. O botão de som do widget continua silenciando os avisos automáticos.
+A cada transição natural, não abre nenhuma janela em tela cheia: a ilha mostra apenas um aviso rápido e discreto na cápsula (por exemplo, "Hora do descanso") e, quando houver som habilitado, toca o som escolhido. No modo manual, somente **Iniciar** no widget avança o cronômetro. Em **Settings → Sons do Pomodoro**, escolha e ouça Sino suave, Piano, Digital ou Café separadamente para foco e descanso. O botão de som do widget continua silenciando os avisos automáticos.
 
 A pílula **Pré** é um preparo para se organizar antes de estudar. Na janela de sessão (**⋯** acima do cronômetro), ajuste de 0 a 15 minutos; 0 desativa o preparo. Ela roda sozinha, fora do plano: ao terminar, a ilha avisa "Hora de estudar" e deixa o foco pronto para o Play.
 
@@ -141,11 +144,11 @@ As tarefas do foco são criadas no widget **Tarefas do foco** (＋), no menu do 
 
 Uma tarefa é **vinculada ao pomodoro atual** (o que está rodando, pausado ou ainda por iniciar) pelo ícone de elo na lista, por um clique no widget ou em **⋯ → Vincular tarefa ao pomodoro**. Só uma tarefa fica vinculada por vez; vincular outra troca a anterior, que continua em aberto. A tarefa vinculada aparece no widget Pomodoro com o rótulo **TAREFA EM ANDAMENTO** e na cápsula recolhida como um pequeno ícone laranja.
 
-Quando um foco termina com uma tarefa vinculada, o pomodoro é contado nela e a tela de transição pergunta **“Você concluiu esta tarefa?”**:
+Quando um foco termina com uma tarefa vinculada, o pomodoro é contado nela e o widget Pomodoro (e o widget Tarefas do foco) pergunta **“Você concluiu esta tarefa?”**:
 - **Concluí** marca a tarefa como feita;
 - **Ainda não** pergunta **“Jogar para o próximo pomodoro?”** — *Sim* mantém a tarefa vinculada (ela volta no próximo foco e conta outro pomodoro), *Não* a deixa em aberto sem vínculo.
 
-**Esc**, **Depois** ou os 25 segundos do aviso fecham a pergunta sem decidir: ela continua no widget Pomodoro (✓ conclui, → joga para o próximo pomodoro) e no widget Tarefas do foco. Focos pulados com **Pular etapa** não contam pomodoro nem perguntam. Os dados ficam em `%LocalAppData%\DynamicIsland\focus-tasks.json` (escrita atômica; arquivo corrompido vai para `.bad`).
+A pergunta continua no widget Pomodoro (✓ conclui, → joga para o próximo pomodoro) e no widget Tarefas do foco até ser respondida. Focos pulados com **Pular etapa** não contam pomodoro nem perguntam. Os dados ficam em `%LocalAppData%\DynamicIsland\focus-tasks.json` (escrita atômica; arquivo corrompido vai para `.bad`).
 
 ## Pomodoro raivoso
 A pílula **Angry** seleciona o modo; **Play** inicia uma sessão cujo plano não pode ser pausado, redefinido ou encurtado. No avanço manual, você inicia cada etapa pelo botão **Iniciar**. Durante o foco e o descanso, janelas de navegador cujo título mostra YouTube, X (Twitter), Instagram, Reddit ou conteúdo adulto (sites e termos pornográficos conhecidos) são minimizadas e aparece um aviso. No descanso, só X e Instagram abrem, e apenas no último minuto de um descanso cronometrado; YouTube, Reddit e conteúdo adulto continuam bloqueados até o fim. No avanço manual, esse minuto conta a partir do **Iniciar**: a espera parada não libera nada.

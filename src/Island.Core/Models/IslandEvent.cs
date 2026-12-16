@@ -32,8 +32,8 @@ public abstract record IslandEvent
     /// <summary>Pointer entered/left the island or the user is dragging a control. While true, temporary states are held open.</summary>
     public sealed record InteractionChanged(bool IsInteracting) : IslandEvent;
 
-    /// <summary>A foreground fullscreen app appeared/disappeared.</summary>
-    public sealed record FullscreenChanged(bool IsFullscreen) : IslandEvent;
+    /// <summary>A foreground fullscreen app appeared/disappeared. <paramref name="IsGame"/>: it is a game window.</summary>
+    public sealed record FullscreenChanged(bool IsFullscreen, bool IsGame = false) : IslandEvent;
 
     /// <summary>User paused the island from the tray.</summary>
     public sealed record PausedChanged(bool IsPaused) : IslandEvent;

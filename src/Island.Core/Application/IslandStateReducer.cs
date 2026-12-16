@@ -15,7 +15,7 @@ public enum TimerAction
 /// Inputs that are not visible in <see cref="IslandState"/> but decide what it may become.
 /// Fullscreen is kept raw (not pre-combined with settings) so a live settings change applies to the next event.
 /// </summary>
-public sealed record ReducerFlags(bool Fullscreen, bool Paused, bool Interacting)
+public sealed record ReducerFlags(bool Fullscreen, bool Paused, bool Interacting, bool GameFullscreen = false)
 {
     public static ReducerFlags None { get; } = new(false, false, false);
 }
@@ -26,7 +26,7 @@ public sealed record ReductionResult(IslandState State, ReducerFlags Flags, Time
 public static class IslandStateReducer
 {
     public static bool IsSuspended(ReducerFlags flags, IslandSettings s) =>
-        flags.Paused || (flags.Fullscreen && s.HideInFullscreen);
+        flags.Paused || (flags.Fullscreen && (s.HideInFullscreen || flags.GameFullscreen));
 
     public static ReductionResult Reduce(IslandState state, ReducerFlags flags, IslandEvent e, IslandSettings s)
     {
@@ -100,7 +100,11 @@ public static class IslandStateReducer
                 break;
 
             case IslandEvent.FullscreenChanged f:
-                flags = flags with { Fullscreen = f.IsFullscreen };
+                flags = flags with
+                {
+                    Fullscreen = f.IsFullscreen,
+                    GameFullscreen = f.IsFullscreen && f.IsGame,
+                };
                 break;
 
             case IslandEvent.PausedChanged p:

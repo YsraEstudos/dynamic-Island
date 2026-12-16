@@ -85,6 +85,18 @@ public sealed class FullscreenDetectorTests
     private const long Popup = 0x80000000;
 
     [Theory]
+    [InlineData("eldenring", true)]
+    [InlineData("Cyberpunk2077", true)]
+    [InlineData(null, true)]          // elevated/unknown process: treat as game so the island stays hidden
+    [InlineData("chrome", false)]
+    [InlineData("msedge", false)]
+    [InlineData("vlc", false)]
+    [InlineData("Code", false)]
+    [InlineData("DynamicIsland", false)]
+    public void IsGameProcess_TreatsEverydayAppsAsNonGames(string? processName, bool expected) =>
+        Assert.Equal(expected, FullscreenDetector.IsGameProcess(processName));
+
+    [Theory]
     // Borderless game or browser fullscreen video still flagged as maximized: fullscreen (this used to be missed).
     [InlineData(Popup | Maximize, true, true)]
     // Borderless window that is not maximized: fullscreen.

@@ -77,6 +77,7 @@ public sealed class IslandCoordinator : IDisposable
         var media = _media.Current;
         var volume = _volume.Current;
         var fullscreen = _display.IsFullscreenAppActive;
+        var gameFullscreen = fullscreen && _display.IsGameFullscreenActive;
 
         bool drain;
         lock (_gate)
@@ -84,7 +85,7 @@ public sealed class IslandCoordinator : IDisposable
             if (_disposed) return;
             // Seed the track key so an already-playing track does not count as a change.
             _lastTrackKey = media?.TrackKey;
-            _flags = _flags with { Fullscreen = fullscreen };
+            _flags = _flags with { Fullscreen = fullscreen, GameFullscreen = gameFullscreen };
             var seeded = _state with
             {
                 // A pill left minimized last session stays minimized.
@@ -172,7 +173,8 @@ public sealed class IslandCoordinator : IDisposable
         bool drain;
         lock (_gate)
         {
-            drain = ApplyLocked(new IslandEvent.FullscreenChanged(isFullscreen), settings);
+            drain = ApplyLocked(new IslandEvent.FullscreenChanged(isFullscreen,
+                isFullscreen && _display.IsGameFullscreenActive), settings);
         }
 
         if (drain) Drain();

@@ -164,95 +164,12 @@ public sealed class FocusTasksUiTests
         });
     }
 
-    [Fact]
-    public void The_review_overlay_asks_and_records_the_answer()
-    {
-        WpfStaTestHost.Run(_ =>
-        {
-            using var rig = new Rig();
-            FocusTask task = rig.Board.Add("Terminar os slides", 2);
-            rig.Link.Assign(task.Id);
-            rig.Timer.StartPlan(4);
-            rig.FinishFocus();
-            FocusTaskReview review = rig.Link.PendingReview!;
-            var transition = new PomodoroTransition(PomodoroPhase.Focus, PomodoroPhase.Break, review.Cycle, review.TotalCycles,
-                false, true, TimeSpan.FromMinutes(5));
-
-            Window window = CreateReviewWindow(transition, review,
-                answer => { if (answer == TaskReviewAnswer.Completed) rig.Link.MarkReviewCompleted(); });
-            WpfStaTestHost.KeepOffscreen(window);
-            try
-            {
-                window.Show();
-                Pump();
-
-                Assert.Equal(Visibility.Visible, ((FrameworkElement)window.FindName("ReviewSurface")).Visibility);
-                Assert.Equal(Visibility.Collapsed, ((FrameworkElement)window.FindName("Surface")).Visibility);
-                Assert.Equal("Terminar os slides", ((TextBlock)window.FindName("ReviewTaskTitle")).Text);
-                Assert.StartsWith("POMODORO 1 DE 4", ((TextBlock)window.FindName("ReviewEyebrow")).Text);
-                Render(window, "focus-task-review.png");
-
-                ((Button)window.FindName("DoneButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Assert.True(rig.Board.Find(task.Id)!.IsCompleted);
-                Assert.False(window.IsVisible);
-            }
-            finally { window.Close(); }
-        });
-    }
-
-    [Fact]
-    public void The_review_overlay_offers_the_next_pomodoro_after_a_no()
-    {
-        WpfStaTestHost.Run(_ =>
-        {
-            using var rig = new Rig();
-            FocusTask task = rig.Board.Add("Estudar álgebra", 3);
-            rig.Link.Assign(task.Id);
-            rig.Timer.StartPlan(3);
-            rig.FinishFocus();
-            FocusTaskReview review = rig.Link.PendingReview!;
-            var transition = new PomodoroTransition(PomodoroPhase.Focus, PomodoroPhase.Break, review.Cycle, review.TotalCycles,
-                false, true, TimeSpan.FromMinutes(5));
-
-            TaskReviewAnswer? answer = null;
-            Window window = CreateReviewWindow(transition, review, value =>
-            {
-                answer = value;
-                if (value == TaskReviewAnswer.KeepForNext) rig.Link.KeepForNextPomodoro();
-            });
-            WpfStaTestHost.KeepOffscreen(window);
-            try
-            {
-                window.Show();
-                Pump();
-
-                ((Button)window.FindName("NotDoneButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Assert.Equal(Visibility.Collapsed, ((FrameworkElement)window.FindName("ReviewChoices")).Visibility);
-                Assert.Equal(Visibility.Visible, ((FrameworkElement)window.FindName("CarryPanel")).Visibility);
-                Pump();
-                Render(window, "focus-task-review-carry.png");
-
-                ((Button)window.FindName("CarryButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Assert.Equal(TaskReviewAnswer.KeepForNext, answer);
-                Assert.False(window.IsVisible);
-                Assert.Equal(task.Id, rig.Board.ActiveTaskId);
-                Assert.Null(rig.Link.PendingReview);
-            }
-            finally { window.Close(); }
-        });
-    }
 
     private static Window CreateTasksWindow(Rig rig)
     {
         Type type = typeof(Island.App.App).Assembly.GetType("Island.App.Shell.FocusTasksWindow")!;
         return (Window)Activator.CreateInstance(type, BindingFlags.Instance | BindingFlags.NonPublic, null,
             new object[] { new FocusTaskLinkActions(rig.Board, rig.Link), false }, null)!;
-    }
-
-    private static Window CreateReviewWindow(PomodoroTransition transition, FocusTaskReview review, Action<TaskReviewAnswer> answer)
-    {
-        Type type = typeof(Island.App.App).Assembly.GetType("Island.App.Shell.PomodoroTransitionWindow")!;
-        return (Window)Activator.CreateInstance(type, transition, false, string.Empty, null, review, answer)!;
     }
 
     private static Window ShowWidget(FrameworkElement widget, double width = 340, double height = 200)

@@ -91,6 +91,10 @@ public class ReducerTests
         Assert.True(IslandStateReducer.IsSuspended(new ReducerFlags(true, false, false), Settings));
         Assert.False(IslandStateReducer.IsSuspended(new ReducerFlags(true, false, false),
             Settings with { HideInFullscreen = false }));
+        // A fullscreen game always hides the island, even with the HideInFullscreen preference off.
+        Assert.True(IslandStateReducer.IsSuspended(new ReducerFlags(true, false, false, GameFullscreen: true),
+            Settings with { HideInFullscreen = false }));
+        Assert.False(IslandStateReducer.IsSuspended(new ReducerFlags(false, false, false, GameFullscreen: true), Settings));
     }
 
     [Fact]

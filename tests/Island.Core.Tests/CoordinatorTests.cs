@@ -490,6 +490,36 @@ public class CoordinatorTests
     }
 
     [Fact]
+    public void Fullscreen_game_suspends_even_when_HideInFullscreen_is_off()
+    {
+        using var h = new CoordinatorHarness { Settings = new IslandSettings { HideInFullscreen = false } };
+        h.Start();
+
+        h.Display.SetFullscreen(true, isGame: true);
+        Assert.True(h.State.Suspended);
+        Assert.True(h.Display.IsGameFullscreenActive);
+
+        // While a game is fullscreen, notices/data stay hidden and the mode stays Compact.
+        h.Volume.SetLevel(10);
+        Assert.Equal(IslandMode.Compact, h.Mode);
+
+        h.Display.SetFullscreen(false);
+        Assert.False(h.State.Suspended);
+        Assert.False(h.Display.IsGameFullscreenActive);
+        h.Volume.SetLevel(11);
+        Assert.Equal(IslandMode.Volume, h.Mode);
+    }
+
+    [Fact]
+    public void Start_while_a_fullscreen_game_is_active_seeds_suspended_state()
+    {
+        using var h = new CoordinatorHarness { Settings = new IslandSettings { HideInFullscreen = false } };
+        h.Display.SetFullscreen(true, isGame: true);
+        h.Start();
+        Assert.True(h.State.Suspended);
+    }
+
+    [Fact]
     public void Paused_suspends_and_combines_with_fullscreen()
     {
         using var h = new CoordinatorHarness();

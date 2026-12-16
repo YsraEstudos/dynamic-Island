@@ -232,34 +232,24 @@ public sealed class PomodoroSessionPanelTests
         });
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void Return_screen_shows_goal_and_only_Start_advances_the_waiting_phase(bool clickStart)
+    [Fact]
+    public void Waiting_phase_is_advanced_by_the_timer_start_not_by_a_transition_window()
     {
         WpfStaTestHost.Run(_ =>
         {
             using var rig = new Rig();
             rig.Settings = rig.Settings with { PomodoroGoal = "Revisar matemática", PomodoroFocusMinutes = 1, PomodoroBreakMinutes = 1, PomodoroAutoAdvance = false };
-            PomodoroTransition? boundary = null;
-            rig.Timer.Transitioned += t => boundary = t;
-            rig.Timer.StartPlan(2); rig.Scheduler.Advance(TimeSpan.FromMinutes(1));
-            rig.Timer.Start(); rig.Scheduler.Advance(TimeSpan.FromMinutes(1));
+            rig.Timer.StartPlan(2);
+            rig.Scheduler.Advance(TimeSpan.FromMinutes(1));
+            rig.Timer.Start();
+            rig.Scheduler.Advance(TimeSpan.FromMinutes(1));
             Assert.Equal(PomodoroPhase.Focus, rig.Timer.Phase);
-            var window = WpfStaTestHost.KeepOffscreen(new PomodoroTransitionWindow(boundary!, true, rig.Timer.SessionGoal, rig.Timer.Start));
-            try
-            {
-                window.Show(); Drain();
-                Assert.Equal("Revisar matemática", ((TextBlock)window.FindName("SessionGoalText")).Text);
-                Assert.True(((Button)window.FindName("StartNextButton")).IsVisible);
-                Capture(window, "return-manual");
-                if (clickStart) ((Button)window.FindName("StartNextButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                else window.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!, 0, Key.Escape)
-                    { RoutedEvent = Keyboard.PreviewKeyDownEvent });
-                Assert.Equal(clickStart, rig.Timer.IsRunning);
-                Assert.False(window.IsVisible);
-            }
-            finally { window.Close(); }
+            Assert.False(rig.Timer.IsRunning);
+            // There is no fullscreen transition window any more: the island notice is the only cue and the next
+            // phase waits for Iniciar on the widget.
+            Assert.Null(typeof(Island.App.App).Assembly.GetType("Island.App.Shell.PomodoroTransitionWindow"));
+            rig.Timer.Start();
+            Assert.True(rig.Timer.IsRunning);
         });
     }
 

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using Island.Core.Abstractions;
+using Island.Core.GameNotes;
 using Island.Windows.Interop;
 using Microsoft.Extensions.Logging;
 
@@ -39,6 +40,7 @@ public sealed class FullscreenDetector : IDisplayService
     private bool _started;
     private bool _disposed;
     private volatile bool _isFullscreen;
+    private volatile bool _isGameFullscreen;
     // Last process name lookup. Location events repeat for the same window while it moves, and reading a process
     // name is far costlier than the rest of the check. Cleared on every foreground change.
     private uint _cachedPid;
@@ -58,6 +60,12 @@ public sealed class FullscreenDetector : IDisplayService
     public event EventHandler<bool>? FullscreenChanged;
 
     public bool IsFullscreenAppActive => _isFullscreen;
+
+    /// <summary>
+    /// True when the foreground fullscreen window belongs to a game process (anything fullscreen that is not a
+    /// browser, editor, shell or everyday app). Games always hide the island, even with HideInFullscreen off.
+    /// </summary>
+    public bool IsGameFullscreenActive => _isGameFullscreen;
 
     /// <summary>Installs the foreground hook and the per-process location hook. Idempotent.</summary>
     public void Start()
@@ -98,9 +106,10 @@ public sealed class FullscreenDetector : IDisplayService
         if (_disposed) return _isFullscreen;
 
         bool fullscreen;
+        bool isGame = false;
         try
         {
-            fullscreen = IsForegroundFullscreen();
+            (fullscreen, isGame) = EvaluateForeground();
         }
         catch (Exception ex)
         {
@@ -112,34 +121,46 @@ public sealed class FullscreenDetector : IDisplayService
         lock (_gate)
         {
             // Disposed while the check ran: keep the state, but raise nothing.
-            changed = !_disposed && fullscreen != _isFullscreen;
+            changed = !_disposed && (fullscreen != _isFullscreen || isGame != _isGameFullscreen);
             _isFullscreen = fullscreen;
+            _isGameFullscreen = isGame;
         }
 
         if (changed) RaiseFullscreenChanged(fullscreen);
         return fullscreen;
     }
 
-    private bool IsForegroundFullscreen()
+    private (bool Fullscreen, bool IsGame) EvaluateForeground()
     {
         IntPtr hwnd = NativeMethods.GetForegroundWindow();
-        if (hwnd == IntPtr.Zero) return false;
+        if (hwnd == IntPtr.Zero) return (false, false);
 
         NativeMethods.GetWindowThreadProcessId(hwnd, out uint pid);
-        if (pid == 0 || pid == (uint)Environment.ProcessId) return false;   // our own overlay/settings windows
+        if (pid == 0 || pid == (uint)Environment.ProcessId) return (false, false);   // our own overlay/settings windows
 
-        if (IsShellWindow(hwnd)) return false;
-        if (NativeMethods.IsIconic(hwnd)) return false;
+        if (IsShellWindow(hwnd)) return (false, false);
+        if (NativeMethods.IsIconic(hwnd)) return (false, false);
 
+        bool fullscreen;
         // Listed games count even in windowed mode, so this runs before the geometry test.
-        if (IsListedGameForeground(pid)) return true;
-
+        if (IsListedGameForeground(pid)) fullscreen = true;
         // The shell reports D3D/exclusive fullscreen even when the window rect does not cover the monitor.
-        if (IsFullscreenNotificationState()) return true;
+        else if (IsFullscreenNotificationState()) fullscreen = true;
+        else
+        {
+            long style = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_STYLE).ToInt64();
+            fullscreen = IsFullscreenGeometry(style, WindowInspection.CoversMonitor(hwnd));
+        }
 
-        long style = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_STYLE).ToInt64();
-        return IsFullscreenGeometry(style, WindowInspection.CoversMonitor(hwnd));
+        return (fullscreen, fullscreen && IsGameProcess(GetProcessName(pid)));
     }
+
+    /// <summary>
+    /// A fullscreen window is a game unless its process is a known everyday app (browser, editor, player, shell).
+    /// An unknown name (e.g. an elevated game) counts as a game so the island does not cover it.
+    /// </summary>
+    internal static bool IsGameProcess(string? processName) =>
+        processName is null || !GameDetectionRules.IsIgnored(processName);
 
     /// <summary>
     /// A window covering its whole monitor is fullscreen, except an ordinary or custom-titlebar maximized window

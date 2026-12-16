@@ -46,7 +46,6 @@ public partial class App : System.Windows.Application
     private IslandWindow? _window;
     private ClipboardCaptureQueue? _clipboardCaptureQueue;
     private EventHandler<ClipboardItem>? _clipboardItemCaptured;
-    private PomodoroTransitionWindow? _pomodoroTransitionWindow;
     private SettingsWindow? _settingsWindow;
     private TrayIconService? _tray;
     private SysGuardHost? _sysGuard;
@@ -400,88 +399,21 @@ public partial class App : System.Windows.Application
             }
         }
 
-        // Pomodoro -> toast (and sound when enabled), clipboard capture -> history, global hotkey -> clipboard panel.
-        // The task link is resolved first so that its transition handler (which raises the task review) runs before the
-        // handler below reads the pending review.
+        // Pomodoro -> quick island notice (and sound when enabled), clipboard capture -> history, global hotkey ->
+        // clipboard panel. There is no fullscreen transition window: phase changes only raise the capsule notice
+        // below; in manual mode the next phase waits for Iniciar on the island widget.
         var pomodoro = sp.GetRequiredService<PomodoroTimer>();
         var focusTasks = sp.GetRequiredService<PomodoroTaskLink>();
         focusTasks.TaskAssigned += task => coordinator.Post(new IslandEvent.NoticeRaised(
             new Notice("Tarefa vinculada", task.Title, "check")));
         focusTasks.TaskCompleted += task => coordinator.Post(new IslandEvent.NoticeRaised(
             new Notice("Tarefa concluída", task.Title, "check")));
-        // The interlude window is big and topmost: over a fullscreen game or video it is in the way. While something
-        // is fullscreen it is held back and shown when fullscreen ends, if it still asks something (start the next
-        // phase, or review the task); an interlude that only announced an automatic change is dropped.
-        PomodoroTransition? heldInterlude = null;
-        PomodoroTransition? shownInterlude = null;
-        bool FullscreenBlocksInterlude() => display.IsFullscreenAppActive && holder.Current.HideInFullscreen;
-        bool StillRelevant(PomodoroTransition t) =>
-            focusTasks.PendingReview is not null
-            || (!t.AutoStarted && pomodoro.IsAwaitingNextPhase && pomodoro.Phase == t.Next);
-        void ShowInterlude(PomodoroTransition t)
-        {
-            _pomodoroTransitionWindow?.Close();
-            FocusTaskReview? review = focusTasks.PendingReview;
-            // A finished plan normally has no interlude; a review still has to be asked.
-            if (review is null && t.PlanFinished) return;
-            if (_window is not { IsLoaded: true }) return;
-            if (FullscreenBlocksInterlude())
-            {
-                heldInterlude = t;
-                return;
-            }
-            var interlude = new PomodoroTransitionWindow(t, holder.Current.ReduceAnimations, pomodoro.SessionGoal,
-                t.AutoStarted ? null : () =>
-                {
-                    if (pomodoro.IsAwaitingNextPhase && pomodoro.Phase == t.Next) pomodoro.Start();
-                },
-                review,
-                answer =>
-                {
-                    switch (answer)
-                    {
-                        case TaskReviewAnswer.Completed: focusTasks.MarkReviewCompleted(); break;
-                        case TaskReviewAnswer.KeepForNext: focusTasks.KeepForNextPomodoro(); break;
-                        case TaskReviewAnswer.Release: focusTasks.ReleaseReview(); break;
-                    }
-                });
-            _pomodoroTransitionWindow = interlude;
-            shownInterlude = t;
-            interlude.Closed += (_, _) =>
-            {
-                if (!ReferenceEquals(_pomodoroTransitionWindow, interlude)) return;
-                _pomodoroTransitionWindow = null;
-                shownInterlude = null;
-            };
-            interlude.ShowOnIslandMonitor(_window);
-        }
         pomodoro.Transitioned += t =>
         {
             coordinator.Post(new IslandEvent.NoticeRaised(PomodoroNotices.For(t)));
             if (PomodoroSoundSelection.For(t, holder.Current) is { } sound)
                 sp.GetRequiredService<PomodoroSoundPlayer>().Play(sound);
-            Dispatcher.BeginInvoke(() =>
-            {
-                heldInterlude = null;
-                ShowInterlude(t);
-            });
         };
-        display.FullscreenChanged += (_, fullscreen) => Dispatcher.BeginInvoke(() =>
-        {
-            if (fullscreen && holder.Current.HideInFullscreen)
-            {
-                // A game or video went fullscreen over an open interlude: put it away until fullscreen ends.
-                if (_pomodoroTransitionWindow is { } open && shownInterlude is { } t)
-                {
-                    heldInterlude = t;
-                    open.Close();
-                }
-                return;
-            }
-            if (fullscreen || heldInterlude is not { } held) return;
-            heldInterlude = null;
-            if (StillRelevant(held)) ShowInterlude(held);
-        });
         pomodoro.BreakApproaching += () => Dispatcher.BeginInvoke(() =>
         {
             if (!pomodoro.IsPreparingForBreak) return;
@@ -1036,7 +968,6 @@ public partial class App : System.Windows.Application
         _tray?.Dispose();
         _quickNotesWindowManager?.CloseForShutdown();
         _settingsWindow?.CloseForShutdown();
-        _pomodoroTransitionWindow?.Close();
         _window?.Close();
         _services?.Dispose();
         _guard?.Dispose();

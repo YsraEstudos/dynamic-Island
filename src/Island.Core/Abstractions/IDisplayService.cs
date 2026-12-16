@@ -7,5 +7,11 @@ public interface IDisplayService : IDisposable
 
     bool IsFullscreenAppActive { get; }
 
+    /// <summary>
+    /// True when the foreground fullscreen app is a game (not a browser, editor, shell or other everyday app).
+    /// Games hide the island even when <c>HideInFullscreen</c> is off.
+    /// </summary>
+    bool IsGameFullscreenActive { get; }
+
     void Start();
 }
