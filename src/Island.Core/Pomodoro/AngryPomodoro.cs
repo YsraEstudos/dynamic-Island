@@ -99,10 +99,12 @@ public sealed class AngryPomodoro : IDisposable
         => EngageCore(cycles, sessionName: null, scheduled: false, focusMinutes, breakMinutes);
 
     /// <summary>Starts an Angry plan owned by the weekly schedule so its time block can end it automatically.</summary>
-    public void EngageScheduled(int cycles, string? sessionName, int? focusMinutes = null, int? breakMinutes = null)
-        => EngageCore(cycles, sessionName, scheduled: true, focusMinutes, breakMinutes);
+    public void EngageScheduled(int cycles, string? sessionName, int? focusMinutes = null, int? breakMinutes = null,
+        PomodoroPhase initialPhase = PomodoroPhase.Focus, TimeSpan? initialRemaining = null)
+        => EngageCore(cycles, sessionName, scheduled: true, focusMinutes, breakMinutes, initialPhase, initialRemaining);
 
-    private void EngageCore(int cycles, string? sessionName, bool scheduled, int? focusMinutes, int? breakMinutes)
+    private void EngageCore(int cycles, string? sessionName, bool scheduled, int? focusMinutes, int? breakMinutes,
+        PomodoroPhase initialPhase = PomodoroPhase.Focus, TimeSpan? initialRemaining = null)
     {
         lock (_gate)
         {
@@ -112,7 +114,8 @@ public sealed class AngryPomodoro : IDisposable
         if (!_timer.PlanActive)
         {
             if (_timer.Phase != PomodoroPhase.Focus) _timer.SetPhase(PomodoroPhase.Focus);
-            if (!_timer.IsRunning && _timer.Remaining == _timer.PhaseDuration) _timer.StartPlan(cycles, sessionName, focusMinutes, breakMinutes);
+            if (!_timer.IsRunning && _timer.Remaining == _timer.PhaseDuration)
+                _timer.StartPlan(cycles, sessionName, focusMinutes, breakMinutes, initialPhase, initialRemaining);
             else if (!_timer.IsRunning) _timer.Start();
         }
         else if (!_timer.IsRunning)

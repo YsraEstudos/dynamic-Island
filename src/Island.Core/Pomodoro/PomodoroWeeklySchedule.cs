@@ -327,9 +327,44 @@ public sealed class PomodoroWeeklySchedule : IDisposable
         StartManagedSession(active);
     }
 
+    /// <summary>
+    /// Aligns a start/restart inside a weekly block to the block's exact clock grid (<paramref name="block"/>.<c>Start</c>
+    /// + k × (focus + break)). Starting late (e.g. 15:02 in a 15:00 block of 25/5) trims only the current phase so the
+    /// break still ends cleanly at 15:30 and every subsequent cycle stays on the exact clock boundary.
+    /// </summary>
+    public static (int Cycles, PomodoroPhase Phase, TimeSpan Remaining) AlignToBlock(
+        PomodoroWeeklyBlock block, TimeOnly now, int totalSlots)
+    {
+        if (totalSlots < 1 || now >= block.End) return (0, PomodoroPhase.Focus, TimeSpan.Zero);
+
+        TimeSpan focus = TimeSpan.FromMinutes(ClampMinutes(block.FocusMinutes));
+        TimeSpan brk = TimeSpan.FromMinutes(ClampMinutes(block.BreakMinutes));
+        TimeSpan pair = focus + brk;
+
+        TimeSpan elapsed = now - block.Start;
+        if (elapsed <= TimeSpan.Zero) return (totalSlots, PomodoroPhase.Focus, focus);
+
+        int slotIndex = (int)(elapsed.Ticks / pair.Ticks);
+        if (slotIndex >= totalSlots) return (0, PomodoroPhase.Focus, TimeSpan.Zero);
+
+        int remainingCycles = totalSlots - slotIndex;
+        TimeSpan offsetInSlot = TimeSpan.FromTicks(elapsed.Ticks % pair.Ticks);
+
+        // Right on the boundary (tolerance < 1 s): start a full fresh focus.
+        if (offsetInSlot < TimeSpan.FromSeconds(1))
+            return (remainingCycles, PomodoroPhase.Focus, focus);
+
+        if (offsetInSlot < focus)
+            return (remainingCycles, PomodoroPhase.Focus, focus - offsetInSlot);
+
+        return (remainingCycles, PomodoroPhase.Break, pair - offsetInSlot);
+    }
+
     private void StartManagedSession(PomodoroWeeklyBlock block)
     {
         int cycles;
+        PomodoroPhase initialPhase;
+        TimeSpan initialRemaining;
         lock (_gate)
         {
             if (_disposed || _active?.Id != block.Id || !_enabled || _resumePromptPending
@@ -338,8 +373,8 @@ public sealed class PomodoroWeeklySchedule : IDisposable
             TimeOnly time = TimeOnly.FromDateTime(now);
             if (block.Day != now.DayOfWeek || time < block.Start || time >= block.End) return;
 
-            // Only the pairs that still fit before the block ends, so the plan never runs past the block.
-            cycles = _timer.CyclesForWindow(block.End - time, block.FocusMinutes, block.BreakMinutes);
+            int totalSlots = _timer.CyclesForWindow(block.End - block.Start, block.FocusMinutes, block.BreakMinutes);
+            (cycles, initialPhase, initialRemaining) = AlignToBlock(block, time, totalSlots);
             if (cycles < 1) return;
         }
         // Like a one-off scheduled start, a weekly block never takes ownership from an existing Angry session. The one
@@ -355,9 +390,9 @@ public sealed class PomodoroWeeklySchedule : IDisposable
         if (_timer.Phase != PomodoroPhase.Focus) _timer.SetPhase(PomodoroPhase.Focus);
         lock (_gate) _ownsSession = true;
         if (block.Mode == ScheduledStartMode.Angry)
-            _angry.EngageScheduled(cycles, block.Name, block.FocusMinutes, block.BreakMinutes);
+            _angry.EngageScheduled(cycles, block.Name, block.FocusMinutes, block.BreakMinutes, initialPhase, initialRemaining);
         else
-            _timer.StartPlan(cycles, block.Name, block.FocusMinutes, block.BreakMinutes);
+            _timer.StartPlan(cycles, block.Name, block.FocusMinutes, block.BreakMinutes, initialPhase, initialRemaining);
     }
 
     private void StopManagedSession()

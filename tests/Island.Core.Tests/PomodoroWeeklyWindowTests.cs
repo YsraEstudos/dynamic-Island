@@ -164,4 +164,48 @@ public class PomodoroWeeklyWindowTests
         Assert.False(rig.Schedule.Update(start.Id, rig.Now.AddMinutes(-1), rig.Now.AddMinutes(10), ScheduledStartMode.Focus, 25, 5));
         Assert.Equal(start.Id, rig.Schedule.Starts.Single().Id);
     }
+
+    [Fact]
+    public void AlignToBlock_keeps_weekly_cycles_aligned_to_the_clock_grid()
+    {
+        var block = new PomodoroWeeklyBlock(Guid.NewGuid(), Day, At(15, 0), At(16, 0), ScheduledStartMode.Focus, "Tarde", 25, 5);
+
+        // On time at 15:00 -> full 25 min focus, 2 cycles
+        var onTime = PomodoroWeeklySchedule.AlignToBlock(block, At(15, 0), totalSlots: 2);
+        Assert.Equal((2, PomodoroPhase.Focus, TimeSpan.FromMinutes(25)), onTime);
+
+        // Late mid-focus at 15:02 -> 23 min focus so break still ends cleanly at 15:30
+        var midFocus = PomodoroWeeklySchedule.AlignToBlock(block, At(15, 2), totalSlots: 2);
+        Assert.Equal((2, PomodoroPhase.Focus, TimeSpan.FromMinutes(23)), midFocus);
+
+        // Mid-break at 15:27 -> 3 min break so next focus starts cleanly at 15:30
+        var midBreak = PomodoroWeeklySchedule.AlignToBlock(block, At(15, 27), totalSlots: 2);
+        Assert.Equal((2, PomodoroPhase.Break, TimeSpan.FromMinutes(3)), midBreak);
+
+        // Second slot at 15:30 -> 1 cycle left, full 25 min focus
+        var secondSlot = PomodoroWeeklySchedule.AlignToBlock(block, At(15, 30), totalSlots: 2);
+        Assert.Equal((1, PomodoroPhase.Focus, TimeSpan.FromMinutes(25)), secondSlot);
+
+        // Past the last full slot -> nothing left to start
+        var trailing = PomodoroWeeklySchedule.AlignToBlock(block, At(16, 0), totalSlots: 2);
+        Assert.Equal(0, trailing.Cycles);
+    }
+
+    [Fact]
+    public void StartPlan_supports_aligned_mid_break_entry()
+    {
+        using var rig = new Rig();
+        rig.Timer.StartPlan(2, "Tarde", 25, 5, PomodoroPhase.Break, TimeSpan.FromMinutes(3));
+
+        Assert.True(rig.Timer.PlanActive);
+        Assert.Equal(PomodoroPhase.Break, rig.Timer.Phase);
+        Assert.Equal(TimeSpan.FromMinutes(3), rig.Timer.Remaining);
+        Assert.Equal(2, rig.Timer.TotalCycles);
+
+        rig.Advance(TimeSpan.FromMinutes(3));
+
+        Assert.Equal(PomodoroPhase.Focus, rig.Timer.Phase);
+        Assert.Equal(2, rig.Timer.Cycle);
+        Assert.Equal(TimeSpan.FromMinutes(25), rig.Timer.Remaining);
+    }
 }

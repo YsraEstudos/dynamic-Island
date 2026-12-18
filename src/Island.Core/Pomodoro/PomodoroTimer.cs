@@ -229,7 +229,8 @@ public sealed class PomodoroTimer : IDisposable
     /// come from the settings, and later changes to the settings do not touch a plan already running.
     /// A fresh focus starts counting at once; later phases follow the captured auto/manual preference. No-op while controls are locked.
     /// </summary>
-    public void StartPlan(int cycles, string? sessionName = null, int? focusMinutes = null, int? breakMinutes = null)
+    public void StartPlan(int cycles, string? sessionName = null, int? focusMinutes = null, int? breakMinutes = null,
+        PomodoroPhase initialPhase = PomodoroPhase.Focus, TimeSpan? initialRemaining = null)
     {
         var settings = _settings();
         lock (_gate)
@@ -240,11 +241,13 @@ public sealed class PomodoroTimer : IDisposable
             _planBreakDuration = breakMinutes is { } brk ? PhaseMinutes(brk) : BreakDuration(settings);
             _longBreakEvery = settings.PomodoroLongBreakEnabled ? Math.Clamp(settings.PomodoroLongBreakEvery, 1, MaxCycles) : 0;
             _longBreakDuration = PhaseMinutes(settings.PomodoroLongBreakMinutes);
-            _phase = PomodoroPhase.Focus;
-            _phaseDuration = _planFocusDuration;
-            _remainingAtStart = _phaseDuration;
+            _phase = initialPhase == PomodoroPhase.Break ? PomodoroPhase.Break : PomodoroPhase.Focus;
             _planTotal = Math.Clamp(cycles, MinCycles, MaxCycles);
             _planCycle = 1;
+            _phaseDuration = _phase == PomodoroPhase.Break ? BreakForCycleLocked(_planCycle) : _planFocusDuration;
+            _remainingAtStart = initialRemaining is { } rem && rem > TimeSpan.Zero && rem < _phaseDuration
+                ? rem
+                : _phaseDuration;
             _autoAdvance = settings.PomodoroAutoAdvance;
             _sessionGoal = PomodoroProfiles.CleanText(sessionName ?? settings.PomodoroGoal, 160);
             _awaitingNextPhase = false;
