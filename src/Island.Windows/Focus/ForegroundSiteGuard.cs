@@ -44,6 +44,7 @@ public sealed class ForegroundSiteGuard : IDisposable
     private IntPtr _foregroundHook;
     private IntPtr _nameChangeHook;
     private volatile SiteGuardMode _mode;
+    private Func<string, bool>? _allowSite;
     private bool _disposed;
 
     public ForegroundSiteGuard(ILogger<ForegroundSiteGuard>? logger = null)
@@ -52,6 +53,12 @@ public sealed class ForegroundSiteGuard : IDisposable
         _browserTitles = new BrowserTitleReader(NativeMethods.GetBrowserClientTitle, OnBrowserTitleRead, logger);
         _winEventProc = OnWinEvent;
     }
+
+    /// <summary>
+    /// Optional runtime allow-list predicate (e.g. allows "Twitter/X" while the Mental wallet has remaining seconds).
+    /// Never bypasses adult content blocking.
+    /// </summary>
+    public void SetAllowSitePredicate(Func<string, bool>? allowSite) => _allowSite = allowSite;
 
     /// <summary>Raised after a blocked window was minimized, on the thread that owns the hooks (the UI thread).</summary>
     public event Action<string>? SiteBlocked;
@@ -309,6 +316,13 @@ public sealed class ForegroundSiteGuard : IDisposable
     {
         // The browser can switch windows while accessibility is being read. Do not minimize a background window.
         if (_mode == SiteGuardMode.Off || hwnd != NativeMethods.GetForegroundWindow()) return;
+
+        // Allow explicitly permitted non-adult sites (e.g. Twitter/X while Mental wallet has balance).
+        if (!string.Equals(siteName, "Conteúdo adulto", StringComparison.OrdinalIgnoreCase)
+            && _allowSite?.Invoke(siteName) == true)
+        {
+            return;
+        }
 
         NativeMethods.ShowWindowAsync(hwnd, NativeMethods.SW_MINIMIZE);
         _logger?.LogInformation("Minimized a {Site} browser window during angry mode.", siteName);

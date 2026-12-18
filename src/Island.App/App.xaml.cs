@@ -370,6 +370,10 @@ public partial class App : System.Windows.Application
                     "timer")));
 
             mentalEnforcer.Start();
+            // Let Twitter/X stay open during Angry Pomodoro while the Mental wallet still has seconds remaining.
+            siteGuard.SetAllowSitePredicate(siteName =>
+                string.Equals(siteName, "Twitter/X", StringComparison.OrdinalIgnoreCase)
+                && mentalTracker.SecondsRemaining > 0);
         }
 
         // The blocking extension must be enabled in every Edge/Chrome profile: otherwise sound off + inverted colors.
