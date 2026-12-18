@@ -106,6 +106,8 @@ public partial class IslandWindow : System.Windows.Window
         _menu.Bind(vm);
         _menu.SettingsRequested += () => OpenSettingsRequested?.Invoke();
         _menu.TasksRequested += () => OpenTasksRequested?.Invoke();
+        _menu.OpenMentalSiteRequested += () => OpenMentalSiteRequested?.Invoke();
+        _menu.StopMentalSiteRequested += () => StopMentalSiteRequested?.Invoke();
         _menu.QuitRequested += () => QuitRequested?.Invoke();
         _menu.ResetPositionRequested += OnResetPositionRequested;
         _menu.InstallUpdateRequested += () => InstallUpdateRequested?.Invoke();
@@ -176,6 +178,14 @@ public partial class IslandWindow : System.Windows.Window
 
     /// <summary>"Tarefas do foco" was chosen from the island context menu.</summary>
     public event Action? OpenTasksRequested;
+
+    /// <summary>"Abrir Rotina Blindada (HTTPS)" was chosen from the island context menu.</summary>
+    public event Action? OpenMentalSiteRequested;
+
+    /// <summary>"Encerrar site Rotina Blindada" was chosen from the island context menu.</summary>
+    public event Action? StopMentalSiteRequested;
+
+    public void SetMentalSiteRunning(bool running) => _menu.SetMentalSiteRunning(running);
 
     /// <summary>"Quit" was chosen from the island context menu.</summary>
     public event Action? QuitRequested;

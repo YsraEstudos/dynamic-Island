@@ -221,7 +221,9 @@
     function blockedScreen(reason) {
         var msg = reason === 'account'
             ? 'Esta conta está bloqueada no X.'
-            : 'Conteúdo adulto bloqueado.';
+            : reason === 'no-balance'
+                ? 'Sem saldo de Twitter disponível no Rotina Blindada.'
+                : 'Conteúdo adulto bloqueado.';
         return '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Bloqueado</title></head>' +
             '<body style="margin:0;background:#000;color:#fff;font-family:system-ui,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;text-align:center">' +
             '<div><h1 style="font-size:28px;margin:0 0 8px">Bloqueado</h1><p style="opacity:.75;margin:0">' + msg + '</p></div></body></html>';
@@ -363,11 +365,43 @@
         }, 150);
     }
 
+    function checkXBalance() {
+        if (closed) return;
+        if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.sendMessage) return;
+        try {
+            chrome.runtime.sendMessage({ type: 'check-x-access' }, function (res) {
+                if (chrome.runtime.lastError || !res) return;
+                if (res.allowed === false) closeNow('no-balance', false);
+            });
+        } catch (e) { }
+    }
+
+    function syncRotinaBridge() {
+        var bridgeEl = document.getElementById('rotina-twitter-dml');
+        if (!bridgeEl) return;
+        if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.sendMessage) return;
+        var rawSec = parseInt(bridgeEl.getAttribute('data-twitter-seconds') || '0', 10);
+        var secondsRemaining = isNaN(rawSec) ? 0 : Math.max(0, rawSec);
+        try {
+            chrome.runtime.sendMessage({ type: 'rotina-dom-state', secondsRemaining: secondsRemaining }, function (res) {
+                if (chrome.runtime.lastError || !res) return;
+                if (res.consumeDelta && res.consumeDelta > 0) {
+                    window.dispatchEvent(new CustomEvent('rotina-twitter-consume', {
+                        detail: { seconds: res.consumeDelta }
+                    }));
+                }
+            });
+        } catch (e) { }
+    }
+
     function checkX() {
         if (closed) return;
         if (isAdultUrl(window.location.href)) { closeNow('adult', true); return; }
         checkTitle();
         if (closed || !isXHost(window.location.hostname)) return;
+
+        checkXBalance();
+        if (closed) return;
 
         var handle = extractLoggedHandle(document);
         if (handle === normalizeHandle(BLOCKED_HANDLE)) {
@@ -394,7 +428,7 @@
         window.addEventListener('popstate', checkUrl);
 
         if (window.location.hostname && isXHost(window.location.hostname)) {
-            // 1x/segundo só no X: procura a conta logada na barra lateral e re-checa link/título nas trocas de rota.
+            // 1x/segundo só no X: valida saldo de minutos, procura a conta logada e re-checa link/título.
             xTimer = setInterval(checkX, 1000);
             checkX();
         }
@@ -403,6 +437,10 @@
             watchTitle();
             checkTitle();
             if (isXHost(window.location.hostname)) checkX();
+            if (document.getElementById('rotina-twitter-dml')) {
+                syncRotinaBridge();
+                setInterval(syncRotinaBridge, 2000);
+            }
         }
 
         if (document.readyState === 'loading') {

@@ -10,6 +10,7 @@ internal static partial class NativeMethods
     public const uint EVENT_OBJECT_NAMECHANGE = 0x800C;
     public const int OBJID_CLIENT = -4;
     public const int SW_MINIMIZE = 6;
+    public const uint WM_CLOSE = 0x0010;
 
     [return: MarshalAs(UnmanagedType.Bool)]
     public delegate bool EnumWindowCallback(IntPtr hwnd, IntPtr parameter);

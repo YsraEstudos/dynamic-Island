@@ -117,6 +117,34 @@
         </MenuItem.Icon>
     </MenuItem>
 
+    <MenuItem x:Name="MentalSiteMenuItem" Header="Abrir Rotina Blindada (HTTPS)">
+        <MenuItem.Icon>
+            <Viewbox Width="18" Height="18">
+                <Canvas Width="24" Height="24">
+                    <Path Data="M12,3 L4,7 V12 C4,17 7.5,20.5 12,22 C16.5,20.5 20,17 20,12 V7 Z"
+                          Stroke="#34D399"
+                          StrokeThickness="1.8"
+                          StrokeLineJoin="Round"
+                          StrokeStartLineCap="Round"
+                          StrokeEndLineCap="Round" />
+                </Canvas>
+            </Viewbox>
+        </MenuItem.Icon>
+    </MenuItem>
+
+    <MenuItem x:Name="StopMentalSiteMenuItem" Header="Encerrar site Rotina Blindada" Visibility="Collapsed">
+        <MenuItem.Icon>
+            <Viewbox Width="18" Height="18">
+                <Canvas Width="24" Height="24">
+                    <Path Data="M7,7 H17 V17 H7 Z"
+                          Stroke="#F87171"
+                          StrokeThickness="1.8"
+                          StrokeLineJoin="Round" />
+                </Canvas>
+            </Viewbox>
+        </MenuItem.Icon>
+    </MenuItem>
+
     <MenuItem x:Name="MinimizeItem" Header="Minimize">
         <MenuItem.Icon>
             <Viewbox Width="18" Height="18">

@@ -52,14 +52,13 @@ public sealed partial class SysGuardHost : IDisposable
     /// <summary>Wires the merged tray so protection status can be pushed into it.</summary>
     public void AttachTray(TrayIconService tray) => _tray = tray;
 
-    /// <summary>Startup path (real runs only): protection install check, then the Connect agent.</summary>
-    public async Task StartAsync()
+    /// <summary>Startup path (real runs only): starts only the Connect agent (SysGuard blocking was retired in favor of Mental/Dynamic Island).</summary>
+    public Task StartAsync()
     {
-        if (!_enabled || _disposed) return;
+        if (!_enabled || _disposed) return Task.CompletedTask;
         InitLog();
-        await EnsureProtectionInstalledAsync();
-        if (_disposed) return;
         StartConnectAgent();
+        return Task.CompletedTask;
     }
 
     private void InitLog()
@@ -535,12 +534,12 @@ public sealed partial class SysGuardHost : IDisposable
         }
 
         string statusText = !available
-            ? "Proteção do SysGuard: serviço indisponível"
+            ? "SysGuard: desativado (bloqueio agora via Mental/Dynamic Island)"
             : prot
                 ? degraded
-                    ? "Proteção do SysGuard: ativa (parcial)"
-                    : vpn ? "Proteção do SysGuard: ativa — VPN ativa (DNS pode escapar)" : "Proteção do SysGuard: ativa"
-                : "Proteção do SysGuard: desativada";
+                    ? "Proteção legada do SysGuard: ativa (parcial)"
+                    : vpn ? "Proteção legada do SysGuard: ativa — VPN ativa" : "Proteção legada do SysGuard: ativa (use Desinstalar)"
+                : "SysGuard: bloqueio desativado (Mental/Dynamic Island)";
         string toggleText = prot ? "Desativar proteção do SysGuard..." : "Ativar proteção do SysGuard";
         _tray?.SetProtectionStatus(statusText);
         _tray?.SetProtectionActions(toggleText, available, degraded: degraded);

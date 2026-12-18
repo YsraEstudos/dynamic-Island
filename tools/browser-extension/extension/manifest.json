@@ -1,10 +1,14 @@
 {
   "manifest_version": 3,
   "name": "Dynamic Island Guard",
-  "version": "2.0.0",
-  "description": "Bloqueio pessoal: troca de conta no X e bloqueio de conteúdo adulto.",
+  "version": "3.0.0",
+  "description": "Bloqueio pessoal: controle de tempo no X/Twitter sincronizado com Rotina Blindada e Dynamic Island, troca de conta e conteúdo adulto.",
   "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
-  "permissions": ["declarativeNetRequest"],
+  "permissions": ["declarativeNetRequest", "tabs", "storage"],
+  "host_permissions": ["https://127.0.0.1/*", "http://127.0.0.1/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
   "declarative_net_request": {
     "rule_resources": [{ "id": "adult", "enabled": true, "path": "rules.json" }]
   },

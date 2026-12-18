@@ -24,7 +24,6 @@ internal static class ServiceHost
     private static readonly ServiceMainDelegate ServiceMainCallback = ServiceMain;
     private static readonly HandlerExDelegate HandlerCallback = Handler;
     private static IntPtr _statusHandle;
-    private static GuardEngine? _engine;
 
     /// <summary>Entrada do modo <c>--service</c>. Devolve o código de erro do SCM ou 0.</summary>
     public static int Run()
@@ -78,40 +77,29 @@ internal static class ServiceHost
                 return;
             }
 
-            _engine = new GuardEngine(SystemState.CreateDefault(), AppInfo.ConfigPath);
-            if (!_engine.Start())
+            // SysGuard blocking has been retired in favor of Dynamic Island + Rotina Blindada ("Mental" tab).
+            // Release any leftover hosts/DNS/policy locks instead of re-applying blocking.
+            var legacyState = SystemState.CreateDefault();
+            try
             {
-                ReportStatus(ServiceStopped, 0);
-                return;
+                legacyState.RemoveProtectionDetailed(TimeSpan.FromSeconds(15));
+                Log.Info("SysGuard: bloqueio desativado (migrado para Dynamic Island/Mental); travas legadas removidas.");
+            }
+            catch (Exception ex)
+            {
+                Log.Error("SysGuard: falha ao remover travas legadas.", ex);
             }
 
             ReportStatus(ServiceRunning, ServiceAcceptStop | ServiceAcceptShutdown);
 
-            // Vigia mútuo: se o serviço gêmeo parar (inclusive por sc stop), o principal o reinicia.
-            _ = Task.Run(() => ServiceWatchdog.RunLoop(
-                AppInfo.WatchdogServiceName, WatchdogCheckInterval, StopRequested, new ProcessCommandRunner()));
-
             StopRequested.WaitOne();
 
             ReportStatus(ServiceStopPending, acceptedControls: 0);
-            _engine.Stop();
-            _engine.Dispose();
-            _engine = null;
             ReportStatus(ServiceStopped, 0);
         }
         catch (Exception ex)
         {
             Log.Error("ServiceMain falhou.", ex);
-            try
-            {
-                _engine?.Stop();
-                _engine?.Dispose();
-            }
-            catch
-            {
-                // Melhor esforço ao encerrar com erro.
-            }
-
             if (_statusHandle != IntPtr.Zero) ReportStatus(ServiceStopped, 0);
         }
     }

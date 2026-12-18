@@ -23,12 +23,14 @@ using Island.Windows.Pomodoro;
 using Island.Core.Configuration;
 using Island.Core.Fakes;
 using Island.Core.GameNotes;
+using Island.Core.Mental;
 using Island.Core.Models;
 using Island.Core.Notes;
 using Island.Core.Performance;
 using Island.Windows.Configuration;
 using Island.Windows.Display;
 using Island.Windows.Guardian;
+using Island.Windows.Mental;
 using Island.Windows.Phone;
 using Island.Windows.Shell;
 using Microsoft.Extensions.DependencyInjection;
@@ -240,11 +242,44 @@ public partial class App : System.Windows.Application
             new Notice("Configurações não foram salvas", "A mudança vale até fechar a ilha; tente de novo.", "timer", Urgent: true)));
         _quickNotesHotkey.SetEnabled(holder.Current.QuickNotesHotkeyEnabled);
         _window.OpenSettingsRequested += () => OpenSettings(holder, applier, monitors);
+        // Mental bridge (Rotina Blindada): on-demand HTTPS server (does NOT start at launch).
+        var mentalBridge = sp.GetRequiredService<MentalBridgeServer>();
+        void OpenMentalSite()
+        {
+            if (demo)
+            {
+                coordinator.Post(new IslandEvent.NoticeRaised(
+                    new Notice("Rotina Blindada", "Indisponível no modo demo", "timer")));
+                return;
+            }
+            if (mentalBridge.Start())
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo { FileName = mentalBridge.BaseUrl, UseShellExecute = true });
+                }
+                catch (Exception ex)
+                {
+                    Log.Warning(ex, "Could not open Rotina Blindada URL {Url}", mentalBridge.BaseUrl);
+                    coordinator.Post(new IslandEvent.NoticeRaised(
+                        new Notice("Rotina Blindada", "Não foi possível abrir o navegador.", "timer")));
+                }
+            }
+            else
+            {
+                coordinator.Post(new IslandEvent.NoticeRaised(
+                    new Notice("Rotina Blindada", "Não foi possível iniciar o servidor HTTPS local.", "timer")));
+            }
+        }
+        void StopMentalSite() => mentalBridge.Stop();
+
         _window.OpenTasksRequested += () =>
         {
             PomodoroTaskLink tasks = sp.GetRequiredService<PomodoroTaskLink>();
             FocusTasksWindow.ShowFor(tasks.Board, tasks, holder.Current.ReduceAnimations, _window);
         };
+        _window.OpenMentalSiteRequested += OpenMentalSite;
+        _window.StopMentalSiteRequested += StopMentalSite;
         _window.QuitRequested += RequestQuit;
         _window.InstallUpdateRequested += () => _ = InstallUpdateAsync(updates, coordinator, angryResume);
         _window.CheckUpdateRequested += () => _ = CheckUpdatesFromMenuAsync(updates, coordinator);
@@ -307,6 +342,35 @@ public partial class App : System.Windows.Application
         sp.GetRequiredService<AngryDesktopLock>().SetTargetDesktop(AngryDesktopLock.ParseDesktopId(holder.Current.PomodoroAngryDesktopId));
         siteGuard.SiteBlocked += site => coordinator.Post(new IslandEvent.NoticeRaised(
             new Notice($"{BlockedSites.DisplayName(site)} bloqueado", "Pomodoro raivoso ativo", "timer")));
+
+        // Event-driven WM_CLOSE enforcer (zero idle polling, zero SysGuard blocking).
+        mentalBridge.RunningChanged += running => Dispatcher.BeginInvoke(() =>
+        {
+            _window?.SetMentalSiteRunning(running);
+            _tray?.SetMentalSiteRunning(running);
+        });
+
+        if (!demo)
+        {
+            var mentalTracker = sp.GetRequiredService<MentalTracker>();
+            var mentalEnforcer = sp.GetRequiredService<MentalWindowEnforcer>();
+
+            mentalTracker.DebtCreated += debt => coordinator.Post(new IslandEvent.NoticeRaised(
+                new Notice(
+                    debt.Reason == MentalRules.ReasonOuviSupremo
+                        ? "Cérebro supremo registrado"
+                        : "Desespero expirado",
+                    $"R$ {debt.AmountBrl:0} pendentes para {debt.Recipient}",
+                    "timer")));
+
+            mentalEnforcer.WindowClosed += label => coordinator.Post(new IslandEvent.NoticeRaised(
+                new Notice(
+                    $"{label} fechado",
+                    label == "Twitter/X" ? "Sem saldo disponível no Rotina Blindada" : "Conteúdo bloqueado pelo Dynamic Island",
+                    "timer")));
+
+            mentalEnforcer.Start();
+        }
 
         // The blocking extension must be enabled in every Edge/Chrome profile: otherwise sound off + inverted colors.
         if (!demo)
@@ -493,7 +557,9 @@ public partial class App : System.Windows.Application
             uninstallProtection: () => _sysGuard?.UninstallProtection(),
             repairProtection: () => _sysGuard?.RepairProtection(),
             protectionMenuOpening: () => _sysGuard?.RefreshProtectionStatus(),
-            restartAsAdmin: RestartAsAdministrator);
+            restartAsAdmin: RestartAsAdministrator,
+            openMentalSite: OpenMentalSite,
+            stopMentalSite: StopMentalSite);
         _sysGuard.AttachTray(_tray);
         _ = _sysGuard.StartAsync();
 

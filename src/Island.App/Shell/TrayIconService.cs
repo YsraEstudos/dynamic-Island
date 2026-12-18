@@ -23,6 +23,7 @@ public sealed class TrayIconService : IDisposable
     private readonly WinForms.NotifyIcon _notifyIcon;
     private readonly WinForms.ContextMenuStrip _menu;
     private readonly WinForms.ToolStripMenuItem _pauseItem;
+    private readonly WinForms.ToolStripMenuItem _stopMentalSiteItem;
     private readonly WinForms.ToolStripMenuItem _protectionStatusItem;
     private readonly WinForms.ToolStripMenuItem _toggleProtectionItem;
     private readonly WinForms.ToolStripMenuItem _changePasswordItem;
@@ -38,7 +39,8 @@ public sealed class TrayIconService : IDisposable
         Action? openConnectDevices = null, Action? openConnectPreview = null, Action? openConnectDoctor = null,
         Action? toggleProtection = null, Action? changePassword = null, Action? uninstallProtection = null,
         Action? repairProtection = null, Action? protectionMenuOpening = null,
-        Action? restartAsAdmin = null)
+        Action? restartAsAdmin = null,
+        Action? openMentalSite = null, Action? stopMentalSite = null)
     {
         _openSettings = openSettings ?? throw new ArgumentNullException(nameof(openSettings));
         _resetPosition = resetPosition ?? throw new ArgumentNullException(nameof(resetPosition));
@@ -80,7 +82,15 @@ public sealed class TrayIconService : IDisposable
         var doctorItem = new WinForms.ToolStripMenuItem("Diagnóstico do Connect...");
         doctorItem.Click += (_, _) => openConnectDoctor?.Invoke();
 
+        var openMentalSiteItem = new WinForms.ToolStripMenuItem("Abrir Rotina Blindada (HTTPS)");
+        openMentalSiteItem.Click += (_, _) => openMentalSite?.Invoke();
+        _stopMentalSiteItem = new WinForms.ToolStripMenuItem("Encerrar site Rotina Blindada") { Visible = false };
+        _stopMentalSiteItem.Click += (_, _) => stopMentalSite?.Invoke();
+
         _menu = new WinForms.ContextMenuStrip();
+        _menu.Items.Add(openMentalSiteItem);
+        _menu.Items.Add(_stopMentalSiteItem);
+        _menu.Items.Add(new WinForms.ToolStripSeparator());
         _menu.Items.Add(settingsItem);
         _menu.Items.Add(resetItem);
         _menu.Items.Add(_pauseItem);
@@ -134,6 +144,13 @@ public sealed class TrayIconService : IDisposable
 
         _notifyIcon.Visible = false;
         _notifyIcon.Visible = true;
+    }
+
+    /// <summary>Shows or hides the manual stop action for the on-demand Rotina Blindada HTTPS server.</summary>
+    public void SetMentalSiteRunning(bool running)
+    {
+        if (_disposed) return;
+        _stopMentalSiteItem.Visible = running;
     }
 
     /// <summary>Updates the check mark without invoking the pause callback.</summary>

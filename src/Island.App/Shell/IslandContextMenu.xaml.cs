@@ -22,6 +22,12 @@ public partial class IslandContextMenu : System.Windows.Controls.ContextMenu
     /// <summary>"Tarefas do foco" was chosen.</summary>
     public event Action? TasksRequested;
 
+    /// <summary>"Abrir Rotina Blindada (HTTPS)" was chosen.</summary>
+    public event Action? OpenMentalSiteRequested;
+
+    /// <summary>"Encerrar site Rotina Blindada" was chosen.</summary>
+    public event Action? StopMentalSiteRequested;
+
     /// <summary>"Quit" was chosen.</summary>
     public event Action? QuitRequested;
 
@@ -41,12 +47,18 @@ public partial class IslandContextMenu : System.Windows.Controls.ContextMenu
         ClipboardMenuItem.Command = vm.OpenClipboardCommand;
         MinimizeItem.Command = vm.MinimizeCommand;
         TasksMenuItem.Click += (_, _) => TasksRequested?.Invoke();
+        MentalSiteMenuItem.Click += (_, _) => OpenMentalSiteRequested?.Invoke();
+        StopMentalSiteMenuItem.Click += (_, _) => StopMentalSiteRequested?.Invoke();
         ResetPositionItem.Click += (_, _) => ResetPositionRequested?.Invoke();
         CheckUpdateItem.Click += (_, _) => CheckUpdateRequested?.Invoke();
         UpdateItem.Click += (_, _) => InstallUpdateRequested?.Invoke();
         SettingsItem.Click += (_, _) => SettingsRequested?.Invoke();
         QuitItem.Click += (_, _) => QuitRequested?.Invoke();
     }
+
+    /// <summary>Shows the stop action only while the on-demand HTTPS server is active.</summary>
+    public void SetMentalSiteRunning(bool running) =>
+        StopMentalSiteMenuItem.Visibility = running ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
 
     /// <summary>"Open Clipboard" is hidden when the clipboard feature is disabled in settings.</summary>
     public void SetClipboardAvailable(bool available) =>

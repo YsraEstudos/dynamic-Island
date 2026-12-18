@@ -7,6 +7,7 @@ using Island.Core.Budgets;
 using Island.Core.GameNotes;
 using Island.Core.Idle;
 using Island.Core.Capture;
+using Island.Core.Mental;
 using Island.Core.Notes;
 using Island.Core.Performance;
 using Island.Core.Pomodoro;
@@ -32,6 +33,7 @@ using Island.Windows.Devices;
 using Island.Windows.Focus;
 using Island.Windows.Input;
 using Island.Windows.Media;
+using Island.Windows.Mental;
 using Island.Windows.Performance;
 using Island.Windows.Phone;
 using Island.Windows.Progress;
@@ -234,6 +236,23 @@ public static class ServiceRegistration
         s.AddSingleton(sp => new Island.Windows.Pomodoro.AngryLiveStateStore(
             log: sp.GetService<ILogger<Island.Windows.Pomodoro.AngryLiveStateStore>>()));
         s.AddSingleton(sp => new ForegroundSiteGuard(sp.GetService<ILogger<ForegroundSiteGuard>>()));
+        // Mental bridge (Rotina Blindada): replaces SysGuard network/hosts blocking with loopback HTTP API,
+        // live Twitter time tracking and WM_CLOSE window enforcement.
+        s.AddSingleton(sp => new MentalStateStore(log: sp.GetService<ILogger<MentalStateStore>>()));
+        s.AddSingleton(sp =>
+        {
+            var store = sp.GetRequiredService<MentalStateStore>();
+            var tracker = new MentalTracker(demo ? null : store.Load());
+            if (!demo) tracker.Changed += store.Save;
+            return tracker;
+        });
+        s.AddSingleton(sp => new MentalBridgeServer(
+            sp.GetRequiredService<MentalTracker>(),
+            log: sp.GetService<ILogger<MentalBridgeServer>>()));
+        s.AddSingleton(sp => new MentalWindowEnforcer(
+            sp.GetRequiredService<MentalTracker>(),
+            sp.GetRequiredService<IIslandScheduler>(),
+            sp.GetService<ILogger<MentalWindowEnforcer>>()));
         // Blocking-extension watchdog: reads every Edge/Chrome profile and mutes + inverts colors while the extension
         // is disabled or missing in any of them. Constructing it reads nothing; App starts it (never in demo), and demo
         // gets an inspector that sees no profiles, no file repair and no persisted state.
