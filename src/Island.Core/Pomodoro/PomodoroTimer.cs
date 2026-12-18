@@ -282,6 +282,34 @@ public sealed class PomodoroTimer : IDisposable
         RaiseChanged();
     }
 
+    /// <summary>
+    /// Re-aligns an already-running plan to a clock boundary (used by <see cref="PomodoroWeeklySchedule"/> when
+    /// resuming or reconciling a scheduled session that drifted off its grid). Preserves the Angry lock and session goal.
+    /// </summary>
+    public void RealignPlan(int remainingCycles, PomodoroPhase phase, TimeSpan remaining)
+    {
+        lock (_gate)
+        {
+            if (_disposed || _planTotal == 0) return;
+            _phase = phase == PomodoroPhase.Break ? PomodoroPhase.Break : PomodoroPhase.Focus;
+            _planTotal = Math.Clamp(remainingCycles, MinCycles, MaxCycles);
+            _planCycle = 1;
+            _phaseDuration = _phase == PomodoroPhase.Break ? BreakForCycleLocked(_planCycle) : _planFocusDuration;
+            _remainingAtStart = remaining > TimeSpan.Zero && remaining < _phaseDuration
+                ? remaining
+                : _phaseDuration;
+            _awaitingNextPhase = false;
+            _prepareNotified = false;
+            if (_running)
+            {
+                _startedAt = _clock();
+                ArmLocked(DelayFor(_remainingAtStart));
+            }
+        }
+
+        RaiseChanged();
+    }
+
     /// <summary>The timer's state at this instant, for <see cref="Restore"/> after a restart.</summary>
     public PomodoroTimerState Capture()
     {

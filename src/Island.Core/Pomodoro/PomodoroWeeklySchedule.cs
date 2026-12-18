@@ -378,11 +378,19 @@ public sealed class PomodoroWeeklySchedule : IDisposable
             if (cycles < 1) return;
         }
         // Like a one-off scheduled start, a weekly block never takes ownership from an existing Angry session. The one
-        // exception is a session this routine started before a restart: it keeps ownership, so the block's end still stops it.
+        // exception is a session this routine started before a restart: it keeps ownership and re-aligns if it drifted
+        // off the block's clock grid (e.g. restored from angry-live.json after a restart or update).
         if (_angry.IsSessionActive)
         {
             bool scheduled = _angry.IsScheduledSession;
             lock (_gate) _ownsSession = scheduled;
+            if (scheduled)
+            {
+                bool drifted = _timer.Phase != initialPhase
+                    || (_timer.Remaining - initialRemaining).Duration() > TimeSpan.FromSeconds(2);
+                if (drifted)
+                    _timer.RealignPlan(cycles, initialPhase, initialRemaining);
+            }
             return;
         }
 

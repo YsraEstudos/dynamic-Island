@@ -208,4 +208,21 @@ public class PomodoroWeeklyWindowTests
         Assert.Equal(2, rig.Timer.Cycle);
         Assert.Equal(TimeSpan.FromMinutes(25), rig.Timer.Remaining);
     }
+
+    [Fact]
+    public void RealignPlan_snaps_drifted_running_plan_without_losing_lock()
+    {
+        using var rig = new Rig();
+        rig.Timer.StartPlan(4, "Trabalho", 20, 10);
+        rig.Timer.ControlsLocked = true;
+
+        // Simulate a 3-minute drift: snap back to 15:50 (14 min left in Focus, 2 cycles left)
+        rig.Timer.RealignPlan(2, PomodoroPhase.Focus, TimeSpan.FromMinutes(14));
+
+        Assert.True(rig.Timer.ControlsLocked);
+        Assert.True(rig.Timer.PlanActive);
+        Assert.Equal(PomodoroPhase.Focus, rig.Timer.Phase);
+        Assert.Equal(TimeSpan.FromMinutes(14), rig.Timer.Remaining);
+        Assert.Equal(2, rig.Timer.TotalCycles);
+    }
 }
