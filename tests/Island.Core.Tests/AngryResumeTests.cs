@@ -123,7 +123,8 @@ public class AngryResumeTests
         after.Weekly.RefreshNow();
 
         Assert.True(after.Angry.IsScheduledSession);
-        Assert.Equal(TimeSpan.FromSeconds(40), after.Timer.Remaining);
+        // The block started at 10:00:00 and it is now 10:00:23, so the resumed session realigns to the grid (37 s left).
+        Assert.Equal(TimeSpan.FromSeconds(37), after.Timer.Remaining);
     }
 
     [Fact]
