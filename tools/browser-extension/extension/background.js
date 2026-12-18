@@ -167,7 +167,8 @@
                 stopTracking();
                 return;
             }
-            if (state.hasKnownBalance && state.secondsRemaining <= 0) {
+            var bridgeFresh = state.lastBridgeOkMs > 0 && (Date.now() - state.lastBridgeOkMs) <= 5000;
+            if (bridgeFresh && state.hasKnownBalance && state.secondsRemaining <= 0) {
                 stopTracking();
                 closeTabSafe(tab.id);
                 return;
@@ -191,7 +192,8 @@
             state.lastActiveXMs += elapsedSec * 1000;
 
             return consumeSeconds(elapsedSec).then(function () {
-                if (state.hasKnownBalance && state.secondsRemaining <= 0) {
+                var bridgeFresh = state.lastBridgeOkMs > 0 && (Date.now() - state.lastBridgeOkMs) <= 5000;
+                if (bridgeFresh && state.hasKnownBalance && state.secondsRemaining <= 0) {
                     stopTracking();
                     closeAllXTabs();
                 }
@@ -231,14 +233,15 @@
                     : Promise.resolve(true);
                 return p;
             }).then(function () {
-                if (state.hasKnownBalance && state.secondsRemaining <= 0) {
+                var bridgeFresh = state.lastBridgeOkMs > 0 && (Date.now() - state.lastBridgeOkMs) <= 5000;
+                if (bridgeFresh && state.hasKnownBalance && state.secondsRemaining <= 0) {
                     if (sender && sender.tab && sender.tab.id) closeTabSafe(sender.tab.id);
                     stopTracking();
                     sendResponse({ allowed: false, secondsRemaining: 0 });
                 } else {
                     startTracking();
                     sendResponse({
-                        allowed: !state.hasKnownBalance || state.secondsRemaining > 0,
+                        allowed: true,
                         secondsRemaining: state.secondsRemaining,
                         hasKnownBalance: state.hasKnownBalance
                     });
