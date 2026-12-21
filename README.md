@@ -25,13 +25,13 @@ Configurações: ícone da bandeja → Settings. Arquivo: `%LocalAppData%\Dynami
 ## Instalar e atualizar (auto-update)
 O app se atualiza sozinho pelas Releases do GitHub (`YsraEstudos/dynamic-Island`). Não há MSIX, certificado nem senha: cada Release tem um único arquivo `DynamicIsland-X.Y.Z-win-x64.zip` com o app compilado.
 
-**Instalar (uma vez):** instale o .NET 10 Desktop Runtime, baixe o `.zip` da última Release em https://github.com/YsraEstudos/dynamic-Island/releases, extraia em `%LocalAppData%\Programs\DynamicIsland` (uma pasta onde o seu usuário pode gravar; não use Program Files) e abra `DynamicIsland.exe`. Opcional: um atalho no menu Iniciar e a chave "Start with Windows" em Settings.
+**Instalar (uma vez):** instale o .NET 10 Desktop Runtime, baixe o `.zip` da última Release em https://github.com/YsraEstudos/dynamic-Island/releases, extraia em `%LocalAppData%\Programs\DynamicIsland` (uma pasta onde o seu usuário pode gravar; não use Program Files) e abra `DynamicIsland.exe`. O atalho **Dynamic Island** no menu Iniciar (com o ícone do app) é criado e mantido pelo próprio app ao abrir pela pasta de instalação. Em Settings, a chave "Start with Windows" inicia junto com o Windows.
 
 **Como o app se atualiza:**
 1. Ao iniciar (30 s depois) e a cada 6 h, ele consulta `https://api.github.com/repos/YsraEstudos/dynamic-Island/releases/latest`.
 2. Se a tag (ex.: `v0.4.2`) for maior que a versão em execução e a Release tiver um asset `.zip`, o clique direito da ilha mostra **Install update (vX.Y.Z)**. **Check for updates** (no menu e em Settings → UPDATES) consulta na hora.
 3. Install baixa o zip para `%LocalAppData%\DynamicIsland\updates` (só de HTTPS em github.com ou githubusercontent.com), descompacta e fecha o app. Um PowerShell oculto espera o app sair, copia os arquivos sobre a pasta de instalação e abre o app de novo. O resultado fica em `%LocalAppData%\DynamicIsland\logs\update-install.log`; as sobras do download são apagadas na próxima abertura.
-4. Com o Pomodoro raivoso travado, Install pede a frase de desbloqueio, como o Quit.
+4. Com o Pomodoro raivoso travado, Install pede a frase de desbloqueio.
 O repositório pode ser trocado pela chave `updateRepository` do `settings.json`. A versão em execução vem de `<Version>` em `Directory.Build.props`.
 
 **Publicar uma versão nova** (uma linha; quem usa o Claude Code só pede "publique uma versão nova", ver `CLAUDE.md`):
@@ -80,7 +80,7 @@ Ver `docs/architecture.md`.
 
 ## Estante (shelf)
 Clique na ilha para abrir. Widgets: Now Playing, Pomodoro, Calendar, Notas, Orçamento IA, File Tray, Tarefas do foco e os widgets para jogo (Captura, Desempenho, Mixer, Notas do Jogo; veja "Widgets para jogo"). Clique direito: Customize Shelf, Open Clipboard
-(atalho global Ctrl+Alt+V), Tarefas do foco, Check for updates / Install update (este só aparece quando há uma Release mais nova com `.zip` no GitHub), Open Settings, Quit. Histórico do clipboard fica só na memória (itens de gerenciadores de senha são ignorados).
+(atalho global Ctrl+Alt+V), Tarefas do foco, Check for updates / Install update (este só aparece quando há uma Release mais nova com `.zip` no GitHub), Open Settings. A ilha não é fechável: não há Quit no menu nem na bandeja, e tentativas de fechar a janela (Alt+F4, `WM_CLOSE` ou `Close()`) são ignoradas. Só o Install update, o reinício elevado e o desligamento/saída do Windows a encerram; o Gerenciador de Tarefas ainda pode finalizar o processo à força. Histórico do clipboard fica só na memória (itens de gerenciadores de senha são ignorados).
 Não implementado: conversão de arquivos. O clima existe no modo ocioso (veja "Modo ocioso").
 
 ## Widgets para jogo
@@ -152,7 +152,7 @@ A pergunta continua no widget Pomodoro (✓ conclui, → joga para o próximo po
 
 ## Pomodoro raivoso
 A pílula **Angry** seleciona o modo; **Play** inicia uma sessão cujo plano não pode ser pausado, redefinido ou encurtado. No avanço manual, você inicia cada etapa pelo botão **Iniciar**. Durante o foco e o descanso, janelas de navegador cujo título mostra YouTube, X (Twitter), Instagram, Reddit ou conteúdo adulto (sites e termos pornográficos conhecidos) são minimizadas e aparece um aviso. No descanso, só X e Instagram abrem, e apenas no último minuto de um descanso cronometrado; YouTube, Reddit e conteúdo adulto continuam bloqueados até o fim. No avanço manual, esse minuto conta a partir do **Iniciar**: a espera parada não libera nada.
-A frase longa em português, que não pode ser colada, só encerra a sessão durante um foco travado. No descanso, não é possível desativar o Angry; se o diálogo de saída estava aberto, ele fecha no início da pausa. Quit aguarda o fim do plano, a menos que a frase seja digitada durante um foco.
+A frase longa em português, que não pode ser colada, só encerra a sessão durante um foco travado. No descanso, não é possível desativar o Angry; se o diálogo de desbloqueio estava aberto, ele fecha no início da pausa. A sessão termina pelo fim do plano ou pela frase digitada durante um foco travado; como a ilha não pode ser fechada pelo usuário, não há saída pelo menu que a contorne.
 
 ### Bloqueio do celular
 Com **Block phone during Angry** ligado em Settings, o app Foco & Bem-Estar bloqueia o celular durante o foco e, em cada descanso cronometrado, até os últimos três minutos. O travamento de tela (overlay com a frase) só é aplicado no **S23 Ultra**; no **moto g(20)** ele nunca trava a tela — regra do produto implementada no app em `Schedule/ScreenLockDevicePolicy`. Em um descanso de cinco minutos, por exemplo, o celular libera três minutos antes do fim; descansos de três minutos ou menos ficam livres no celular. O conteúdo adulto continua bloqueado até o fim do descanso. No avanço manual, a contagem do bloqueio do descanso começa quando você clica em **Iniciar**; esperas sem cronômetro não contam. O app envia uma mensagem FCM ao iniciar cada foco e descanso, sem polling nem conexão persistente no celular.

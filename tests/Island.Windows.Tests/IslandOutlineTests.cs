@@ -117,10 +117,43 @@ public sealed class IslandOutlineTests
             }
             finally
             {
-                window.Close();
+                window.CloseForShutdown();
             }
         });
     }
+
+    [Fact]
+    public void Island_refuses_close_requests_until_internal_shutdown()
+    {
+        WithWindow(new MonitorService(), window =>
+        {
+            WpfStaTestHost.KeepOffscreen(window);
+            window.Opacity = 0;
+            window.IsHitTestVisible = false;
+            window.Show();
+            IntPtr hwnd = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+
+            window.Close();
+            Assert.True(window.IsVisible);
+
+            SendMessageW(hwnd, WmClose, IntPtr.Zero, IntPtr.Zero);
+            Assert.True(window.IsVisible);
+
+            SendMessageW(hwnd, WmSysCommand, (IntPtr)ScClose, IntPtr.Zero);
+            Assert.True(window.IsVisible);
+
+            window.AllowCloseForShutdown();
+            window.Close();
+            Assert.False(window.IsVisible);
+        });
+    }
+
+    private const int WmClose = 0x0010;
+    private const int WmSysCommand = 0x0112;
+    private const int ScClose = 0xF060;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr SendMessageW(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
     private sealed class CalendarStore : ICalendarStore
     {

@@ -107,7 +107,7 @@ public partial class App : System.Windows.Application
                 MessageBox.Show("O Dynamic Island não conseguiu iniciar. Os detalhes estão em %LocalAppData%\\DynamicIsland\\logs.",
                     "Dynamic Island", MessageBoxButton.OK, MessageBoxImage.Error);
             }
-            Shutdown(1);
+            ShutdownIsland(1);
         }
     }
 
@@ -126,7 +126,11 @@ public partial class App : System.Windows.Application
 
         string argText = string.Join(' ', args);
         AppDomain.CurrentDomain.ProcessExit += (_, _) => WriteExitTrace("ProcessExit", argText);
-        SessionEnding += (_, _) => WriteExitTrace("SessionEnding", argText);
+        SessionEnding += (_, _) =>
+        {
+            _window?.AllowCloseForShutdown();
+            WriteExitTrace("SessionEnding", argText);
+        };
     }
 
     private static void WriteExitTrace(string kind, string args)
@@ -169,7 +173,7 @@ public partial class App : System.Windows.Application
             if (_guard is null)
             {
                 WriteExitTrace("SingleInstanceGuard: outra instância já roda; encerrando ESTA instância", string.Join(' ', e.Args));
-                Shutdown();
+                ShutdownIsland();
                 return;
             }
         }
@@ -192,7 +196,7 @@ public partial class App : System.Windows.Application
         {
             Log.Error(ex.Exception, "Unhandled UI exception");
             ex.Handled = true;
-            if (smoke) Shutdown(1);
+            if (smoke) ShutdownIsland(1);
         };
 
         TimeSpan? soak = ParseSoak(e.Args);
@@ -280,7 +284,6 @@ public partial class App : System.Windows.Application
         };
         _window.OpenMentalSiteRequested += OpenMentalSite;
         _window.StopMentalSiteRequested += StopMentalSite;
-        _window.QuitRequested += RequestQuit;
         _window.InstallUpdateRequested += () => _ = InstallUpdateAsync(updates, coordinator, angryResume);
         _window.CheckUpdateRequested += () => _ = CheckUpdatesFromMenuAsync(updates, coordinator);
         _window.TaskbarRecreated += () => _tray?.Refresh();
@@ -547,12 +550,23 @@ public partial class App : System.Windows.Application
         if (!demo) sp.GetRequiredService<CaptureHotkeys>().Start();
         if (demo && soak is null && !smoke) StartDemo(sp);
 
+        if (!demo)
+        {
+            try
+            {
+                if (StartMenuShortcut.EnsureForInstalledApp()) Log.Information("Start Menu shortcut created or updated");
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Start Menu shortcut failed");
+            }
+        }
+
         _sysGuard = new SysGuardHost(coordinator, enabled: !demo, sp.GetService<ClipboardReader>());
         _tray = new TrayIconService(
             openSettings: () => OpenSettings(holder, applier, monitors),
             resetPosition: () => applier.Apply(IslandPlacement.WithoutCustomPosition(holder.Current)),
             setPaused: paused => coordinator.Post(new IslandEvent.PausedChanged(paused)),
-            exit: RequestQuit,
             openConnectDevices: () => _sysGuard?.OpenDevices(),
             openConnectPreview: () => _sysGuard?.OpenPreview(),
             openConnectDoctor: () => _sysGuard?.OpenDoctor(),
@@ -593,7 +607,7 @@ public partial class App : System.Windows.Application
             nudge.Start();
 
             var done = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.5) };
-            done.Tick += (_, _) => { done.Stop(); Log.Information("Smoke test passed"); Shutdown(0); };
+            done.Tick += (_, _) => { done.Stop(); Log.Information("Smoke test passed"); ShutdownIsland(0); };
             done.Start();
         }
     }
@@ -669,7 +683,7 @@ public partial class App : System.Windows.Application
             if (elevated is null) return;
             launched = true;
             Log.Warning("Reiniciando como administrador (transferência para a nova instância elevada)");
-            Shutdown();
+            ShutdownIsland();
         }
         catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
         {
@@ -686,26 +700,14 @@ public partial class App : System.Windows.Application
         }
     }
 
-    /// <summary>Quit from the island menu or tray. An active Angry session must finish or be unlocked during a focus first.</summary>
-    private async void RequestQuit()
+    /// <summary>
+    /// Internal shutdown: lets the island window close (it refuses every user-facing close) and stops the application.
+    /// Used by update install, handoff, smoke/soak runs and OS session end.
+    /// </summary>
+    private void ShutdownIsland(int exitCode = 0)
     {
-        if (_quitRequestInProgress) return;
-        _quitRequestInProgress = true;
-        bool completed = false;
-        try
-        {
-            if (!ConfirmNotLocked()) return;
-            if (!await FlushQuickNotesBeforeShutdownAsync() || !await PrepareRecordingForHandoffAsync()) return;
-
-            completed = true;
-            Log.Warning("Saída solicitada pelo menu/bandeja");
-            Shutdown();
-        }
-        finally
-        {
-            if (!completed) _services?.GetService<CaptureController>()?.CancelHandoffPreparation();
-            _quitRequestInProgress = false;
-        }
+        _window?.AllowCloseForShutdown();
+        Shutdown(exitCode);
     }
 
     /// <summary>
@@ -754,7 +756,7 @@ public partial class App : System.Windows.Application
             if (launched)
             {
                 Log.Warning("Saída para instalar a atualização {Tag}", update.Tag);
-                Shutdown(); // No awaits or fallible notifications after the helper has started.
+                ShutdownIsland(); // No awaits or fallible notifications after the helper has started.
             }
         }
         catch (Exception ex)
@@ -819,7 +821,7 @@ public partial class App : System.Windows.Application
     {
         try
         {
-            if (await FlushQuickNotesBeforeShutdownAsync()) Shutdown();
+            if (await FlushQuickNotesBeforeShutdownAsync()) ShutdownIsland();
         }
         catch (Exception ex)
         {
@@ -1038,7 +1040,7 @@ public partial class App : System.Windows.Application
         _tray?.Dispose();
         _quickNotesWindowManager?.CloseForShutdown();
         _settingsWindow?.CloseForShutdown();
-        _window?.Close();
+        _window?.CloseForShutdown();
         _services?.Dispose();
         _guard?.Dispose();
         Log.CloseAndFlush();

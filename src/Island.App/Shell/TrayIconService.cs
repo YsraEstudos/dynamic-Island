@@ -8,9 +8,9 @@ namespace Island.App.Shell;
 
 /// <summary>
 /// Notification-area icon with a context menu (Settings, Reset position, Pause island, SysGuard protection and
-/// Guardion Connect actions, Quit). One tray for the fused app: the SysGuard items are the old SysGuard tray's,
-/// hosted by <see cref="SysGuardHost"/> in this same process.
-/// Must be created and disposed on the UI thread.
+/// Guardion Connect actions). There is no Quit action: the island cannot be closed from the tray.
+/// One tray for the fused app: the SysGuard items are the old SysGuard tray's, hosted by <see cref="SysGuardHost"/>
+/// in this same process. Must be created and disposed on the UI thread.
 /// </summary>
 public sealed class TrayIconService : IDisposable
 {
@@ -19,7 +19,6 @@ public sealed class TrayIconService : IDisposable
     private readonly Action _openSettings;
     private readonly Action _resetPosition;
     private readonly Action<bool> _setPaused;
-    private readonly Action _exit;
     private readonly WinForms.NotifyIcon _notifyIcon;
     private readonly WinForms.ContextMenuStrip _menu;
     private readonly WinForms.ToolStripMenuItem _pauseItem;
@@ -35,7 +34,7 @@ public sealed class TrayIconService : IDisposable
     private bool _isPaused;
     private bool _disposed;
 
-    public TrayIconService(Action openSettings, Action resetPosition, Action<bool> setPaused, Action exit,
+    public TrayIconService(Action openSettings, Action resetPosition, Action<bool> setPaused,
         Action? openConnectDevices = null, Action? openConnectPreview = null, Action? openConnectDoctor = null,
         Action? toggleProtection = null, Action? changePassword = null, Action? uninstallProtection = null,
         Action? repairProtection = null, Action? protectionMenuOpening = null,
@@ -45,12 +44,12 @@ public sealed class TrayIconService : IDisposable
         _openSettings = openSettings ?? throw new ArgumentNullException(nameof(openSettings));
         _resetPosition = resetPosition ?? throw new ArgumentNullException(nameof(resetPosition));
         _setPaused = setPaused ?? throw new ArgumentNullException(nameof(setPaused));
-        _exit = exit ?? throw new ArgumentNullException(nameof(exit));
         _protectionMenuOpening = protectionMenuOpening;
 
-        // Icon: GDI handle owned by us; Icon.FromHandle does not own it, so DestroyIcon runs in Dispose.
-        _iconHandle = CreateIconHandle();
-        _icon = Drawing.Icon.FromHandle(_iconHandle);
+        // App icon from Assets\AppIcon.ico (also embedded in the exe); the drawn capsule is a fallback.
+        var (icon, iconHandle) = CreateIcon();
+        _icon = icon;
+        _iconHandle = iconHandle;
 
         var settingsItem = new WinForms.ToolStripMenuItem("Settings…");
         settingsItem.Click += (_, _) => _openSettings();
@@ -60,9 +59,6 @@ public sealed class TrayIconService : IDisposable
 
         _pauseItem = new WinForms.ToolStripMenuItem("Pause island") { CheckOnClick = false };
         _pauseItem.Click += (_, _) => OnPauseClicked();
-
-        var quitItem = new WinForms.ToolStripMenuItem("Quit");
-        quitItem.Click += (_, _) => _exit();
 
         // SysGuard side of the fusion: protection status/actions and Guardion Connect, in this same tray.
         _protectionStatusItem = new WinForms.ToolStripMenuItem("Proteção do SysGuard: verificando...") { Enabled = false };
@@ -114,7 +110,6 @@ public sealed class TrayIconService : IDisposable
             _menu.Items.Add(restartAdminItem);
         }
 
-        _menu.Items.Add(quitItem);
         _menu.Opening += (_, _) => _protectionMenuOpening?.Invoke();
 
         _notifyIcon = new WinForms.NotifyIcon
@@ -181,7 +176,8 @@ public sealed class TrayIconService : IDisposable
 
         _menu.Dispose();
 
-        // _icon wraps _iconHandle without owning it, so the handle is released explicitly here.
+        // An icon drawn from a GDI handle is not owned by Icon, so that handle is released explicitly here.
+        _icon.Dispose();
         if (_iconHandle != IntPtr.Zero)
         {
             DestroyIcon(_iconHandle);
@@ -227,8 +223,29 @@ public sealed class TrayIconService : IDisposable
         _setPaused(next);
     }
 
+    /// <summary>Loads the app icon; falls back to a drawn black capsule when the asset is missing or unreadable.</summary>
+    private static (Drawing.Icon Icon, IntPtr HandleToDestroy) CreateIcon()
+    {
+        string path = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
+        if (System.IO.File.Exists(path))
+        {
+            try
+            {
+                return (new Drawing.Icon(path, IconSize, IconSize), IntPtr.Zero);
+            }
+            catch (Exception ex) when (ex is ArgumentException or System.IO.IOException or UnauthorizedAccessException
+                                           or System.Runtime.InteropServices.COMException)
+            {
+                // Fall through to the drawn capsule.
+            }
+        }
+
+        IntPtr handle = CreateCapsuleIconHandle();
+        return (Drawing.Icon.FromHandle(handle), handle);
+    }
+
     /// <summary>Renders a black capsule with a white outline and returns its GDI icon handle.</summary>
-    private static IntPtr CreateIconHandle()
+    private static IntPtr CreateCapsuleIconHandle()
     {
         using var bitmap = new Drawing.Bitmap(IconSize, IconSize, Imaging.PixelFormat.Format32bppArgb);
         using (var graphics = Drawing.Graphics.FromImage(bitmap))

@@ -224,21 +224,4 @@
             </Viewbox>
         </MenuItem.Icon>
     </MenuItem>
-
-    <Separator />
-
-    <MenuItem x:Name="QuitItem" Header="Quit">
-        <MenuItem.Icon>
-            <Viewbox Width="18" Height="18">
-                <Canvas Width="24" Height="24">
-                    <Path Data="{StaticResource UiIconMenuQuit}"
-                          Stroke="{StaticResource TextPrimaryBrush}"
-                          StrokeThickness="1.8"
-                          StrokeLineJoin="Round"
-                          StrokeStartLineCap="Round"
-                          StrokeEndLineCap="Round" />
-                </Canvas>
-            </Viewbox>
-        </MenuItem.Icon>
-    </MenuItem>
 </ContextMenu>

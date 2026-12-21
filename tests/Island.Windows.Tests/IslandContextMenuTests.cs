@@ -35,4 +35,17 @@ public sealed class IslandContextMenuTests
             Assert.Equal("Install update", install.Header);
         });
     }
+
+    [Fact]
+    public void Island_menu_has_no_Quit_action()
+    {
+        WpfStaTestHost.Run(_ =>
+        {
+            var menu = new IslandContextMenu();
+
+            Assert.Null(menu.FindName("QuitItem"));
+            Assert.DoesNotContain(menu.Items.OfType<MenuItem>(),
+                item => string.Equals(item.Header?.ToString(), "Quit", StringComparison.OrdinalIgnoreCase));
+        });
+    }
 }

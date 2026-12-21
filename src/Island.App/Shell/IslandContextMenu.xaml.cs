@@ -6,8 +6,8 @@ namespace Island.App.Shell;
 
 /// <summary>
 /// Dark rounded menu opened by right-clicking the island: Customize Shelf, Open Clipboard, Minimize, Reset position,
-/// Install update, Open Settings, Quit. The island window opens and closes it and reports its state, so a temporary
-/// island state stays open under it.
+/// Install update, Open Settings. Without a Quit action the island cannot be closed from its own menu.
+/// The island window opens and closes it and reports its state, so a temporary island state stays open under it.
 /// </summary>
 public partial class IslandContextMenu : System.Windows.Controls.ContextMenu
 {
@@ -27,9 +27,6 @@ public partial class IslandContextMenu : System.Windows.Controls.ContextMenu
 
     /// <summary>"Encerrar site Rotina Blindada" was chosen.</summary>
     public event Action? StopMentalSiteRequested;
-
-    /// <summary>"Quit" was chosen.</summary>
-    public event Action? QuitRequested;
 
     /// <summary>"Reset position" was chosen.</summary>
     public event Action? ResetPositionRequested;
@@ -53,7 +50,6 @@ public partial class IslandContextMenu : System.Windows.Controls.ContextMenu
         CheckUpdateItem.Click += (_, _) => CheckUpdateRequested?.Invoke();
         UpdateItem.Click += (_, _) => InstallUpdateRequested?.Invoke();
         SettingsItem.Click += (_, _) => SettingsRequested?.Invoke();
-        QuitItem.Click += (_, _) => QuitRequested?.Invoke();
     }
 
     /// <summary>Shows the stop action only while the on-demand HTTPS server is active.</summary>

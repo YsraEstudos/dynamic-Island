@@ -20,6 +20,10 @@ public partial class IslandWindow : System.Windows.Window
 {
     private const int WmMouseActivate = 0x0021;
     private const int MaNoActivate = 3;
+    private const int WmClose = 0x0010;
+    private const int WmEndSession = 0x0016;
+    private const int WmSysCommand = 0x0112;
+    private const int ScClose = 0xF060;
 
     private readonly IslandViewModel _vm;
     private readonly MonitorService _monitors;
@@ -46,6 +50,8 @@ public partial class IslandWindow : System.Windows.Window
     private bool _dragging;
     private bool _dragMoved;
     private bool _suppressClick;
+    // The island cannot be closed by the user or by another app's WM_CLOSE: only internal shutdown paths set this.
+    private bool _allowClose;
     private double _pressX;
     private double _pressY;
     // Pointer offset from the island's top-centre when the drag began (physical pixels).
@@ -108,7 +114,6 @@ public partial class IslandWindow : System.Windows.Window
         _menu.TasksRequested += () => OpenTasksRequested?.Invoke();
         _menu.OpenMentalSiteRequested += () => OpenMentalSiteRequested?.Invoke();
         _menu.StopMentalSiteRequested += () => StopMentalSiteRequested?.Invoke();
-        _menu.QuitRequested += () => QuitRequested?.Invoke();
         _menu.ResetPositionRequested += OnResetPositionRequested;
         _menu.InstallUpdateRequested += () => InstallUpdateRequested?.Invoke();
         _menu.CheckUpdateRequested += () => CheckUpdateRequested?.Invoke();
@@ -187,8 +192,22 @@ public partial class IslandWindow : System.Windows.Window
 
     public void SetMentalSiteRunning(bool running) => _menu.SetMentalSiteRunning(running);
 
-    /// <summary>"Quit" was chosen from the island context menu.</summary>
-    public event Action? QuitRequested;
+    /// <summary>Allows the window to close during an internal shutdown (update, OS logoff/shutdown, exit).</summary>
+    internal void AllowCloseForShutdown() => _allowClose = true;
+
+    /// <summary>Closes the window during an internal shutdown; every user-facing close path is refused.</summary>
+    internal void CloseForShutdown()
+    {
+        _allowClose = true;
+        Close();
+    }
+
+    /// <summary>The window stays alive when something tries to close it (Close(), Alt+F4, WM_CLOSE).</summary>
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        base.OnClosing(e);
+        if (!_allowClose) e.Cancel = true;
+    }
 
     /// <summary>"Install update" was chosen from the island context menu (shown only when an update is known).</summary>
     public event Action? InstallUpdateRequested;
@@ -303,6 +322,21 @@ public partial class IslandWindow : System.Windows.Window
         {
             handled = true;
             return (IntPtr)MaNoActivate;
+        }
+
+        // The island is not closable: refuse WM_CLOSE and the window menu's Close command until an internal shutdown.
+        if (msg == WmClose || (msg == WmSysCommand && ((long)wParam & 0xFFF0) == ScClose))
+        {
+            if (!_allowClose)
+            {
+                handled = true;
+                return IntPtr.Zero;
+            }
+        }
+        else if (msg == WmEndSession && wParam != IntPtr.Zero)
+        {
+            // Windows is really ending the session (logoff/shutdown): let it close, unlike a canceled query.
+            _allowClose = true;
         }
 
         // Explorer restarted: the taskbar and topmost ordering were rebuilt, so re-assert the overlay and let the tray refresh.
