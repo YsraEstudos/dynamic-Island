@@ -1,3 +1,4 @@
+using System.IO;
 using Island.App.ViewModels;
 using Island.App.Widgets;
 using Island.App.Shell;
@@ -124,13 +125,24 @@ public static class ServiceRegistration
     }
 
     /// <summary>Registers every service. Split from <see cref="Build"/> so tests can validate the whole graph (ValidateOnBuild).</summary>
-    public static void Configure(IServiceCollection s, bool demo, ILoggerFactory loggerFactory)
+    public static void Configure(IServiceCollection s, bool demo, ILoggerFactory loggerFactory) =>
+        Configure(s, demo, loggerFactory, dataDirectory: null);
+
+    /// <summary>
+    /// Registers every service. <paramref name="dataDirectory"/> lets tests redirect all file-backed stores to a
+    /// temporary folder; production and the public overload keep the default %LocalAppData%\DynamicIsland.
+    /// </summary>
+    internal static void Configure(IServiceCollection s, bool demo, ILoggerFactory loggerFactory, string? dataDirectory)
     {
+        string DataFile(string name) => dataDirectory is null
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DynamicIsland", name)
+            : Path.Combine(dataDirectory, name);
+
         s.AddSingleton(loggerFactory);
         s.AddSingleton(typeof(ILogger<>), typeof(Logger<>));
 
-        s.AddSingleton<ISettingsStore>(_ => new JsonSettingsStore());
-        s.AddSingleton<IQuickNotesStore>(sp => new JsonQuickNotesStore(log: sp.GetService<ILogger<JsonQuickNotesStore>>()));
+        s.AddSingleton<ISettingsStore>(_ => new JsonSettingsStore(dataDirectory));
+        s.AddSingleton<IQuickNotesStore>(sp => new JsonQuickNotesStore(directory: dataDirectory, log: sp.GetService<ILogger<JsonQuickNotesStore>>()));
         s.AddSingleton<QuickNotesService>();
         s.AddSingleton(sp => new QuickNotesWindowManager(
             sp.GetRequiredService<QuickNotesService>(), () => sp.GetRequiredService<SettingsHolder>().Current.ReduceAnimations));
@@ -143,7 +155,7 @@ public static class ServiceRegistration
         }
         else
         {
-            s.AddSingleton<IGameNotesStore>(sp => new JsonGameNotesStore(log: sp.GetService<ILogger<JsonGameNotesStore>>()));
+            s.AddSingleton<IGameNotesStore>(sp => new JsonGameNotesStore(dataDirectory, sp.GetService<ILogger<JsonGameNotesStore>>()));
             s.AddSingleton<IForegroundGameTracker>(sp => new WinEventForegroundGameTracker(
                 () => sp.GetRequiredService<SettingsHolder>().Current.GameProcesses,
                 sp.GetService<ILogger<WinEventForegroundGameTracker>>()));
@@ -153,15 +165,15 @@ public static class ServiceRegistration
             sp.GetRequiredService<GameNotesService>(), () => sp.GetRequiredService<SettingsHolder>().Current.ReduceAnimations));
         s.AddSingleton<IGameNotesWindowHost>(sp => sp.GetRequiredService<GameNotesWindowManager>());
         s.AddSingleton<GameNotesHotkeyController>();
-        s.AddSingleton<IBudgetStore>(_ => new JsonBudgetStore());
+        s.AddSingleton<IBudgetStore>(_ => new JsonBudgetStore(dataDirectory));
         s.AddSingleton(sp => new BudgetBook(sp.GetRequiredService<IBudgetStore>()));
         s.AddSingleton<BudgetWindowManager>();
         s.AddSingleton<IBudgetWindowHost>(sp => sp.GetRequiredService<BudgetWindowManager>());
-        s.AddSingleton<ICalendarStore>(_ => new JsonCalendarStore());
+        s.AddSingleton<ICalendarStore>(_ => new JsonCalendarStore(dataDirectory));
         s.AddSingleton<CalendarAgenda>();
         // Tarefas do foco: criadas pelo usuário, vinculadas ao pomodoro atual e revisadas no fim do foco.
         if (demo) s.AddSingleton<IFocusTaskStore>(_ => new InMemoryFocusTaskStore());
-        else s.AddSingleton<IFocusTaskStore>(_ => new JsonFocusTaskStore());
+        else s.AddSingleton<IFocusTaskStore>(_ => new JsonFocusTaskStore(dataDirectory));
         s.AddSingleton(sp => new FocusTaskBoard(sp.GetRequiredService<IFocusTaskStore>()));
         s.AddSingleton(sp => new PomodoroTaskLink(
             sp.GetRequiredService<PomodoroTimer>(), sp.GetRequiredService<FocusTaskBoard>()));
@@ -225,20 +237,21 @@ public static class ServiceRegistration
             sp.GetRequiredService<AngryPomodoro>(), sp.GetRequiredService<IVirtualDesktopService>(), sp.GetRequiredService<IIslandScheduler>()));
         s.AddSingleton(sp => new PomodoroSchedule(
             sp.GetRequiredService<PomodoroTimer>(), sp.GetRequiredService<AngryPomodoro>(), sp.GetRequiredService<IIslandScheduler>(),
-            store: new Island.Windows.Pomodoro.JsonPomodoroScheduleStore(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DynamicIsland", "pomodoro-schedule.json"))));
+            store: new Island.Windows.Pomodoro.JsonPomodoroScheduleStore(DataFile("pomodoro-schedule.json"))));
         s.AddSingleton(sp => new PomodoroWeeklySchedule(
             sp.GetRequiredService<PomodoroTimer>(), sp.GetRequiredService<AngryPomodoro>(), sp.GetRequiredService<IIslandScheduler>(),
-            store: new Island.Windows.Pomodoro.JsonPomodoroWeeklyScheduleStore(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DynamicIsland", "pomodoro-weekly-schedule.json")),
+            store: new Island.Windows.Pomodoro.JsonPomodoroWeeklyScheduleStore(DataFile("pomodoro-weekly-schedule.json")),
             reconcileOnCreate: false));
-        s.AddSingleton(_ => new Island.Windows.Pomodoro.JsonAngryResumeStore(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DynamicIsland", "angry-resume.json")));
+        s.AddSingleton(_ => new Island.Windows.Pomodoro.JsonAngryResumeStore(DataFile("angry-resume.json")));
         // Live Angry state: %LocalAppData%\DynamicIsland\angry-live.json, written every 5 s while a session runs and read
         // by the startup resume and by SysGuard (format documented in Island.Windows.Pomodoro.AngryLiveState).
         s.AddSingleton(sp => new Island.Windows.Pomodoro.AngryLiveStateStore(
+            path: DataFile("angry-live.json"),
             log: sp.GetService<ILogger<Island.Windows.Pomodoro.AngryLiveStateStore>>()));
         s.AddSingleton(sp => new ForegroundSiteGuard(sp.GetService<ILogger<ForegroundSiteGuard>>()));
         // Mental bridge (Rotina Blindada): replaces SysGuard network/hosts blocking with loopback HTTP API,
         // live Twitter time tracking and WM_CLOSE window enforcement.
-        s.AddSingleton(sp => new MentalStateStore(log: sp.GetService<ILogger<MentalStateStore>>()));
+        s.AddSingleton(sp => new MentalStateStore(path: DataFile("mental-state.json"), log: sp.GetService<ILogger<MentalStateStore>>()));
         s.AddSingleton(sp =>
         {
             var store = sp.GetRequiredService<MentalStateStore>();
@@ -265,7 +278,11 @@ public static class ServiceRegistration
                 sp.GetRequiredService<IIslandScheduler>(),
                 demo ? () => [] : GuardExtensionWatchdogService.RealInspector(files),
                 repairFiles: demo ? null : () => files.Repair(),
-                store: demo ? null : new JsonGuardPunishmentStore(JsonGuardPunishmentStore.DefaultPath, sp.GetService<ILogger<JsonGuardPunishmentStore>>()),
+                store: demo ? null : new JsonGuardPunishmentStore(
+                    dataDirectory is null
+                        ? JsonGuardPunishmentStore.DefaultPath
+                        : Path.Combine(dataDirectory, Path.GetFileName(JsonGuardPunishmentStore.DefaultPath)),
+                    sp.GetService<ILogger<JsonGuardPunishmentStore>>()),
                 log: sp.GetService<ILogger<GuardExtensionWatchdogService>>());
         });
         s.AddSingleton<ClipboardHistory>();
@@ -284,7 +301,7 @@ public static class ServiceRegistration
             });
         }
         // Performance
-        s.AddSingleton<IPerformanceSettingsStore>(_ => new JsonPerformanceSettingsStore());
+        s.AddSingleton<IPerformanceSettingsStore>(_ => new JsonPerformanceSettingsStore(dataDirectory));
         if (demo) s.AddSingleton<IPerformanceSampler, FakePerformanceSampler>();
         else s.AddSingleton<IPerformanceSampler>(_ => new WindowsPerformanceSampler());
         s.AddSingleton(sp => new PerformanceMonitor(
@@ -341,7 +358,7 @@ public static class ServiceRegistration
         {
             s.AddSingleton<IWeatherService>(sp => new OpenMeteoWeatherService(
                 OpenMeteoWeatherService.CreateHttpClient(), () => DateTimeOffset.Now, sp.GetService<ILogger<OpenMeteoWeatherService>>()));
-            s.AddSingleton<IWeatherCache>(_ => new JsonWeatherCache());
+            s.AddSingleton<IWeatherCache>(_ => new JsonWeatherCache(dataDirectory));
         }
         s.AddSingleton(sp => new WeatherRefresher(
             sp.GetRequiredService<IWeatherService>(), sp.GetRequiredService<IWeatherCache>(),

@@ -16,6 +16,14 @@ public sealed class FileActionTests : IDisposable
         return path;
     }
     [Fact]
+    public void Rename_preview_does_not_expand_placeholders_introduced_by_the_file_name()
+    {
+        string input = File("{date}.txt", "content");
+        string preview = FileActionService.RenamePreview(input, 1, "{name}");
+        Assert.Equal("{date}.txt", preview);
+    }
+
+    [Fact]
     public void Mixed_inputs_never_offer_lossy_partial_batch_conversions()
     {
         var actions = FileActionCatalog.For(["photo.png", "notes.txt"]);

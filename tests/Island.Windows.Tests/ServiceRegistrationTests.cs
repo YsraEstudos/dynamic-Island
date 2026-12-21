@@ -22,4 +22,31 @@ public sealed class ServiceRegistrationTests
         using ServiceProvider provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
         Assert.NotNull(provider);
     }
+
+    [Fact]
+    public void Demo_factories_Resolve_WithoutMissingDependencies_OrTouchingUserData()
+    {
+        string dataDir = Path.Combine(Path.GetTempPath(), "island-di-factories-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var services = new ServiceCollection();
+            ServiceRegistration.Configure(services, demo: true, NullLoggerFactory.Instance, dataDir);
+            using ServiceProvider provider = services.BuildServiceProvider(
+                new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
+
+            // ValidateOnBuild does not execute ImplementationFactory lambdas; resolving every factory-backed
+            // singleton here catches a missing GetRequiredService inside a lambda (the v0.4.12 failure mode).
+            foreach (ServiceDescriptor descriptor in services.Where(d => d.ImplementationFactory is not null))
+            {
+                object? resolved = provider.GetRequiredService(descriptor.ServiceType);
+                Assert.NotNull(resolved);
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(dataDir, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
 }

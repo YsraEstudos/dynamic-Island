@@ -247,7 +247,9 @@ public sealed class FcmPhoneBlockNotifier : IPhoneBlockNotifier
 
         if (response.StatusCode == HttpStatusCode.Unauthorized)
         {
-            _accessToken = null; // stale or revoked: fetch a new one on the retry
+            await _tokenGate.WaitAsync(ct).ConfigureAwait(false);
+            try { _accessToken = null; } // stale or revoked: fetch a new one on the retry
+            finally { _tokenGate.Release(); }
             return new Attempt(AttemptKind.Retry, "O FCM recusou a autorização");
         }
         if (response.StatusCode == HttpStatusCode.NotFound || text.Contains("UNREGISTERED", StringComparison.Ordinal))

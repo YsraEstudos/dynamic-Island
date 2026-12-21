@@ -118,7 +118,7 @@ public sealed class PhoneTokenSyncListener : IDisposable
             bool successfulResponse = false;
             try
             {
-                TimeSpan lookback = _firstConnect ? InitialLookback : SinceOverlap;
+                TimeSpan lookback = IsFirstConnect() ? InitialLookback : SinceOverlap;
                 long since = _clock().ToUnixTimeSeconds() - (long)lookback.TotalSeconds;
                 string url = $"{BaseUrl}/{Uri.EscapeDataString(topic)}/json?since={since}";
                 using var request = new HttpRequestMessage(HttpMethod.Get, url);
@@ -159,7 +159,7 @@ public sealed class PhoneTokenSyncListener : IDisposable
             if (successfulResponse && Stopwatch.GetElapsedTime(started) >= StableConnectionDuration)
             {
                 failureAttempt = 0;
-                _firstConnect = false;
+                MarkFirstConnectDone();
             }
 
             try
@@ -174,10 +174,20 @@ public sealed class PhoneTokenSyncListener : IDisposable
         }
     }
 
+    private bool IsFirstConnect()
+    {
+        lock (_gate) return _firstConnect;
+    }
+
+    private void MarkFirstConnectDone()
+    {
+        lock (_gate) _firstConnect = false;
+    }
+
     private void HandleLine(string line)
     {
         if (!PhoneTokenSync.TryParseNtfyLine(line, out string? token)) return;
-        _firstConnect = false;
+        MarkFirstConnectDone();
 
         try
         {

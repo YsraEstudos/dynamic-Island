@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Island.Core.Mental;
+using Island.Windows.Storage;
 using Microsoft.Extensions.Logging;
 
 namespace Island.Windows.Mental;
@@ -49,13 +50,9 @@ public sealed class MentalStateStore
         {
             try
             {
-                string? dir = Path.GetDirectoryName(_path);
-                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                string temp = _path + ".tmp";
-                File.WriteAllText(temp, JsonSerializer.Serialize(snapshot, JsonOptions));
-                File.Move(temp, _path, overwrite: true);
+                AtomicJsonFile.Write(_path, snapshot, JsonOptions);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
             {
                 _log?.LogWarning(ex, "Could not save mental state to {Path}.", _path);
             }

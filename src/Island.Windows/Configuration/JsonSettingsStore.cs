@@ -125,6 +125,8 @@ public sealed class JsonSettingsStore : ISettingsStore
             Dock = Enum.IsDefined(s.Dock) ? s.Dock : DockEdge.None,
             PositionX = Math.Clamp(s.PositionX, -100_000, 100_000),
             PositionY = Math.Clamp(s.PositionY, -100_000, 100_000),
+            ShelfWidgets = s.ShelfWidgets ?? d.ShelfWidgets,
+            ShelfRows = s.ShelfRows ?? Array.Empty<int>(),
             GameProcesses = (s.GameProcesses ?? Array.Empty<string>())
                 .Where(g => !string.IsNullOrWhiteSpace(g)).Select(g => g.Trim()).ToList(),
             VolumeDisplaySeconds = ClampSeconds(s.VolumeDisplaySeconds, d.VolumeDisplaySeconds),

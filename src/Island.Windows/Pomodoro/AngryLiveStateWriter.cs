@@ -27,6 +27,7 @@ public sealed class AngryLiveStateWriter : IDisposable
     private readonly ILogger? _log;
 
     private readonly object _gate = new();
+    private readonly object _flushGate = new();
     private IDisposable? _periodic;
     private string _signature = string.Empty;
     private bool _started;
@@ -71,20 +72,26 @@ public sealed class AngryLiveStateWriter : IDisposable
     }
 
     /// <summary>Writes the current snapshot now. Never throws.</summary>
-    public void Flush()    {
-        try
+    public void Flush()
+    {
+        // Serialize writers: two flushes (e.g. lock change + 5 s loop) must not finish out of order and
+        // leave an older snapshot on disk than the newest state.
+        lock (_flushGate)
         {
-            AngryResumeState? session = _angry.CaptureSession();
-            bool phoneBlockEnabled = _phoneBlockEnabled();
-            AngryLiveState state = session is null
-                ? AngryLiveState.Inactive(_timer.Capture(), _clock(), phoneBlockEnabled)
-                : AngryLiveState.FromSession(session, _clock(), phoneBlockEnabled);
-            _store.Save(state);
-            _signature = BuildSignature();
-        }
-        catch (Exception ex)
-        {
-            _log?.LogDebug(ex, "Could not flush the live Angry state");
+            try
+            {
+                AngryResumeState? session = _angry.CaptureSession();
+                bool phoneBlockEnabled = _phoneBlockEnabled();
+                AngryLiveState state = session is null
+                    ? AngryLiveState.Inactive(_timer.Capture(), _clock(), phoneBlockEnabled)
+                    : AngryLiveState.FromSession(session, _clock(), phoneBlockEnabled);
+                _store.Save(state);
+                _signature = BuildSignature();
+            }
+            catch (Exception ex)
+            {
+                _log?.LogDebug(ex, "Could not flush the live Angry state");
+            }
         }
     }
 

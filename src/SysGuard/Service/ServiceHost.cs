@@ -60,6 +60,7 @@ internal static class ServiceHost
 
     private static void ServiceMain(int argc, IntPtr argv)
     {
+        PipeServer? pipe = null;
         try
         {
             _statusHandle = RegisterServiceCtrlHandlerExW(AppInfo.ServiceName, HandlerCallback, IntPtr.Zero);
@@ -90,16 +91,23 @@ internal static class ServiceHost
                 Log.Error("SysGuard: falha ao remover travas legadas.", ex);
             }
 
+            // Keeps the control channel alive for the installer/tray/CLI even though blocking is retired.
+            pipe = new PipeServer(AppInfo.PipeName, LegacyServiceResponder.Handle);
+            pipe.Start();
+
             ReportStatus(ServiceRunning, ServiceAcceptStop | ServiceAcceptShutdown);
 
             StopRequested.WaitOne();
 
             ReportStatus(ServiceStopPending, acceptedControls: 0);
+            pipe.Dispose();
+            pipe = null;
             ReportStatus(ServiceStopped, 0);
         }
         catch (Exception ex)
         {
             Log.Error("ServiceMain falhou.", ex);
+            try { pipe?.Dispose(); } catch (Exception disposeEx) { Log.Error("Falha ao encerrar o pipe do serviço.", disposeEx); }
             if (_statusHandle != IntPtr.Zero) ReportStatus(ServiceStopped, 0);
         }
     }

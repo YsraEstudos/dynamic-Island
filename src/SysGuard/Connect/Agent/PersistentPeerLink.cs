@@ -156,7 +156,11 @@ internal sealed class PersistentPeerLink : IDisposable
     public async Task<bool> SendAsync(string kind, string? payloadJson, CancellationToken token)
     {
         IPeerTransport? transport;
-        lock (_gate) transport = _state == PeerLinkState.Connected ? _transport : null;
+        lock (_gate)
+        {
+            if (_disposed) return false;
+            transport = _state == PeerLinkState.Connected ? _transport : null;
+        }
         if (transport is null) return false;
 
         try
@@ -327,9 +331,17 @@ internal sealed class PersistentPeerLink : IDisposable
         transport = null;
         lease = null;
 
+        lock (_gate)
+        {
+            if (_disposed) return false;
+        }
         if (_runSession is not null || !_streamGate.Wait(wait)) return false;
 
-        lock (_gate) transport = _state == PeerLinkState.Connected ? _transport : null;
+        lock (_gate)
+        {
+            if (_disposed) transport = null;
+            else transport = _state == PeerLinkState.Connected ? _transport : null;
+        }
         if (transport is null)
         {
             _streamGate.Release();
@@ -357,7 +369,7 @@ internal sealed class PersistentPeerLink : IDisposable
             await Task.Delay(delay, token).ConfigureAwait(false);
             return true;
         }
-        catch (OperationCanceledException)
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
         {
             return false;
         }
@@ -392,11 +404,28 @@ internal sealed class PersistentPeerLink : IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        Task? loop;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            loop = _loop;
+        }
 
         Stop();
-        try { _stop.Dispose(); } catch (ObjectDisposedException) { /* já descartado */ }
-        _streamGate.Dispose();
+        if (loop is null || loop.IsCompleted)
+        {
+            try { _stop.Dispose(); } catch (ObjectDisposedException) { /* já descartado */ }
+            _streamGate.Dispose();
+            return;
+        }
+
+        // A slow heartbeat/session may still be exiting; only release the gate/CTS after it finishes so a
+        // delayed Release() cannot touch a disposed semaphore.
+        _ = loop.ContinueWith(_ =>
+        {
+            try { _stop.Dispose(); } catch (ObjectDisposedException) { }
+            try { _streamGate.Dispose(); } catch (ObjectDisposedException) { }
+        }, TaskScheduler.Default);
     }
 }

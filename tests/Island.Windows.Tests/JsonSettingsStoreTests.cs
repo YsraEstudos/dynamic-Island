@@ -161,6 +161,48 @@ public sealed class JsonSettingsStoreTests : IDisposable
         Assert.Contains("\"compactWidth\"", text);
         Assert.Contains("\n", text);
     }
+
+    [Fact]
+    public void Null_shelf_lists_in_json_load_without_throwing()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(SettingsPath, """
+            {
+              "shelfWidgets": null,
+              "shelfRows": null,
+              "gameProcesses": null,
+              "pomodoroProfiles": null
+            }
+            """);
+
+        var loaded = new JsonSettingsStore(_dir).Load();
+
+        Assert.NotNull(loaded.ShelfWidgets);
+        Assert.Empty(loaded.ShelfRows);
+        Assert.Empty(loaded.GameProcesses);
+        Assert.Equal(new[] { new[] { "nowplaying", "pomodoro" } },
+            loaded.GetShelfRows().Select(r => r.ToArray()));
+        Assert.Equal(loaded, loaded with { });
+    }
+
+    [Fact]
+    public void IslandSettings_equals_and_hash_are_null_safe_for_collections()
+    {
+        var withNulls = new IslandSettings
+        {
+            GameProcesses = null!,
+            ShelfWidgets = null!,
+            ShelfRows = null!,
+            PomodoroProfiles = null!,
+        };
+        var defaults = new IslandSettings();
+
+        Assert.False(withNulls.Equals(defaults));
+        _ = withNulls.GetHashCode();
+        Assert.Empty(withNulls.GetShelfRows());
+        Assert.True(withNulls.Equals(withNulls));
+        Assert.Equal(withNulls.GetHashCode(), (withNulls with { }).GetHashCode());
+    }
 }
 
 public class JsonSettingsStorePhoneTests : IDisposable

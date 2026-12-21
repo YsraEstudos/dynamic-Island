@@ -286,6 +286,13 @@ internal static class InstallFlow
     public static int RunSetupElevatedSilentRepair() =>
         RunSetupElevatedWithArguments("--setup --silent");
 
+    /// <summary>Remoção forçada elevada, sem UI (a senha já foi confirmada na ilha): funciona mesmo sem o serviço responder.</summary>
+    public static int RunForceUninstallElevated(string password)
+    {
+        string encoded = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(password ?? string.Empty));
+        return RunSetupElevatedWithArguments("--force-uninstall --silent --password " + encoded);
+    }
+
     private static int RunSetupElevatedWithArguments(string arguments)
     {
         var startInfo = new ProcessStartInfo

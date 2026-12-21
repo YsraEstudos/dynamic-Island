@@ -126,7 +126,7 @@ public sealed class MentalBridgeServer : IDisposable
                 started = true;
                 _log?.LogInformation("Mental HTTPS server started on {Url} (static: {Root})", BaseUrl, _staticRoot ?? "none");
             }
-            catch (Exception ex) when (ex is SocketException or InvalidOperationException or IOException)
+            catch (Exception ex)
             {
                 _log?.LogWarning(ex, "Mental HTTPS server could not start on {Url}", BaseUrl);
                 StopLocked();
@@ -483,16 +483,18 @@ public sealed class MentalBridgeServer : IDisposable
 
         string relative = requestPath == "/" ? "index.html" : requestPath.TrimStart('/');
         string fullRoot = Path.GetFullPath(_staticRoot);
-        string candidate = Path.GetFullPath(Path.Combine(fullRoot, relative.Replace('/', Path.DirectorySeparatorChar)));
+        bool insideRoot = TryResolveUnderRoot(fullRoot, relative, out string candidate);
+        bool exists = insideRoot && File.Exists(candidate);
 
-        if (!candidate.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase) || !File.Exists(candidate))
+        if (!exists)
         {
-            // SPA fallback for client routes (only if no file extension).
-            if (string.IsNullOrEmpty(Path.GetExtension(relative)))
+            // SPA fallback for client routes (only if no file extension and the request stayed inside the root).
+            if (string.IsNullOrEmpty(Path.GetExtension(relative)) && TryResolveUnderRoot(fullRoot, "index.html", out string index))
             {
-                candidate = Path.Combine(fullRoot, "index.html");
+                candidate = index;
+                exists = File.Exists(candidate);
             }
-            if (!File.Exists(candidate))
+            if (!exists)
             {
                 await WriteResponseAsync(stream, 404, "Not Found", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Not found"), string.Empty, "no-store", false, ct).ConfigureAwait(false);
                 return;
@@ -536,6 +538,24 @@ public sealed class MentalBridgeServer : IDisposable
             return new CachedAsset(raw, gzip, contentType, immutable);
         });
 
+    /// <summary>Resolves a URL path under the static root, refusing absolute paths and traversal outside the root.</summary>
+    private static bool TryResolveUnderRoot(string fullRoot, string relative, out string candidate)
+    {
+        candidate = string.Empty;
+        string rootWithSeparator = Path.EndsInDirectorySeparator(fullRoot)
+            ? fullRoot
+            : fullRoot + Path.DirectorySeparatorChar;
+        try
+        {
+            candidate = Path.GetFullPath(Path.Combine(fullRoot, relative.Replace('/', Path.DirectorySeparatorChar)));
+            return candidate.StartsWith(rootWithSeparator, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+    }
+
     private static string BuildCorsHeaders(string? origin)
     {
         var sb = new StringBuilder();
@@ -551,12 +571,13 @@ public sealed class MentalBridgeServer : IDisposable
 
     public static bool IsAllowedOrigin(string? origin)
     {
-        if (string.IsNullOrEmpty(origin)) return false;
-        if (origin == "null") return true;
-        if (origin.StartsWith("chrome-extension://", StringComparison.OrdinalIgnoreCase)) return true;
-        if (origin.StartsWith("edge-extension://", StringComparison.OrdinalIgnoreCase)) return true;
+        if (string.IsNullOrEmpty(origin) || origin == "null") return false;
+        if (origin.StartsWith("chrome-extension://", StringComparison.OrdinalIgnoreCase) && origin.Length > "chrome-extension://".Length)
+            return true;
+        if (origin.StartsWith("edge-extension://", StringComparison.OrdinalIgnoreCase) && origin.Length > "edge-extension://".Length)
+            return true;
         if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri)) return false;
-        return uri.Host is "127.0.0.1" or "localhost";
+        return uri.Scheme == Uri.UriSchemeHttps && uri.Host is "127.0.0.1" or "localhost";
     }
 
     private static Task WriteJsonAsync(Stream stream, int code, string reason, object payload, string extraHeaders, CancellationToken ct)

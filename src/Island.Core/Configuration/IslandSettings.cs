@@ -81,10 +81,37 @@ public sealed record IslandSettings
     public string WeatherCity { get; init; } = string.Empty;
 
     /// <summary>The shelf as rows (see <see cref="ShelfLayout.ToRows"/>).</summary>
-    public IReadOnlyList<IReadOnlyList<string>> GetShelfRows() => ShelfLayout.ToRows(ShelfWidgets, ShelfRows);
+    public IReadOnlyList<IReadOnlyList<string>> GetShelfRows() => ShelfLayout.ToRows(Safe(ShelfWidgets), Safe(ShelfRows));
+
+    private static IReadOnlyList<T> Safe<T>(IReadOnlyList<T>? items) => items ?? Array.Empty<T>();
 
     // Records compare collections by reference; settings must compare by value (ShelfWidgets, ShelfRows).
-    public bool Equals(IslandSettings? other) => other is not null && MonitorIndex == other.MonitorIndex && CompactWidth == other.CompactWidth && CompactHeight == other.CompactHeight && TopMargin == other.TopMargin && VolumeDisplaySeconds == other.VolumeDisplaySeconds && MediaPreviewSeconds == other.MediaPreviewSeconds && HideInFullscreen == other.HideInFullscreen && UseCustomPosition == other.UseCustomPosition && Dock == other.Dock && Minimized == other.Minimized && PositionX == other.PositionX && PositionY == other.PositionY && GameProcesses.SequenceEqual(other.GameProcesses) && ReduceAnimations == other.ReduceAnimations && StartWithWindows == other.StartWithWindows && ShowVolume == other.ShowVolume && ShowMedia == other.ShowMedia && ShelfWidgets.SequenceEqual(other.ShelfWidgets) && ShelfRows.SequenceEqual(other.ShelfRows) && PomodoroFocusMinutes == other.PomodoroFocusMinutes && PomodoroBreakMinutes == other.PomodoroBreakMinutes && PomodoroLongBreakEnabled == other.PomodoroLongBreakEnabled && PomodoroLongBreakEvery == other.PomodoroLongBreakEvery && PomodoroLongBreakMinutes == other.PomodoroLongBreakMinutes && PomodoroPrepMinutes == other.PomodoroPrepMinutes && PomodoroIdlePauseEnabled == other.PomodoroIdlePauseEnabled && PomodoroIdleMinutes == other.PomodoroIdleMinutes && PomodoroCycles == other.PomodoroCycles && PomodoroGoal == other.PomodoroGoal && PomodoroAutoAdvance == other.PomodoroAutoAdvance && PomodoroProfileId == other.PomodoroProfileId && PomodoroAngryDesktopId == other.PomodoroAngryDesktopId &&PomodoroProfiles.SequenceEqual(other.PomodoroProfiles) && PomodoroSound == other.PomodoroSound && PomodoroFocusSound == other.PomodoroFocusSound && PomodoroBreakSound == other.PomodoroBreakSound && ClipboardEnabled == other.ClipboardEnabled && ClipboardMaxItems == other.ClipboardMaxItems && QuickNotesHotkeyEnabled == other.QuickNotesHotkeyEnabled && NoticeSeconds == other.NoticeSeconds && PhoneBlockEnabled == other.PhoneBlockEnabled && PhoneFcmToken == other.PhoneFcmToken && UpdateRepository == other.UpdateRepository && IdleModeEnabled == other.IdleModeEnabled && WeatherCity == other.WeatherCity;
+    public bool Equals(IslandSettings? other) =>
+        other is not null
+        && MonitorIndex == other.MonitorIndex && CompactWidth == other.CompactWidth && CompactHeight == other.CompactHeight
+        && TopMargin == other.TopMargin && VolumeDisplaySeconds == other.VolumeDisplaySeconds
+        && MediaPreviewSeconds == other.MediaPreviewSeconds && HideInFullscreen == other.HideInFullscreen
+        && UseCustomPosition == other.UseCustomPosition && Dock == other.Dock && Minimized == other.Minimized
+        && PositionX == other.PositionX && PositionY == other.PositionY
+        && Safe(GameProcesses).SequenceEqual(Safe(other.GameProcesses))
+        && ReduceAnimations == other.ReduceAnimations && StartWithWindows == other.StartWithWindows
+        && ShowVolume == other.ShowVolume && ShowMedia == other.ShowMedia
+        && Safe(ShelfWidgets).SequenceEqual(Safe(other.ShelfWidgets))
+        && Safe(ShelfRows).SequenceEqual(Safe(other.ShelfRows))
+        && PomodoroFocusMinutes == other.PomodoroFocusMinutes && PomodoroBreakMinutes == other.PomodoroBreakMinutes
+        && PomodoroLongBreakEnabled == other.PomodoroLongBreakEnabled && PomodoroLongBreakEvery == other.PomodoroLongBreakEvery
+        && PomodoroLongBreakMinutes == other.PomodoroLongBreakMinutes && PomodoroPrepMinutes == other.PomodoroPrepMinutes
+        && PomodoroIdlePauseEnabled == other.PomodoroIdlePauseEnabled && PomodoroIdleMinutes == other.PomodoroIdleMinutes
+        && PomodoroCycles == other.PomodoroCycles && PomodoroGoal == other.PomodoroGoal
+        && PomodoroAutoAdvance == other.PomodoroAutoAdvance && PomodoroProfileId == other.PomodoroProfileId
+        && PomodoroAngryDesktopId == other.PomodoroAngryDesktopId
+        && Safe(PomodoroProfiles).SequenceEqual(Safe(other.PomodoroProfiles))
+        && PomodoroSound == other.PomodoroSound && PomodoroFocusSound == other.PomodoroFocusSound
+        && PomodoroBreakSound == other.PomodoroBreakSound && ClipboardEnabled == other.ClipboardEnabled
+        && ClipboardMaxItems == other.ClipboardMaxItems && QuickNotesHotkeyEnabled == other.QuickNotesHotkeyEnabled
+        && NoticeSeconds == other.NoticeSeconds && PhoneBlockEnabled == other.PhoneBlockEnabled
+        && PhoneFcmToken == other.PhoneFcmToken && UpdateRepository == other.UpdateRepository
+        && IdleModeEnabled == other.IdleModeEnabled && WeatherCity == other.WeatherCity;
 
     public override int GetHashCode()
     {
@@ -101,13 +128,13 @@ public sealed record IslandSettings
         h.Add(Minimized);
         h.Add(PositionX);
         h.Add(PositionY);
-        foreach (var g in GameProcesses) h.Add(g);
+        foreach (var g in Safe(GameProcesses)) h.Add(g);
         h.Add(ReduceAnimations);
         h.Add(StartWithWindows);
         h.Add(ShowVolume);
         h.Add(ShowMedia);
-        foreach (var w in ShelfWidgets) h.Add(w);
-        foreach (var r in ShelfRows) h.Add(r);
+        foreach (var w in Safe(ShelfWidgets)) h.Add(w);
+        foreach (var r in Safe(ShelfRows)) h.Add(r);
         h.Add(PomodoroFocusMinutes);
         h.Add(PomodoroBreakMinutes);
         h.Add(PomodoroLongBreakEnabled); h.Add(PomodoroLongBreakEvery); h.Add(PomodoroLongBreakMinutes);
@@ -117,7 +144,7 @@ public sealed record IslandSettings
         h.Add(PomodoroAutoAdvance);
         h.Add(PomodoroProfileId);
         h.Add(PomodoroAngryDesktopId);
-        foreach (var profile in PomodoroProfiles) h.Add(profile);
+        foreach (var profile in Safe(PomodoroProfiles)) h.Add(profile);
         h.Add(PomodoroSound);
         h.Add(PomodoroFocusSound);
         h.Add(PomodoroBreakSound);

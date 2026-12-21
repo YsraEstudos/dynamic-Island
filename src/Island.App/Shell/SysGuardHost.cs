@@ -14,10 +14,11 @@ using SysGuardLog = SysGuard.Log;
 namespace Island.App.Shell;
 
 /// <summary>
-/// Hosts the fused SysGuard inside the Dynamic Island process: protection install check at startup,
-/// the Guardion Connect agent (when consent was granted), the merged tray actions and island notices
-/// for pairing/transfer events. The protection service itself still runs as the SysGuardSvc services
-/// (binaries copied to ProgramData by the installer) — it is the same exe, launched with --service.
+/// Hosts the fused SysGuard inside the Dynamic Island process: the Guardion Connect agent (when consent was
+/// granted), the merged tray actions and island notices for pairing/transfer events, plus the legacy service
+/// control channel (the old network blocking was retired in favor of Mental/Rotina Blindada). The protection
+/// service itself still runs as the SysGuardSvc services (binaries copied to ProgramData by the installer) —
+/// it is the same exe, launched with --service.
 /// </summary>
 public sealed partial class SysGuardHost : IDisposable
 {
@@ -67,158 +68,6 @@ public sealed partial class SysGuardHost : IDisposable
         _logInitialized = true;
         try { SysGuardLog.Init(Path.Combine(Path.GetTempPath(), "SysGuard.log")); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* sem log próprio, a ilha segue */ }
-    }
-
-    /// <summary>
-    /// The old SysGuard tray's install check, adapted: prompts repair/update when needed, but cancelling
-    /// never takes the island down with it — protection is a component, the island is the app.
-    /// </summary>
-    private async Task EnsureProtectionInstalledAsync()
-    {
-        try
-        {
-            // Build de desenvolvimento (bin\Debug|Release): nunca instalar/reparar serviço a partir da árvore.
-            string? processPath = Environment.ProcessPath;
-            if (processPath is not null && processPath.Contains(@"\bin\", StringComparison.OrdinalIgnoreCase))
-            {
-                Serilog.Log.Information("SysGuard: build de desenvolvimento, verificação de instalação ignorada");
-                return;
-            }
-
-            if (!ScService.IsInstalled())
-            {
-                int code = InstallFlow.RunSetupElevated(repair: false);
-                if (code != 0)
-                {
-                    Notify("SysGuard", code == InstallFlow.Canceled
-                        ? "Proteção não ativada (instalação cancelada)."
-                        : "Proteção não ativada. Veja os logs do SysGuard.");
-                }
-                else
-                {
-                    Notify("SysGuard", "Proteção ativada.");
-                }
-                return;
-            }
-
-            if (!ScService.IsInstalled(AppInfo.WatchdogServiceName))
-            {
-                if (WpfMessageBox.Show(
-                        "O serviço de proteção está sem o vigia que o reinicia sozinho. Reparar a instalação com esta versão? A senha é mantida.",
-                        "Dynamic Island", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
-                {
-                    int code = await Task.Run(() => InstallFlow.RunSetupElevated(repair: true));
-                    if (code != 0 && code != InstallFlow.Canceled)
-                        Notify("SysGuard", "Não foi possível reparar a instalação.");
-                    else if (code == 0)
-                        Notify("SysGuard", "Instalação reparada.");
-                }
-            }
-            else if (!await Task.Run(() => SysGuardEntry.WaitForService(TimeSpan.FromSeconds(20))))
-            {
-                if (WpfMessageBox.Show(
-                        "O serviço de proteção não está respondendo. Reparar a instalação com esta versão? A senha é mantida.",
-                        "Dynamic Island", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
-                {
-                    int code = await Task.Run(() => InstallFlow.RunSetupElevated(repair: true));
-                    if (code != 0 && code != InstallFlow.Canceled)
-                        Notify("SysGuard", "Não foi possível reparar a instalação.");
-                    else if (code == 0)
-                        Notify("SysGuard", "Instalação reparada.");
-                }
-            }
-            else
-            {
-                // Serviço instalado, vigia presente e respondendo: diferença de binário da ilha sozinha
-                // NÃO abre mais nada. Só a versão do componente SysGuard (independente da ilha) pede
-                // refresh — silencioso, uma única vez por versão do componente (ver helper).
-                await RefreshComponentIfPendingAsync();
-            }
-        }
-        catch (Exception ex)
-        {
-            Serilog.Log.Error(ex, "SysGuard protection install check failed");
-        }
-    }
-
-    /// <summary>
-    /// Refresh silencioso do componente SysGuard quando ele está desatualizado (ou é legado sem
-    /// component.dat e o binário difere do instalado: ganha UM refresh para carimbar a versão).
-    /// Sem MessageBox: o UAC do setup elevado silencioso é o consentimento. O marcador em
-    /// %LocalAppData%\DynamicIsland é gravado com a versão atual ANTES de lançar — se o usuário
-    /// cancelar o UAC ou o reparo falhar, foi decisão dele e não se tenta de novo nesta versão
-    /// do componente (sem nag a cada subida). Imagem de serviço antiga sozinha (era SysGuard.exe),
-    /// com binário e componente em dia, é só um aviso no log: o serviço está respondendo.
-    /// </summary>
-    private async Task RefreshComponentIfPendingAsync()
-    {
-        bool pending = SysGuardEntry.ComponentUpdatePending()
-            || (SysGuardEntry.InstalledComponentVersion() is null && SysGuardEntry.BinaryDiffersFromInstalled());
-        if (!pending)
-        {
-            if (!ServiceImageIsCurrent())
-                Serilog.Log.Warning("SysGuard: imagem do serviço é da era antiga (SysGuard.exe), mas binário e componente estão em dia; seguindo sem reparo");
-            return;
-        }
-
-        string markerDirectory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DynamicIsland");
-        string markerPath = Path.Combine(markerDirectory, "sysguard-component-refresh.dat");
-
-        string? attempted = null;
-        try
-        {
-            if (File.Exists(markerPath)) attempted = File.ReadAllText(markerPath).Trim();
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            Serilog.Log.Warning(ex, "SysGuard: não foi possível ler o marcador de refresh do componente");
-        }
-
-        if (string.Equals(attempted, AppInfo.ComponentVersion, StringComparison.Ordinal))
-        {
-            Serilog.Log.Information("SysGuard: refresh do componente já tentado nesta versão; não tentando de novo");
-            return;
-        }
-
-        try
-        {
-            Directory.CreateDirectory(markerDirectory);
-            File.WriteAllText(markerPath, AppInfo.ComponentVersion + "\n");
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // Sem marcador, a próxima subida tentaria de novo — mas o refresh ainda roda agora.
-            Serilog.Log.Warning(ex, "SysGuard: não foi possível gravar o marcador de refresh do componente");
-        }
-
-        int code = await Task.Run(() => InstallFlow.RunSetupElevatedSilentRepair());
-        if (code == 0)
-            Notify("SysGuard", "Proteção atualizada para esta versão.");
-        else
-            Serilog.Log.Warning("SysGuard: refresh silencioso do componente terminou com código {Code}; sem nova tentativa nesta versão do componente", code);
-    }
-
-    /// <summary>
-    /// True when the protection service already runs from the fused copy in ProgramData. Installations from
-    /// the standalone SysGuard era still point at the old SysGuard.exe there; those count as "needs repair"
-    /// so the first fused launch migrates the service image to DynamicIsland.exe. Unreadable registry means
-    /// "don't insist" — never prompt-loop over a check that cannot be confirmed.
-    /// </summary>
-    private static bool ServiceImageIsCurrent()
-    {
-        try
-        {
-            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(AppInfo.ServiceRegistryPath);
-            var imagePath = key?.GetValue("ImagePath") as string;
-            return string.IsNullOrEmpty(imagePath)
-                || imagePath.Contains(AppInfo.InstalledExePath, StringComparison.OrdinalIgnoreCase);
-        }
-        catch (Exception ex)
-        {
-            Serilog.Log.Warning(ex, "SysGuard: não foi possível ler a imagem do serviço");
-            return true;
-        }
     }
 
     /// <summary>Starts the Connect agent in-process (only with consent). Failures never block the island.</summary>
@@ -488,7 +337,7 @@ public sealed partial class SysGuardHost : IDisposable
         if (response == "ERR BUSY")
         {
             _tray?.SetProtectionStatus("Proteção do SysGuard: operação em andamento");
-            _tray?.SetProtectionActions(string.Empty, available: false, busy: true);
+            _tray?.SetProtectionActions(string.Empty, available: false, busy: true, canRepair: false);
             return;
         }
 
@@ -523,7 +372,7 @@ public sealed partial class SysGuardHost : IDisposable
         }
         if (!degraded) _degradedNotified = false;
 
-        if (vpn && !_vpnNotified)
+        if (prot && vpn && !_vpnNotified)
         {
             _vpnNotified = true;
             Notify("SysGuard", "VPN/túnel ativo neste computador: o filtro de DNS pode não valer para o tráfego dela.");
@@ -533,16 +382,26 @@ public sealed partial class SysGuardHost : IDisposable
             _vpnNotified = false;
         }
 
-        string statusText = !available
-            ? "SysGuard: desativado (bloqueio agora via Mental/Dynamic Island)"
-            : prot
-                ? degraded
-                    ? "Proteção legada do SysGuard: ativa (parcial)"
-                    : vpn ? "Proteção legada do SysGuard: ativa — VPN ativa" : "Proteção legada do SysGuard: ativa (use Desinstalar)"
-                : "SysGuard: bloqueio desativado (Mental/Dynamic Island)";
-        string toggleText = prot ? "Desativar proteção do SysGuard..." : "Ativar proteção do SysGuard";
+        if (!available)
+        {
+            _tray?.SetProtectionStatus("SysGuard: desativado (bloqueio agora via Mental/Dynamic Island)");
+            _tray?.SetProtectionActions(string.Empty, available: false, canRepair: false);
+            return;
+        }
+
+        if (!prot)
+        {
+            // Service answers but blocking is retired: there is nothing to toggle or repair; uninstall stays available.
+            _tray?.SetProtectionStatus("SysGuard: bloqueio desativado (Mental/Dynamic Island)");
+            _tray?.SetProtectionActions(string.Empty, available: true, canToggle: false, canRepair: false);
+            return;
+        }
+
+        string statusText = degraded
+            ? "Proteção legada do SysGuard: ativa (parcial)"
+            : vpn ? "Proteção legada do SysGuard: ativa — VPN ativa" : "Proteção legada do SysGuard: ativa (use Desinstalar)";
         _tray?.SetProtectionStatus(statusText);
-        _tray?.SetProtectionActions(toggleText, available, degraded: degraded);
+        _tray?.SetProtectionActions("Desativar proteção do SysGuard...", available: true, degraded: degraded);
     }
 
     /// <summary>Lock/unlock the protection (password prompt on the UI thread, pipe call off it).</summary>
@@ -612,8 +471,6 @@ public sealed partial class SysGuardHost : IDisposable
     {
         if (_disposed) return;
         InitLog();
-        string status = await Task.Run(() => PipeClient.Send("STATUS", 2500));
-        if (!status.StartsWith("OK", StringComparison.Ordinal)) return;
 
         if (WpfMessageBox.Show(
                 "Remover a proteção e desinstalar o SysGuard deste computador?",
@@ -625,15 +482,19 @@ public sealed partial class SysGuardHost : IDisposable
         var password = PasswordDialog.AskPassword(null, AppInfo.AppName, "Digite a senha para desinstalar:");
         if (password is null) return;
 
-        string response = await Task.Run(() => PipeClient.SendEncoded("UNINSTALL", 180000, password));
-        if (response != "OK")
+        int code = await Task.Run(() => InstallFlow.RunForceUninstallElevated(password));
+        if (code == 0)
         {
-            HandleResponse(response, null);
-            RefreshProtectionStatus();
-            return;
+            Notify("SysGuard", "Proteção removida. O serviço será encerrado e a pasta de instalação será apagada. O computador pode ser reiniciado para concluir.");
         }
-
-        Notify("SysGuard", "Proteção removida. O serviço será encerrado e a pasta de instalação será apagada. O computador pode ser reiniciado para concluir.");
+        else if (code == ForceUninstallGate.InvalidPasswordExitCode)
+        {
+            Notify("SysGuard", "Senha incorreta.");
+        }
+        else if (code != InstallFlow.Canceled)
+        {
+            Notify("SysGuard", "Não foi possível remover a proteção. Veja os logs do SysGuard.");
+        }
         RefreshProtectionStatus();
     }
 

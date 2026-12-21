@@ -72,7 +72,6 @@ public sealed class WindowsClipboardService : IClipboardService
         lock (_lifecycle)
         {
             if (_started || _disposed) return;
-            _started = true;
 
             var window = new MessageWindowThread("Clipboard", OnWindowMessage, _logger);
             if (!window.Start())
@@ -82,10 +81,16 @@ public sealed class WindowsClipboardService : IClipboardService
                 return;
             }
 
-            _window = window;
             IntPtr hwnd = window.Handle;
             if (!window.Invoke(() => NativeMethods.AddClipboardFormatListener(hwnd)))
+            {
                 _logger?.LogWarning("AddClipboardFormatListener failed; clipboard capture is disabled.");
+                window.Dispose();
+                return;
+            }
+
+            _window = window;
+            _started = true;
         }
     }
 
@@ -416,7 +421,9 @@ public sealed class WindowsClipboardService : IClipboardService
     private bool TryWriteOnceLocked((uint Format, byte[] Data)[] formats)
     {
         // Our window becomes the clipboard owner, which the owner check then recognises as ours.
-        IntPtr owner = _window?.Handle ?? IntPtr.Zero;
+        IntPtr owner;
+        try { owner = _window?.Handle ?? IntPtr.Zero; }
+        catch (ObjectDisposedException) { owner = IntPtr.Zero; }
         if (!TryOpenClipboard(owner)) return false;
 
         try

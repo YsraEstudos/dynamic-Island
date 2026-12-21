@@ -9,18 +9,65 @@ namespace Island.Windows.Tests;
 public sealed class MentalBridgeTests
 {
     [Theory]
-    [InlineData("http://127.0.0.1:3000", true)]
-    [InlineData("http://localhost:3000", true)]
     [InlineData("https://127.0.0.1:47655", true)]
-    [InlineData("null", true)]
+    [InlineData("https://localhost:47655", true)]
     [InlineData("chrome-extension://abcdefghijklmnopabcdefghijklmnop", true)]
     [InlineData("edge-extension://abcdefghijklmnopabcdefghijklmnop", true)]
+    [InlineData("http://127.0.0.1:3000", false)]
+    [InlineData("http://localhost:3000", false)]
+    [InlineData("null", false)]
     [InlineData("https://evil.example.com", false)]
     [InlineData("", false)]
     [InlineData(null, false)]
     public void IsAllowedOrigin_OnlyAllowsLoopbackLocalAndExtensions(string? origin, bool expected)
     {
         Assert.Equal(expected, MentalBridgeServer.IsAllowedOrigin(origin));
+    }
+
+    [Fact]
+    public async Task Router_RefusesPathTraversalOutsideStaticRoot()
+    {
+        string baseDir = Path.Combine(Path.GetTempPath(), "di-mental-traversal-" + Guid.NewGuid().ToString("N"));
+        string siteDir = Path.Combine(baseDir, "site");
+        string siblingDir = Path.Combine(baseDir, "site-evil");
+        Directory.CreateDirectory(siteDir);
+        Directory.CreateDirectory(siblingDir);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(siteDir, "index.html"), "<html>ok</html>");
+            await File.WriteAllTextAsync(Path.Combine(siblingDir, "secret.txt"), "TOP-SECRET");
+            var tracker = new MentalTracker();
+            using var server = new MentalBridgeServer(tracker, port: 0, staticRoot: siteDir, trustCertificate: false);
+
+            string escaped = await SendAsync(server, "GET /../site-evil/secret.txt HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+            string encoded = await SendAsync(server, "GET /%2e%2e/site-evil/secret.txt HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+
+            Assert.DoesNotContain("TOP-SECRET", escaped);
+            Assert.StartsWith("HTTP/1.1 404 Not Found\r\n", escaped);
+            Assert.DoesNotContain("TOP-SECRET", encoded);
+            Assert.StartsWith("HTTP/1.1 404 Not Found\r\n", encoded);
+        }
+        finally
+        {
+            try { Directory.Delete(baseDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void Start_WhenPortIsTaken_ReturnsFalseAndDoesNotLingerRunning()
+    {
+        int freePort;
+        using (var probe = new TcpListener(System.Net.IPAddress.Loopback, 0))
+        {
+            probe.Start();
+            freePort = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port;
+        }
+
+        using var first = new MentalBridgeServer(new MentalTracker(), port: freePort, staticRoot: null, trustCertificate: false);
+        Assert.True(first.Start());
+        using var second = new MentalBridgeServer(new MentalTracker(), port: freePort, staticRoot: null, trustCertificate: false);
+        Assert.False(second.Start());
+        Assert.False(second.IsRunning);
     }
 
     [Fact]

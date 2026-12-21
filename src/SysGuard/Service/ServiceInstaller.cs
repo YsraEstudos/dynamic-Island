@@ -810,13 +810,13 @@ internal static class ServiceInstaller
         while (DateTimeOffset.UtcNow < deadline)
         {
             lastStatus = PipeClient.Send("STATUS", 2500);
-            if (lastStatus is "OK PROTECTED" or "OK PROTECTED VPN") return true;
+            if (lastStatus is "OK PROTECTED" or "OK PROTECTED VPN" or "OK UNPROTECTED") return true;
 
             Thread.Sleep(700);
         }
 
-        // Sem isso a falha vira "não confirmou as camadas" e ninguém sabe qual camada caiu.
-        Log.Error("Instalação: STATUS não ficou PROTECTED em " + Math.Round(timeout.TotalSeconds) + " s. Última resposta: " + lastStatus);
+        // Without this the failure reads as "the layers did not confirm" and nobody knows which layer failed.
+        Log.Error("Instalação: STATUS não confirmou o serviço em " + Math.Round(timeout.TotalSeconds) + " s. Última resposta: " + lastStatus);
         return false;
     }
 

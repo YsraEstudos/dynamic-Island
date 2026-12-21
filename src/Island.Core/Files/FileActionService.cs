@@ -32,9 +32,13 @@ public sealed class FileActionService
 
     public static string RenamePreview(string path, int index, string pattern)
     {
-        string name = pattern.Replace("{name}", Path.GetFileNameWithoutExtension(path))
-            .Replace("{date}", File.GetLastWriteTime(path).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
-            .Replace("{content}", ContentName(path));
+        // Single pass: placeholders introduced by the file name/content must not be expanded again.
+        string name = Regex.Replace(pattern, @"\{(name|date|content)\}", match => match.Groups[1].Value switch
+        {
+            "name" => Path.GetFileNameWithoutExtension(path),
+            "date" => File.GetLastWriteTime(path).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            _ => ContentName(path),
+        });
         name = Regex.Replace(name, @"\{n(?::(0{1,8}))?\}", m => index.ToString(m.Groups[1].Success ? m.Groups[1].Value : "0", CultureInfo.InvariantCulture));
         return SafeName(name) + Path.GetExtension(path);
     }
@@ -75,17 +79,46 @@ public sealed class FileActionService
             throw new IOException("A saída deve ficar fora das pastas de entrada.");
         Directory.CreateDirectory(output);
         string staging = Path.Combine(output, ".island-work-" + Guid.NewGuid().ToString("N"));
+        var published = new List<string>();
         try
         {
             await RunToDirectoryAsync(action, inputs, staging, options, progress, token);
             token.ThrowIfCancellationRequested();
             // Publish only complete artifacts. A failed/cancelled conversion cannot masquerade as a result.
+            var moves = new List<(string Source, string Target)>();
             foreach (string path in Directory.EnumerateFileSystemEntries(staging))
             {
                 string target = Path.Combine(output, Path.GetFileName(path));
-                if (Directory.Exists(path)) Directory.Move(path, target);
-                else File.Move(path, target);
+                if (File.Exists(target) || Directory.Exists(target))
+                    throw new IOException("Já existe um arquivo com o nome de saída: " + Path.GetFileName(path));
+                moves.Add((path, target));
             }
+
+            foreach (var (source, target) in moves)
+            {
+                token.ThrowIfCancellationRequested();
+                if (Directory.Exists(source)) Directory.Move(source, target);
+                else File.Move(source, target);
+                published.Add(target);
+            }
+        }
+        catch
+        {
+            // Never leave a partially published batch in the caller's output directory.
+            for (int i = published.Count - 1; i >= 0; i--)
+            {
+                string path = published[i];
+                try
+                {
+                    if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
+                    else if (File.Exists(path)) File.Delete(path);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Best effort: keep surfacing the original failure.
+                }
+            }
+            throw;
         }
         finally
         {

@@ -6,6 +6,10 @@ confere as camadas de bloqueio, os dois serviços, a recuperação e desinstala 
 -KeepInstalled seja usado).
 
 .DESCRIPTION
+LEGADO: o bloqueio de hosts/DNS/políticas do SysGuard foi aposentado em favor do módulo Mental /
+Rotina Blindada do Dynamic Island. Este teste ponta a ponta valida o modo antigo (proteção ativa) e
+não se aplica a instalações novas; mantido apenas como referência histórica.
+
 Precisa de um terminal ELEVADO (o teste instala serviços e altera DNS/hosts de verdade).
 Use uma senha de teste descartável; se algo falhar no meio, o comando abaixo recupera a máquina
 (a remoção forçada agora exige a senha, como a bandeja):

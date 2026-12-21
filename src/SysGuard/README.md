@@ -1,4 +1,6 @@
-# SysGuard — bloqueio de conteúdo adulto para Windows
+# SysGuard - bloqueio de conteúdo adulto para Windows
+
+> **Estado atual (v0.4.77+):** o bloqueio de rede/hosts/DNS do SysGuard foi **aposentado** e substituído pelo módulo Mental / Rotina Blindada do Dynamic Island. O serviço SysGuard permanece instalado apenas para limpar travas legadas (`RemoveProtectionDetailed`) e responder ao canal de controle; o agente Guardion Connect roda dentro do Dynamic Island. As seções abaixo sobre ativar/desativar bloqueio são históricas; `verify-install.ps1` testa o modo legado e não se aplica a instalações novas.
 
 App standalone (fora do Dynamic Island) para bloquear pornografia no Windows inteiro, sem depender
 do navegador. É um único `SysGuard.exe` self-contained (não precisa de .NET instalado): você copia
