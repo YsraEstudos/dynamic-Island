@@ -9,7 +9,8 @@ namespace Island.Windows.Guardian;
 /// The hidden guardian mode of the island executable: <c>DynamicIsland.exe --guardian &lt;parentPid&gt; &lt;stateFile&gt;</c>.
 /// It is processed by <c>App.OnStartup</c> before any UI, logging or dependency injection, so it never opens a window.
 /// <para>
-/// Every <see cref="GuardianPolicy.PollInterval"/> it reads the live Angry state. When the island process is gone and the
+/// Every <see cref="GuardianPolicy.PollInterval"/> it stats the live Angry state and only reads and parses it when
+/// the file changed. When the island process is gone and the
 /// session is still running, it (a) reopens the island and (b) meanwhile minimizes browsers on blocked sites itself,
 /// using only the window title (no UI Automation). It exits when the state says inactive or the session end passed.
 /// If the guardian is killed too, only SysGuard remains as a second line of defense.
@@ -80,7 +81,9 @@ public static class GuardianHost
 
         while (true)
         {
-            AngryLiveState? state = store.Read();
+            // stat first: the file only changes every 15 s or on a structural change, so parsing once per change
+            // instead of on every 2 s poll keeps the guardian cheap.
+            AngryLiveState? state = store.ReadIfChanged();
             DateTimeOffset now = DateTimeOffset.UtcNow;
 
             if (state is null)

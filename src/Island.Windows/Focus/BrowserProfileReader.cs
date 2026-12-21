@@ -87,7 +87,7 @@ public static class BrowserProfileReader
     }
 
     /// <summary>Reads a file the browser may be writing right now; null when it is missing or locked.</summary>
-    private static string? ReadShared(string path)
+    internal static string? ReadShared(string path)
     {
         try
         {
@@ -100,4 +100,21 @@ public static class BrowserProfileReader
             return null;
         }
     }
+
+    internal static FileStamp? GetFileStamp(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists) return null;
+            return new FileStamp(info.Length, info.LastWriteTimeUtc.Ticks);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    internal static CachedBrowserProfileReader CreateCachedReader() =>
+        new(DefaultBrowsers, GetFileStamp, ReadShared);
 }

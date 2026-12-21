@@ -4,13 +4,16 @@
 Publica uma nova versão: sobe o número, compila, gera o .zip, envia o código ao GitHub e cria a Release.
 
 .DESCRIPTION
-Um comando só. Os apps instalados veem a Release na próxima verificação (menu da ilha -> Check for updates) e se atualizam sozinhos.
+Um comando só. Os apps instalados veem a Release na próxima verificação (menu da ilha -> Verificar atualizações) e se atualizam sozinhos.
 Sem certificado, sem senha. Precisa de: dotnet, git e gh (GitHub CLI, já logado com `gh auth login`).
 A árvore de trabalho precisa estar limpa (tudo commitado): o zip é compilado da pasta, então só assim ele corresponde
 ao commit e à tag publicados. O commit da release leva apenas a mudança de versão em Directory.Build.props.
 
+A execução é dividida em duas fases (preparar/empacotar e publicar) e é retomável: se falhar depois do commit ou do push
+da tag, rodar o script de novo no mesmo commit retoma a mesma versão, sem subir o número e sem recriar a Release.
+
 .PARAMETER Version
-Número da nova versão (ex.: 0.5.0). Sem ele, sobe o último número (0.4.2 -> 0.4.3).
+Número da nova versão (ex.: 0.5.0). Sem ele, sobe o último número (0.4.2 -> 0.4.3), salvo quando retomando uma release.
 
 .EXAMPLE
 .\release.ps1
@@ -25,12 +28,41 @@ Set-Location -LiteralPath $PSScriptRoot
 $props = Join-Path $PSScriptRoot 'Directory.Build.props'
 $text = Get-Content -LiteralPath $props -Raw
 if ($text -notmatch '<Version>(\d+)\.(\d+)\.(\d+)</Version>') { throw 'Não achei <Version> em Directory.Build.props.' }
+$currentVersion = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
 
-if (-not $Version) { $Version = "$($Matches[1]).$($Matches[2]).$([int]$Matches[3] + 1)" }
-if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Versão inválida '$Version'. Use o formato 1.2.3." }
+function Get-HeadSubject {
+    $subject = git log -1 --format=%s
+    if ($LASTEXITCODE -ne 0) { throw 'git log falhou.' }
+    return $subject.Trim()
+}
+
+# Uma execução anterior que já criou o commit "Release vX" (e talvez a tag/push/Release) é retomada
+# exatamente na mesma versão, em vez de gerar um novo bump.
+$headSubject = Get-HeadSubject
+$resuming = $false
+if ($Version) {
+    if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Versão inválida '$Version'. Use o formato 1.2.3." }
+    if ($headSubject -eq "Release v$Version") { $resuming = $true }
+}
+elseif ($headSubject -match '^Release v(\d+\.\d+\.\d+)$') {
+    # Usa a versão do próprio commit, não a do arquivo, para retomar exatamente a tag criada.
+    $Version = $Matches[1]
+    $resuming = $true
+}
+else {
+    $Version = "$($Matches[1]).$($Matches[2]).$([int]$Matches[3] + 1)"
+}
 $tag = "v$Version"
 
-if (git tag --list $tag) { throw "A tag $tag já existe." }
+if ($resuming) {
+    Write-Host "Retomando a publicação de $tag (commit atual: $headSubject)..."
+}
+else {
+    if (git tag --list $tag) { throw "A tag $tag já existe." }
+    $remoteTag = git ls-remote --tags origin "refs/tags/$tag"
+    if ($LASTEXITCODE -ne 0) { throw 'git ls-remote falhou.' }
+    if ($remoteTag) { throw "A tag $tag já existe no remoto." }
+}
 
 $dirty = git status --porcelain
 if ($LASTEXITCODE -ne 0) { throw 'git status falhou.' }
@@ -43,43 +75,50 @@ if ($dirty) {
 # dentro de release-out/ (ignorada pelo git), que é apagada junto com o resto da saída da release.
 # WindowsClipboardServiceTests.ExcludedFormat_IsIgnored_WhileNormalCopyIsCaptured depende do clipboard real e é
 # instável: roda à parte, com até três tentativas.
-$flaky = 'FullyQualifiedName~WindowsClipboardServiceTests.ExcludedFormat_IsIgnored_WhileNormalCopyIsCaptured'
-$originalTemp = $env:TEMP
-$originalTmp = $env:TMP
-$testTemp = Join-Path $PSScriptRoot 'release-out\test-temp'
-New-Item -ItemType Directory -Force -Path $testTemp | Out-Null
-$env:TEMP = $testTemp
-$env:TMP = $testTemp
-try {
-    Write-Host 'Rodando os testes...'
-    dotnet test DynamicIsland.slnx --filter ($flaky.Replace('~', '!~'))
-    if ($LASTEXITCODE -ne 0) { throw 'Os testes falharam. Nada foi publicado.' }
-    $flakyPassed = $false
-    foreach ($attempt in 1..3) {
-        dotnet test tests/Island.Windows.Tests/Island.Windows.Tests.csproj --no-build --filter $flaky
-        if ($LASTEXITCODE -eq 0) { $flakyPassed = $true; break }
-        Write-Warning "Teste instável de clipboard falhou (tentativa $attempt de 3)."
+function Invoke-TestGate {
+    $flaky = 'FullyQualifiedName~WindowsClipboardServiceTests.ExcludedFormat_IsIgnored_WhileNormalCopyIsCaptured'
+    $originalTemp = $env:TEMP
+    $originalTmp = $env:TMP
+    $testTemp = Join-Path $PSScriptRoot 'release-out\test-temp'
+    New-Item -ItemType Directory -Force -Path $testTemp | Out-Null
+    $env:TEMP = $testTemp
+    $env:TMP = $testTemp
+    try {
+        Write-Host 'Rodando os testes...'
+        # Uma suíte por vez: os testes de input/clipboard/timing compartilham o SO e ficam instáveis quando as
+        # três suítes rodam em paralelo sob carga (SettingsTamperWatch/Input já falharam assim).
+        $projects = @(
+            'tests/Island.Core.Tests/Island.Core.Tests.csproj',
+            'tests/Island.Windows.Tests/Island.Windows.Tests.csproj',
+            'tools/SysGuard.Tests/SysGuard.Tests.csproj'
+        )
+        foreach ($project in $projects) {
+            dotnet test $project --filter ($flaky.Replace('~', '!~'))
+            if ($LASTEXITCODE -ne 0) { throw "Os testes de $project falharam. Nada foi publicado." }
+        }
+        $flakyPassed = $false
+        foreach ($attempt in 1..3) {
+            dotnet test tests/Island.Windows.Tests/Island.Windows.Tests.csproj --no-build --filter $flaky
+            if ($LASTEXITCODE -eq 0) { $flakyPassed = $true; break }
+            Write-Warning "Teste instável de clipboard falhou (tentativa $attempt de 3)."
+        }
+        if (-not $flakyPassed) { throw 'O teste de clipboard falhou nas três tentativas. Nada foi publicado.' }
     }
-    if (-not $flakyPassed) { throw 'O teste de clipboard falhou nas três tentativas. Nada foi publicado.' }
-} finally {
-    $env:TEMP = $originalTemp
-    $env:TMP = $originalTmp
+    finally {
+        $env:TEMP = $originalTemp
+        $env:TMP = $originalTmp
+    }
 }
 
-$originalProps = $text
-$text = $text -replace '<Version>[^<]+</Version>', "<Version>$Version</Version>"
-Set-Content -LiteralPath $props -Value $text -NoNewline
-
-# Qualquer falha até o commit devolve Directory.Build.props à versão anterior: nada foi publicado.
-try {
+function Build-ReleaseArtifact {
     $out = Join-Path $PSScriptRoot 'release-out'
     $publish = Join-Path $out 'publish'
-    $zip = Join-Path $out "DynamicIsland-$Version-win-x64.zip"
-    Remove-Item -LiteralPath $out -Recurse -Force -ErrorAction SilentlyContinue
+    $zipPath = Join-Path $out "DynamicIsland-$Version-win-x64.zip"
+    if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $out | Out-Null
 
     Write-Host "Compilando $tag..."
-    dotnet publish src/Island.App/Island.App.csproj -c Release -r win-x64 --self-contained false -o $publish
+    dotnet publish src/Island.App/Island.App.csproj -c Release -r win-x64 --self-contained false -o $publish | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'dotnet publish falhou.' }
 
     # Smoke test: abre o build publicado (serviços falsos, sem travar na instância aberta) e exige código de saída 0.
@@ -102,22 +141,67 @@ try {
         throw "O build publicado NÃO abre (código $($smoke.ExitCode)). Veja %LocalAppData%\DynamicIsland\logs\island-*.log. Nada foi publicado."
     }
 
-    [System.IO.Compression.ZipFile]::CreateFromDirectory($publish, $zip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
-} catch {
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($publish, $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+    return $zipPath
+}
+
+# ---- Fase 1: preparar e empacotar (nada é enviado ao GitHub ainda) ----
+Invoke-TestGate
+
+$originalProps = $text
+if (-not $resuming) {
+    $text = $text -replace '<Version>[^<]+</Version>', "<Version>$Version</Version>"
+    Set-Content -LiteralPath $props -Value $text -NoNewline
+}
+
+try {
+    $zip = Build-ReleaseArtifact
+}
+catch {
     Set-Content -LiteralPath $props -Value $originalProps -NoNewline
     throw
 }
 
-git add -- Directory.Build.props
-git commit -m "Release $tag"
-if ($LASTEXITCODE -ne 0) { throw 'git commit falhou.' }
-git tag $tag
-git push origin HEAD
-if ($LASTEXITCODE -ne 0) { throw 'git push falhou.' }
-git push origin $tag
-if ($LASTEXITCODE -ne 0) { throw 'git push da tag falhou.' }
+# ---- Fase 2: publicar (retomável; cada passo verifica o estado remoto antes de repetir) ----
+if (-not $resuming) {
+    git add -- Directory.Build.props
+    git commit -m "Release $tag"
+    if ($LASTEXITCODE -ne 0) {
+        Set-Content -LiteralPath $props -Value $originalProps -NoNewline
+        throw 'git commit falhou.'
+    }
+}
 
-gh release create $tag $zip --title $tag --generate-notes
-if ($LASTEXITCODE -ne 0) { throw 'gh release create falhou.' }
+if (-not (git tag --list $tag)) {
+    git tag $tag
+    if ($LASTEXITCODE -ne 0) { throw 'git tag falhou.' }
+}
+$tagCommit = (git rev-list -n 1 $tag).Trim()
+$headCommit = (git rev-parse HEAD).Trim()
+if ($tagCommit -ne $headCommit) { throw "A tag $tag aponta para $tagCommit, mas HEAD é $headCommit. Nada foi enviado; resolva a tag antes de retomar." }
+
+git push origin HEAD
+if ($LASTEXITCODE -ne 0) {
+    throw "git push de main falhou. O commit local e o zip em release-out\DynamicIsland-$Version-win-x64.zip estão prontos; rode .\release.ps1 novamente para retomar $tag sem subir a versão."
+}
+
+$remoteTag = git ls-remote --tags origin "refs/tags/$tag"
+if ($LASTEXITCODE -ne 0) { throw 'git ls-remote falhou.' }
+if (-not $remoteTag) {
+    git push origin $tag
+    if ($LASTEXITCODE -ne 0) {
+        throw "git push da tag $tag falhou. O commit já está em main; rode .\release.ps1 novamente para retomar a tag/Release sem subir a versão."
+    }
+}
+
+$releaseExists = $false
+gh release view $tag --json tagName 2>$null | Out-Null
+if ($LASTEXITCODE -eq 0) { $releaseExists = $true }
+if (-not $releaseExists) {
+    gh release create $tag $zip --title $tag --generate-notes
+    if ($LASTEXITCODE -ne 0) {
+        throw "gh release create falhou. O commit e a tag $tag já estão no remoto; rode .\release.ps1 novamente para retomar apenas a Release."
+    }
+}
 
 Write-Host "Pronto: $tag publicada. Os apps instalados se atualizam pelo menu da ilha."

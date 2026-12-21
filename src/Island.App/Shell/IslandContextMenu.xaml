@@ -1,6 +1,7 @@
 <ContextMenu x:Class="Island.App.Shell.IslandContextMenu"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="clr-namespace:Island.App.Localization"
              Background="Transparent"
              BorderThickness="0"
              Padding="0"
@@ -72,7 +73,7 @@
         </ControlTemplate>
     </ContextMenu.Template>
 
-    <MenuItem x:Name="CustomizeItem" Header="Customize Shelf">
+    <MenuItem x:Name="CustomizeItem" Header="{x:Static loc:AppStrings.MenuCustomizeShelf}">
         <MenuItem.Icon>
             <Viewbox Width="18" Height="18">
                 <Canvas Width="24" Height="24">
@@ -87,7 +88,7 @@
         </MenuItem.Icon>
     </MenuItem>
 
-    <MenuItem x:Name="ClipboardMenuItem" Header="Open Clipboard">
+    <MenuItem x:Name="ClipboardMenuItem" Header="{x:Static loc:AppStrings.MenuOpenClipboard}">
         <MenuItem.Icon>
             <Viewbox Width="18" Height="18">
                 <Canvas Width="24" Height="24">
@@ -102,7 +103,7 @@
         </MenuItem.Icon>
     </MenuItem>
 
-    <MenuItem x:Name="TasksMenuItem" Header="Tarefas do foco">
+    <MenuItem x:Name="TasksMenuItem" Header="{x:Static loc:AppStrings.MenuTasks}">
         <MenuItem.Icon>
             <Viewbox Width="18" Height="18">
                 <Canvas Width="24" Height="24">
@@ -117,7 +118,7 @@
         </MenuItem.Icon>
     </MenuItem>
 
-    <MenuItem x:Name="MentalSiteMenuItem" Header="Abrir Rotina Blindada (HTTPS)">
+    <MenuItem x:Name="MentalSiteMenuItem" Header="{x:Static loc:AppStrings.MenuOpenMentalSite}">
         <MenuItem.Icon>
             <Viewbox Width="18" Height="18">
                 <Canvas Width="24" Height="24">
@@ -132,7 +133,7 @@
         </MenuItem.Icon>
     </MenuItem>
 
-    <MenuItem x:Name="StopMentalSiteMenuItem" Header="Encerrar site Rotina Blindada" Visibility="Collapsed">
+    <MenuItem x:Name="StopMentalSiteMenuItem" Header="{x:Static loc:AppStrings.MenuStopMentalSite}" Visibility="Collapsed">
         <MenuItem.Icon>
             <Viewbox Width="18" Height="18">
                 <Canvas Width="24" Height="24">
@@ -145,7 +146,7 @@
         </MenuItem.Icon>
     </MenuItem>
 
-    <MenuItem x:Name="MinimizeItem" Header="Minimize">
+    <MenuItem x:Name="MinimizeItem" Header="{x:Static loc:AppStrings.MenuMinimize}">
         <MenuItem.Icon>
             <Viewbox Width="18" Height="18">
                 <Canvas Width="24" Height="24">
@@ -161,7 +162,7 @@
     </MenuItem>
 
     <!-- Only offered while the island sits at a dragged position. -->
-    <MenuItem x:Name="ResetPositionItem" Header="Reset position" Visibility="Collapsed">
+    <MenuItem x:Name="ResetPositionItem" Header="{x:Static loc:AppStrings.MenuResetPosition}" Visibility="Collapsed">
         <MenuItem.Icon>
             <Viewbox Width="18" Height="18">
                 <Canvas Width="24" Height="24">
@@ -179,7 +180,7 @@
     <Separator />
 
     <!-- Always offered; clicking it checks first when no newer release is known yet. The version label is set at runtime. -->
-    <MenuItem x:Name="UpdateItem" Header="Install update">
+    <MenuItem x:Name="UpdateItem" Header="{x:Static loc:AppStrings.MenuInstallUpdate}">
         <MenuItem.Icon>
             <Viewbox Width="18" Height="18">
                 <Canvas Width="24" Height="24">
@@ -195,7 +196,7 @@
     </MenuItem>
 
     <!-- Check-only option; the result is reported as a notice. -->
-    <MenuItem x:Name="CheckUpdateItem" Header="Check for updates">
+    <MenuItem x:Name="CheckUpdateItem" Header="{x:Static loc:AppStrings.MenuCheckForUpdates}">
         <MenuItem.Icon>
             <Viewbox Width="18" Height="18">
                 <Canvas Width="24" Height="24">
@@ -210,7 +211,7 @@
         </MenuItem.Icon>
     </MenuItem>
 
-    <MenuItem x:Name="SettingsItem" Header="Open Settings">
+    <MenuItem x:Name="SettingsItem" Header="{x:Static loc:AppStrings.MenuOpenSettings}">
         <MenuItem.Icon>
             <Viewbox Width="18" Height="18">
                 <Canvas Width="24" Height="24">

@@ -2,7 +2,6 @@ using Island.Core.Abstractions;
 using Island.Core.Models;
 using Microsoft.Extensions.Logging;
 using Windows.Devices.Enumeration;
-using Windows.Foundation;
 
 namespace Island.Windows.Devices;
 
@@ -17,9 +16,29 @@ public sealed class WindowsDeviceNoticeSource : ISystemNoticeSource
     private const string InstanceProperty = "System.Devices.DeviceInstanceId";
     private const string DisplayNameProperty = "System.ItemNameDisplay";
 
+    private static readonly string[] RequestedBluetoothProperties =
+    {
+        ConnectedProperty, ContainerProperty, AepContainerProperty, AddressProperty, DisplayNameProperty,
+    };
+
+    /// <summary>
+    /// How many watchers of each kind must finish their first enumeration before its devices count as a baseline.
+    /// One USB watcher and two Bluetooth watchers (classic + LE).
+    /// </summary>
+    internal static IReadOnlyDictionary<DevicePresenceKind, int> DefaultBaseline { get; } =
+        new Dictionary<DevicePresenceKind, int>
+        {
+            [DevicePresenceKind.Usb] = 1,
+            [DevicePresenceKind.Bluetooth] = 2,
+        };
+
     private readonly object _gate = new();
     private readonly DevicePresenceTracker _tracker = new();
     private readonly ILogger? _logger;
+    private readonly Func<IDeviceWatcherAdapter> _usbFactory;
+    private readonly Func<IDeviceWatcherAdapter> _bluetoothFactory;
+    private readonly Func<IDeviceWatcherAdapter> _bluetoothLeFactory;
+    private readonly IReadOnlyDictionary<DevicePresenceKind, int> _baselineTemplate;
     private readonly List<WatcherState> _watchers = new();
     private readonly Queue<Notice> _pendingNotices = new();
     private bool _started;
@@ -27,9 +46,35 @@ public sealed class WindowsDeviceNoticeSource : ISystemNoticeSource
     private bool _drainingNotices;
     private readonly Dictionary<DevicePresenceKind, int> _baselineRemaining = new();
 
-    public WindowsDeviceNoticeSource(ILogger<WindowsDeviceNoticeSource>? logger = null) => _logger = logger;
+    public WindowsDeviceNoticeSource(ILogger<WindowsDeviceNoticeSource>? logger = null)
+        : this(logger,
+            CreateUsbWatcher,
+            CreateBluetoothWatcher,
+            CreateBluetoothLeWatcher,
+            DefaultBaseline)
+    {
+    }
+
+    internal WindowsDeviceNoticeSource(
+        ILogger? logger,
+        Func<IDeviceWatcherAdapter> usbFactory,
+        Func<IDeviceWatcherAdapter> bluetoothFactory,
+        Func<IDeviceWatcherAdapter> bluetoothLeFactory,
+        IReadOnlyDictionary<DevicePresenceKind, int>? baseline = null)
+    {
+        _logger = logger;
+        _usbFactory = usbFactory ?? throw new ArgumentNullException(nameof(usbFactory));
+        _bluetoothFactory = bluetoothFactory ?? throw new ArgumentNullException(nameof(bluetoothFactory));
+        _bluetoothLeFactory = bluetoothLeFactory ?? throw new ArgumentNullException(nameof(bluetoothLeFactory));
+        _baselineTemplate = baseline ?? DefaultBaseline;
+    }
 
     public event EventHandler<Notice>? NoticeRaised;
+
+    internal bool IsDrainingNotices
+    {
+        get { lock (_gate) return _drainingNotices; }
+    }
 
     public void Start()
     {
@@ -37,18 +82,19 @@ public sealed class WindowsDeviceNoticeSource : ISystemNoticeSource
         {
             if (_started || _disposed) return;
             _started = true;
-            _baselineRemaining[DevicePresenceKind.Usb] = 1;
-            _baselineRemaining[DevicePresenceKind.Bluetooth] = 2;
+            _baselineRemaining.Clear();
+            foreach ((DevicePresenceKind kind, int count) in _baselineTemplate)
+                _baselineRemaining[kind] = count;
         }
 
-        StartWatcher(DevicePresenceKind.Usb, CreateUsbWatcher);
-        StartWatcher(DevicePresenceKind.Bluetooth, CreateBluetoothWatcher);
-        StartWatcher(DevicePresenceKind.Bluetooth, CreateBluetoothLeWatcher);
+        StartWatcher(DevicePresenceKind.Usb, _usbFactory);
+        StartWatcher(DevicePresenceKind.Bluetooth, _bluetoothFactory);
+        StartWatcher(DevicePresenceKind.Bluetooth, _bluetoothLeFactory);
     }
 
-    private void StartWatcher(DevicePresenceKind kind, Func<DeviceWatcher> factory)
+    private void StartWatcher(DevicePresenceKind kind, Func<IDeviceWatcherAdapter> factory)
     {
-        DeviceWatcher watcher;
+        IDeviceWatcherAdapter watcher;
         try { watcher = factory(); }
         catch (Exception ex)
         {
@@ -81,6 +127,7 @@ public sealed class WindowsDeviceNoticeSource : ISystemNoticeSource
         {
             Detach(state);
             try { watcher.Stop(); } catch { }
+            try { watcher.Dispose(); } catch { }
             return;
         }
 
@@ -89,30 +136,26 @@ public sealed class WindowsDeviceNoticeSource : ISystemNoticeSource
             _logger?.LogWarning(startError, "Could not start {Kind} device watcher.", kind);
             CompleteBaseline(state);
             Detach(state);
+            lock (_gate) _watchers.Remove(state);
         }
     }
 
-    private DeviceWatcher CreateUsbWatcher() => DeviceInformation.CreateWatcher(
+    private static IDeviceWatcherAdapter CreateUsbWatcher() => new WinRtDeviceWatcherAdapter(DeviceInformation.CreateWatcher(
         $"System.Devices.InterfaceClassGuid:=\"{UsbInterfaceGuid}\"",
         new[] { ContainerProperty, AepContainerProperty, DisplayNameProperty, InstanceProperty },
-        DeviceInformationKind.DeviceInterface);
+        DeviceInformationKind.DeviceInterface));
 
-    private static DeviceWatcher CreateBluetoothWatcher() => DeviceInformation.CreateWatcher(
+    private static IDeviceWatcherAdapter CreateBluetoothWatcher() => new WinRtDeviceWatcherAdapter(DeviceInformation.CreateWatcher(
         global::Windows.Devices.Bluetooth.BluetoothDevice.GetDeviceSelector(),
         RequestedBluetoothProperties,
-        DeviceInformationKind.AssociationEndpoint);
+        DeviceInformationKind.AssociationEndpoint));
 
-    private static DeviceWatcher CreateBluetoothLeWatcher() => DeviceInformation.CreateWatcher(
+    private static IDeviceWatcherAdapter CreateBluetoothLeWatcher() => new WinRtDeviceWatcherAdapter(DeviceInformation.CreateWatcher(
         global::Windows.Devices.Bluetooth.BluetoothLEDevice.GetDeviceSelector(),
         RequestedBluetoothProperties,
-        DeviceInformationKind.AssociationEndpoint);
+        DeviceInformationKind.AssociationEndpoint));
 
-    private static readonly string[] RequestedBluetoothProperties =
-    {
-        ConnectedProperty, ContainerProperty, AepContainerProperty, AddressProperty, DisplayNameProperty,
-    };
-
-    private void OnAdded(WatcherState state, DeviceInformation info)
+    private void OnAdded(WatcherState state, DeviceSnapshot info)
     {
         if (state.Kind == DevicePresenceKind.Usb)
         {
@@ -123,7 +166,7 @@ public sealed class WindowsDeviceNoticeSource : ISystemNoticeSource
         Apply(state, EndpointKey(state.Kind, info.Id), GroupId(state.Kind, info), IsConnected(info), Name(info));
     }
 
-    private void OnUpdated(WatcherState state, DeviceInformationUpdate update)
+    private void OnUpdated(WatcherState state, DeviceSnapshot update)
     {
         string endpointId = EndpointKey(state.Kind, update.Id);
         try
@@ -142,7 +185,7 @@ public sealed class WindowsDeviceNoticeSource : ISystemNoticeSource
                     ?? endpointId;
                 string? name = StringProperty(update, DisplayNameProperty);
                 bool connected = state.Kind == DevicePresenceKind.Usb
-                    || (update.Properties.ContainsKey(ConnectedProperty)
+                    || (update.TryGetProperty(ConnectedProperty, out _)
                         ? BoolProperty(update, ConnectedProperty)
                         : previous?.Connected == true);
                 QueueTransitionsLocked(_tracker.AddOrUpdate(state.Kind, endpointId, groupId, connected, name));
@@ -151,7 +194,7 @@ public sealed class WindowsDeviceNoticeSource : ISystemNoticeSource
         catch (Exception ex) { _logger?.LogDebug(ex, "Ignoring malformed device update {Id}.", endpointId); }
     }
 
-    private void OnRemoved(WatcherState state, DeviceInformationUpdate update) => Remove(state, EndpointKey(state.Kind, update.Id));
+    private void OnRemoved(WatcherState state, string id) => Remove(state, EndpointKey(state.Kind, id));
 
     private void Apply(WatcherState state, string endpointId, string groupId, bool connected, string? name)
     {
@@ -275,39 +318,43 @@ public sealed class WindowsDeviceNoticeSource : ISystemNoticeSource
             Detach(state);
             try { state.Watcher.Stop(); }
             catch (Exception ex) { _logger?.LogDebug(ex, "Stopping device watcher failed."); }
+            try { state.Watcher.Dispose(); }
+            catch (Exception ex) { _logger?.LogDebug(ex, "Disposing device watcher failed."); }
         }
     }
 
-    private static string GroupId(DevicePresenceKind kind, DeviceInformation info) =>
-        ValidGroup(StringProperty(info, ContainerProperty))
-        ?? ValidGroup(StringProperty(info, AepContainerProperty))
-        ?? ValidGroup(kind == DevicePresenceKind.Bluetooth ? StringProperty(info, AddressProperty) : null)
-        ?? ValidGroup(StringProperty(info, InstanceProperty))
-        ?? info.Id;
+    internal static string ResolveGroupId(DevicePresenceKind kind,
+        string? container, string? aepContainer, string? address, string? instanceId, string fallbackId) =>
+        ValidGroup(container)
+        ?? ValidGroup(aepContainer)
+        ?? ValidGroup(kind == DevicePresenceKind.Bluetooth ? address : null)
+        ?? ValidGroup(instanceId)
+        ?? fallbackId;
 
-    private static string EndpointKey(DevicePresenceKind kind, string id) => $"{kind}:{id}";
+    private static string GroupId(DevicePresenceKind kind, DeviceSnapshot info) => ResolveGroupId(kind,
+        StringProperty(info, ContainerProperty),
+        StringProperty(info, AepContainerProperty),
+        StringProperty(info, AddressProperty),
+        StringProperty(info, InstanceProperty),
+        info.Id);
+
+    internal static string EndpointKey(DevicePresenceKind kind, string id) => $"{kind}:{id}";
 
     private static string? ValidGroup(string? value) =>
         string.IsNullOrWhiteSpace(value) || Guid.TryParse(value, out Guid guid) && guid == Guid.Empty
             ? null
             : value;
 
-    private static string? Name(DeviceInformation info) =>
+    private static string? Name(DeviceSnapshot info) =>
         string.IsNullOrWhiteSpace(info.Name) ? StringProperty(info, DisplayNameProperty) : info.Name;
 
-    private static bool IsConnected(DeviceInformation info) => BoolProperty(info, ConnectedProperty);
+    private static bool IsConnected(DeviceSnapshot info) => BoolProperty(info, ConnectedProperty);
 
-    private static string? StringProperty(DeviceInformation info, string key) =>
-        info.Properties.TryGetValue(key, out object? value) ? value?.ToString() : null;
+    private static string? StringProperty(DeviceSnapshot info, string key) =>
+        info.TryGetProperty(key, out object? value) ? value?.ToString() : null;
 
-    private static bool BoolProperty(DeviceInformation info, string key) =>
-        info.Properties.TryGetValue(key, out object? value) && value is bool connected && connected;
-
-    private static string? StringProperty(DeviceInformationUpdate info, string key) =>
-        info.Properties.TryGetValue(key, out object? value) ? value?.ToString() : null;
-
-    private static bool BoolProperty(DeviceInformationUpdate info, string key) =>
-        info.Properties.TryGetValue(key, out object? value) && value is bool connected && connected;
+    private static bool BoolProperty(DeviceSnapshot info, string key) =>
+        info.TryGetProperty(key, out object? value) && value is bool connected && connected;
 
     private static void Detach(WatcherState state)
     {
@@ -320,26 +367,26 @@ public sealed class WindowsDeviceNoticeSource : ISystemNoticeSource
 
     private sealed class WatcherState
     {
-        public WatcherState(WindowsDeviceNoticeSource owner, DevicePresenceKind kind, DeviceWatcher watcher)
+        public WatcherState(WindowsDeviceNoticeSource owner, DevicePresenceKind kind, IDeviceWatcherAdapter watcher)
         {
             Owner = owner;
             Kind = kind;
             Watcher = watcher;
-            OnAdded = (_, info) => owner.OnAdded(this, info);
-            OnUpdated = (_, update) => owner.OnUpdated(this, update);
-            OnRemoved = (_, update) => owner.OnRemoved(this, update);
-            OnEnumerationCompleted = (_, _) => owner.OnEnumerationCompleted(this);
-            OnStopped = (_, _) => owner.OnStopped(this);
+            OnAdded = info => owner.OnAdded(this, info);
+            OnUpdated = update => owner.OnUpdated(this, update);
+            OnRemoved = id => owner.OnRemoved(this, id);
+            OnEnumerationCompleted = () => owner.OnEnumerationCompleted(this);
+            OnStopped = () => owner.OnStopped(this);
         }
 
         public DevicePresenceKind Kind { get; }
-        public DeviceWatcher Watcher { get; }
+        public IDeviceWatcherAdapter Watcher { get; }
         public bool EnumerationCompleted { get; set; }
-        public TypedEventHandler<DeviceWatcher, DeviceInformation> OnAdded { get; }
-        public TypedEventHandler<DeviceWatcher, DeviceInformationUpdate> OnUpdated { get; }
-        public TypedEventHandler<DeviceWatcher, DeviceInformationUpdate> OnRemoved { get; }
-        public TypedEventHandler<DeviceWatcher, object> OnEnumerationCompleted { get; }
-        public TypedEventHandler<DeviceWatcher, object> OnStopped { get; }
+        public Action<DeviceSnapshot> OnAdded { get; }
+        public Action<DeviceSnapshot> OnUpdated { get; }
+        public Action<string> OnRemoved { get; }
+        public Action OnEnumerationCompleted { get; }
+        public Action OnStopped { get; }
         private WindowsDeviceNoticeSource Owner { get; }
     }
 }

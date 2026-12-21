@@ -22,6 +22,49 @@ public static class IslandPlacement
         return (uint)monitorIndex < (uint)monitors.Count ? monitors[monitorIndex] : monitors[0];
     }
 
+    /// <summary>
+    /// The monitor chosen by the saved stable identity (<see cref="IslandSettings.MonitorDevicePath"/>).
+    /// When the saved monitor is gone, falls back explicitly to the primary; when no identity was saved yet
+    /// (older settings), uses the legacy index and reports the device path to persist.
+    /// </summary>
+    public static MonitorResolution ResolveMonitor(IReadOnlyList<MonitorInfo> monitors, IslandSettings settings)
+    {
+        if (monitors.Count == 0)
+            return new MonitorResolution(
+                new MonitorInfo(0, true, 0, 0, 1920, 1080, 0, 0, 1920, 1080, 1.0),
+                FellBackToPrimary: false,
+                NeedsDevicePathMigration: false,
+                DevicePathToPersist: string.Empty);
+
+        string savedPath = (settings.MonitorDevicePath ?? string.Empty).Trim();
+        if (savedPath.Length > 0)
+        {
+            foreach (MonitorInfo monitor in monitors)
+            {
+                string candidate = (monitor.DevicePath ?? string.Empty).Trim();
+                if (candidate.Length > 0 && string.Equals(candidate, savedPath, StringComparison.OrdinalIgnoreCase))
+                    return new MonitorResolution(monitor, FellBackToPrimary: false, NeedsDevicePathMigration: false, DevicePathToPersist: string.Empty);
+            }
+
+            // The saved panel is not attached anymore: say so instead of silently using whatever index now points at it.
+            return new MonitorResolution(monitors[0], FellBackToPrimary: true, NeedsDevicePathMigration: false, DevicePathToPersist: string.Empty);
+        }
+
+        int index = settings.MonitorIndex;
+        bool valid = (uint)index < (uint)monitors.Count;
+        MonitorInfo chosen = valid ? monitors[index] : monitors[0];
+        string identity = (chosen.DevicePath ?? string.Empty).Trim();
+        return new MonitorResolution(
+            chosen,
+            FellBackToPrimary: !valid,
+            NeedsDevicePathMigration: identity.Length > 0,
+            DevicePathToPersist: identity);
+    }
+
+    /// <summary>The monitor chosen by <paramref name="settings"/>, resolving the saved device path with an explicit primary fallback.</summary>
+    public static MonitorInfo ChosenMonitor(IReadOnlyList<MonitorInfo> monitors, IslandSettings settings)
+        => ResolveMonitor(monitors, settings).Monitor;
+
     /// <summary>The monitor whose rectangle holds a physical point, or null when no monitor does.</summary>
     public static MonitorInfo? MonitorAt(IReadOnlyList<MonitorInfo> monitors, int x, int y)
     {
@@ -58,7 +101,7 @@ public static class IslandPlacement
     public static bool CustomPositionUsable(IslandSettings settings, IReadOnlyList<MonitorInfo> monitors)
     {
         if (!settings.UseCustomPosition) return false;
-        MonitorInfo chosen = ChosenMonitor(monitors, settings.MonitorIndex);
+        MonitorInfo chosen = ChosenMonitor(monitors, settings);
         return MonitorAt(monitors, settings.PositionX, settings.PositionY) is { } at && at.Equals(chosen);
     }
 
@@ -141,3 +184,10 @@ public static class IslandPlacement
     public static double ClampRange(double value, double min, double max) =>
         max < min ? (min + max) / 2.0 : Math.Clamp(value, min, max);
 }
+
+/// <summary>Outcome of resolving the saved monitor identity against the current monitors.</summary>
+public readonly record struct MonitorResolution(
+    MonitorInfo Monitor,
+    bool FellBackToPrimary,
+    bool NeedsDevicePathMigration,
+    string DevicePathToPersist);

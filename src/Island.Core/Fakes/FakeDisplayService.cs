@@ -29,6 +29,18 @@ public sealed class FakeDisplayService : IDisplayService
 
     public int StartCount { get; private set; }
 
+    public int EvaluateCount { get; private set; }
+
+    /// <summary>Reads the simulated state. The fake state only changes through <see cref="SetFullscreen"/>.</summary>
+    public bool Evaluate()
+    {
+        lock (_gate)
+        {
+            EvaluateCount++;
+            return _fullscreen;
+        }
+    }
+
     public void Start() => StartCount++;
 
     public void SetFullscreen(bool isFullscreen, bool isGame = false)

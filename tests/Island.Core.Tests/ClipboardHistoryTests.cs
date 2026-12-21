@@ -17,6 +17,21 @@ public class ClipboardHistoryTests
         ClipboardItem.FromImage(bytes, Epoch);
 
     [Fact]
+    public void FromText_uses_the_injected_time_provider_local_time()
+    {
+        var zone = TimeZoneInfo.CreateCustomTimeZone("test-0300", TimeSpan.FromHours(-3), "Test -03", "Test -03");
+        var clock = new FixedTimeProvider(new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero), zone);
+
+        ClipboardItem item = ClipboardItem.FromText("agora", timeProvider: clock);
+        ClipboardItem image = ClipboardItem.FromImage([1, 2], timeProvider: clock);
+
+        DateTimeOffset expected = new(2026, 1, 1, 9, 0, 0, TimeSpan.FromHours(-3));
+        Assert.Equal(expected, item.At);
+        Assert.Equal(expected, image.At);
+        Assert.Equal(TimeSpan.FromHours(-3), item.At.Offset);
+    }
+
+    [Fact]
     public void Newest_item_is_first_and_the_snapshot_is_a_copy()
     {
         var history = History();

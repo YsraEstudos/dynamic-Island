@@ -19,10 +19,10 @@
                 <wid:ShelfButton Width="30" Height="30" CornerRadius="15" Margin="6,0,0,0" Background="#1C1C1E"
                                  Icon="{StaticResource WidgetIcon.Square}" IconSize="15"
                                  IconBrush="{StaticResource TextSecondaryBrush}" />
-                <wid:ShelfButton Width="120" Height="30" CornerRadius="15" Margin="6,0,0,0" Background="#2C2C2E"
+                <wid:ShelfButton Width="160" Height="30" CornerRadius="15" Margin="6,0,0,0" Background="#2C2C2E"
                                  Icon="{StaticResource WidgetIcon.History}" IconSize="15"
                                  IconBrush="{StaticResource TextPrimaryBrush}"
-                                 LabelText="Clipboard" LabelBrush="{StaticResource TextPrimaryBrush}" />
+                                 LabelText="Área de transferência" LabelBrush="{StaticResource TextPrimaryBrush}" />
                 <wid:ShelfButton Width="30" Height="30" CornerRadius="15" Margin="6,0,0,0" Background="#1C1C1E"
                                  Icon="{StaticResource WidgetIcon.Plus}" IconSize="15"
                                  IconBrush="{StaticResource TextSecondaryBrush}" />
@@ -57,7 +57,7 @@
             </ScrollViewer>
 
             <TextBlock x:Name="EmptyText"
-                       Text="Nothing copied yet"
+                       Text="Nada copiado ainda"
                        FontSize="13"
                        Foreground="{StaticResource TextSecondaryBrush}"
                        HorizontalAlignment="Center"
@@ -75,7 +75,7 @@
                 CornerRadius="12"
                 Background="#1C1C1E">
             <wid:ShelfButton x:Name="ClearButton" Width="132" Height="30" CornerRadius="10" Background="#2A2A2A"
-                             LabelText="Clear history" LabelBrush="{StaticResource MutedRedBrush}" />
+                             LabelText="Limpar histórico" LabelBrush="{StaticResource MutedRedBrush}" />
         </Border>
     </Grid>
 </UserControl>

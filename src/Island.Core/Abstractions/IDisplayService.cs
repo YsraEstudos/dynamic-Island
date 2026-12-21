@@ -13,5 +13,11 @@ public interface IDisplayService : IDisposable
     /// </summary>
     bool IsGameFullscreenActive { get; }
 
+    /// <summary>
+    /// Recomputes fullscreen state for the current foreground window now and returns whether a fullscreen app is
+    /// active. Raises <see cref="FullscreenChanged"/> only when the state actually changed. Safe to call from any thread.
+    /// </summary>
+    bool Evaluate();
+
     void Start();
 }

@@ -67,7 +67,7 @@
         </Border>
 
         <Border x:Name="Card" BorderBrush="#303033" BorderThickness="1" CornerRadius="18">
-            <Grid x:Name="Content" Margin="16,12,16,12">
+            <Grid x:Name="CardContent" Margin="16,12,16,12">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>

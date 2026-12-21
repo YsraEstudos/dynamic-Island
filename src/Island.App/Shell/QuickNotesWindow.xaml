@@ -36,7 +36,7 @@
         <SolidColorBrush x:Key="NotesBorderBrush" Color="#2A3240"/>
         <SolidColorBrush x:Key="NotesTextBrush" Color="#F4F6FA"/>
         <SolidColorBrush x:Key="NotesMutedBrush" Color="#929CAA"/>
-        <SolidColorBrush x:Key="NotesFaintBrush" Color="#5F6978"/>
+        <SolidColorBrush x:Key="NotesFaintBrush" Color="#8892A1"/>
         <SolidColorBrush x:Key="NotesAccentBrush" Color="#65B6FF"/>
         <SolidColorBrush x:Key="NotesErrorBrush" Color="#FF8B8B"/>
         <SolidColorBrush x:Key="NotesGoldBrush" Color="#F5C451"/>
@@ -538,8 +538,10 @@
                                                         Background="{Binding Converter={StaticResource NoteDisplay}, ConverterParameter=Accent}"/>
                                                 <StackPanel Grid.Column="1">
                                                     <TextBlock Text="{Binding Converter={StaticResource NoteDisplay}, ConverterParameter=Title}"
+                                                               ToolTip="{Binding Converter={StaticResource NoteDisplay}, ConverterParameter=Title}"
                                                                FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis"/>
                                                     <TextBlock Text="{Binding Converter={StaticResource NoteDisplay}, ConverterParameter=Preview}"
+                                                               ToolTip="{Binding Converter={StaticResource NoteDisplay}, ConverterParameter=Preview}"
                                                                Visibility="{Binding Converter={StaticResource NoteDisplay}, ConverterParameter=HasPreview}"
                                                                Foreground="{StaticResource NotesMutedBrush}" FontSize="11.5"
                                                                Margin="0,3,0,0" MaxHeight="32"
@@ -547,11 +549,13 @@
                                                     <TextBlock Text="{Binding Converter={StaticResource NoteDisplay}, ConverterParameter=Tags}"
                                                                Visibility="{Binding Converter={StaticResource NoteDisplay}, ConverterParameter=HasTags}"
                                                                Foreground="{StaticResource NotesAccentBrush}" FontSize="10.5"
-                                                               Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
+                                                               Margin="0,4,0,0" TextTrimming="CharacterEllipsis"
+                                                               ToolTip="{Binding Converter={StaticResource NoteDisplay}, ConverterParameter=Tags}"/>
                                                     <TextBlock Text="{Binding Converter={StaticResource NoteDisplay}, ConverterParameter=Checklist}"
                                                                Visibility="{Binding Converter={StaticResource NoteDisplay}, ConverterParameter=HasChecklist}"
                                                                Foreground="{StaticResource NotesFaintBrush}" FontSize="10.5"
                                                                Margin="0,3,0,0"/>
+
                                                 </StackPanel>
                                                 <StackPanel Grid.Column="2" Margin="8,0,0,0" HorizontalAlignment="Right">
                                                     <TextBlock Text="★" Foreground="{StaticResource NotesGoldBrush}"

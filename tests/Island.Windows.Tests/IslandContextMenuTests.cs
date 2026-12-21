@@ -5,7 +5,7 @@ using Island.App.Shell;
 namespace Island.Windows.Tests;
 
 /// <summary>
-/// "Install update" must always be reachable: before any background check finds a release it is the item
+/// "Instalar atualização" must always be reachable: before any background check finds a release it is the item
 /// that triggers the check-and-install flow, so hiding it would leave the user with no way to update
 /// while the app was already running when the release came out.
 /// </summary>
@@ -24,15 +24,15 @@ public sealed class IslandContextMenuTests
             menu.SetUpdateAvailable(null);
             Assert.Equal(Visibility.Visible, install.Visibility);
             Assert.Equal(Visibility.Visible, check.Visibility);
-            Assert.Equal("Install update", install.Header);
+            Assert.Equal("Instalar atualização", install.Header);
 
             menu.SetUpdateAvailable("v0.4.46");
             Assert.Equal(Visibility.Visible, install.Visibility);
-            Assert.Equal("Install update (v0.4.46)", install.Header);
+            Assert.Equal("Instalar atualização (v0.4.46)", install.Header);
 
             menu.SetUpdateAvailable(null);
             Assert.Equal(Visibility.Visible, install.Visibility);
-            Assert.Equal("Install update", install.Header);
+            Assert.Equal("Instalar atualização", install.Header);
         });
     }
 

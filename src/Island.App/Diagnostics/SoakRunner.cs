@@ -130,7 +130,7 @@ public sealed class SoakRunner : IDisposable
             case 5:
                 _notices++;
                 _coordinator.Post(new IslandEvent.NoticeRaised(
-                    new Notice($"Soak notice {_notices}", "Stability run", "timer")));
+                    new Notice($"Soak notice {_notices}", "Stability run", NoticeGlyphs.Timer)));
                 break;
             case 6:
                 _coordinator.Post(new IslandEvent.ExpandRequested());

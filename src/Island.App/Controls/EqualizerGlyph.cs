@@ -17,6 +17,7 @@ public sealed class EqualizerGlyph : System.Windows.Controls.StackPanel, IFrameC
     private const double BarHeight = 14.0;
     private const double SettleSeconds = 0.22;
     private const double Zeta = 0.80;
+    private const double FrameSeconds = 1.0 / 30.0;
 
     private static readonly double[] StaticLevels = { 0.45, 1.0, 0.65, 0.35 };
 
@@ -30,7 +31,9 @@ public sealed class EqualizerGlyph : System.Windows.Controls.StackPanel, IFrameC
     private readonly double[] _nextRetargetAt = new double[BarCount];
     private readonly Random _random = new();
     private bool _animating;
+    private bool _springsBusy;
     private double _clock;
+    private double _accumulated;
 
     public EqualizerGlyph()
     {
@@ -68,6 +71,8 @@ public sealed class EqualizerGlyph : System.Windows.Controls.StackPanel, IFrameC
     {
         if (_animating == animating) return;
         _animating = animating;
+        _springsBusy = true;
+        _accumulated = 0.0;
 
         if (animating)
         {
@@ -82,23 +87,32 @@ public sealed class EqualizerGlyph : System.Windows.Controls.StackPanel, IFrameC
 
     public bool OnFrame(double dt)
     {
-        _clock += dt;
-        bool busy = false;
-
-        for (int i = 0; i < BarCount; i++)
+        _accumulated += dt;
+        if (_accumulated >= FrameSeconds)
         {
-            if (_animating && _clock >= _nextRetargetAt[i])
+            // Update at about 30 Hz regardless of the render rate: the bars do not need 60 Hz updates.
+            double step = _accumulated;
+            _accumulated = 0.0;
+            _clock += step;
+            bool busy = false;
+
+            for (int i = 0; i < BarCount; i++)
             {
-                _springs[i].SetTarget(0.25 + 0.75 * _random.NextDouble());
-                _nextRetargetAt[i] = _clock + 0.18 + 0.22 * _random.NextDouble();
+                if (_animating && _clock >= _nextRetargetAt[i])
+                {
+                    _springs[i].SetTarget(0.25 + 0.75 * _random.NextDouble());
+                    _nextRetargetAt[i] = _clock + 0.18 + 0.22 * _random.NextDouble();
+                }
+
+                bool settled = _springs[i].Advance(step);
+                _scales[i].ScaleY = _springs[i].Current;
+                if (!settled) busy = true;
             }
 
-            bool settled = _springs[i].Advance(dt);
-            _scales[i].ScaleY = _springs[i].Current;
-            if (!settled) busy = true;
+            _springsBusy = busy;
         }
 
-        return _animating || busy;
+        return _animating || _springsBusy;
     }
 
     private static void OnBarBrushChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)

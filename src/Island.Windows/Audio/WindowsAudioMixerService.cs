@@ -44,6 +44,9 @@ public sealed class WindowsAudioMixerService : IAudioMixerService, IMMNotificati
     /// <summary>Raised on the mixer thread. Subscribers marshal to the UI and must not block.</summary>
     public event EventHandler? Changed;
 
+    /// <summary>Raised on the mixer thread when only the peak meters changed. Subscribers marshal to the UI and must not block.</summary>
+    public event EventHandler? PeaksChanged;
+
     public IReadOnlyList<AppAudioSession> Sessions
     {
         get
@@ -265,14 +268,45 @@ public sealed class WindowsAudioMixerService : IAudioMixerService, IMMNotificati
         UpdateMeteringState();
 
         IReadOnlyList<AppAudioSession> next = _handles.Values.Select(handle => handle.ToSession()).ToArray();
-        bool changed;
+        bool structural;
+        bool peaks;
         lock (_gate)
         {
-            changed = !_sessions.SequenceEqual(next);
-            if (changed) _sessions = next;
+            structural = !SameStructure(_sessions, next);
+            peaks = !structural && !SamePeaks(_sessions, next);
+            if (structural || peaks) _sessions = next;
         }
 
-        if (changed) RaiseChanged();
+        // Peak-only changes go through PeaksChanged: the widget only moves the meter bars and never reorders or rebuilds rows.
+        if (structural) RaiseChanged();
+        else if (peaks) RaisePeaksChanged();
+    }
+
+    /// <summary>Session state as the list cares about: everything except the peak meter.</summary>
+    internal static bool SameStructure(IReadOnlyList<AppAudioSession> left, IReadOnlyList<AppAudioSession> right)
+    {
+        if (ReferenceEquals(left, right)) return true;
+        if (left.Count != right.Count) return false;
+
+        for (int i = 0; i < left.Count; i++)
+        {
+            AppAudioSession a = left[i];
+            AppAudioSession b = right[i];
+            if (a.Id != b.Id || a.Name != b.Name || a.ProcessId != b.ProcessId || a.ProcessName != b.ProcessName ||
+                a.Volume != b.Volume || a.Muted != b.Muted || a.Active != b.Active ||
+                !string.Equals(a.ExecutablePath, b.ExecutablePath, StringComparison.Ordinal))
+                return false;
+        }
+        return true;
+    }
+
+    private static bool SamePeaks(IReadOnlyList<AppAudioSession> left, IReadOnlyList<AppAudioSession> right)
+    {
+        for (int i = 0; i < left.Count; i++)
+        {
+            if (left[i].Peak != right[i].Peak) return false;
+        }
+        return true;
     }
 
     /// <summary>Metering runs only while a scope is open and some session is playing or still decaying.</summary>
@@ -337,6 +371,18 @@ public sealed class WindowsAudioMixerService : IAudioMixerService, IMMNotificati
         }
     }
 
+    private void RaisePeaksChanged()
+    {
+        try
+        {
+            PeaksChanged?.Invoke(this, EventArgs.Empty);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Audio mixer peak listener threw.");
+        }
+    }
+
     // ---- Callbacks from Core Audio threads: only queue work ----
 
     private void OnSessionCreated(object sender, IAudioSessionControl newSession) => ScheduleReconcile();
@@ -351,21 +397,21 @@ public sealed class WindowsAudioMixerService : IAudioMixerService, IMMNotificati
     private void ScheduleReconcile()
     {
         if (Interlocked.Exchange(ref _reconcileQueued, 1) != 0) return;
-        _thread.Post(() =>
+        if (!_thread.Post(() =>
         {
             Volatile.Write(ref _reconcileQueued, 0);
             Reconcile();
-        });
+        })) Volatile.Write(ref _reconcileQueued, 0);
     }
 
     private void SchedulePublish()
     {
         if (Interlocked.Exchange(ref _publishQueued, 1) != 0) return;
-        _thread.Post(() =>
+        if (!_thread.Post(() =>
         {
             Volatile.Write(ref _publishQueued, 0);
             Publish();
-        });
+        })) Volatile.Write(ref _publishQueued, 0);
     }
 
     // ---- IMMNotificationClient (arbitrary COM threads; must not throw) ----

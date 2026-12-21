@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Threading;
 using Island.Core.Files;
 using Button = System.Windows.Controls.Button;
 using Point = System.Windows.Point;
@@ -11,8 +12,16 @@ namespace Island.App.Shell;
 
 public partial class FileOrbitWindow
 {
-    private sealed record ActionMotion(FrameworkElement Visual, ScaleTransform Scale, RotateTransform Rotation, TranslateTransform Offset);
+    private sealed record ActionMotion(FrameworkElement Visual, ScaleTransform Scale, RotateTransform Rotation, TranslateTransform Offset)
+    {
+        public System.Windows.Media.Effects.DropShadowEffect? HoverShadow { get; set; }
+    }
+
+    private const double OrbitSpinDegreesPerTick = 360.0 / 500.0; // 50 s per turn at a 100 ms tick
+    private readonly RotateTransform _orbitRotation = new();
     private readonly Dictionary<Button, ActionMotion> _actionMotion = [];
+    private DispatcherTimer? _orbitTimer;
+    private double _orbitAngle;
     private bool _closingAnimation;
     private bool _closeReady;
     private bool _revealed;
@@ -182,6 +191,7 @@ public partial class FileOrbitWindow
         if (!reveal) ResetHub();
         if (_reduce)
         {
+            _orbitTimer?.Stop();
             Hub.BeginAnimation(OpacityProperty, null); Hub.Opacity = 1; Hub.RenderTransform = Transform.Identity;
             OrbitDecoration.BeginAnimation(OpacityProperty, null); OrbitDecoration.Opacity = 1; OrbitDecoration.RenderTransform = Transform.Identity;
             return;
@@ -196,9 +206,61 @@ public partial class FileOrbitWindow
         { BeginTime = TimeSpan.FromMilliseconds(reveal ? 70 : 100) });
         OrbitDecoration.Opacity = 0;
         OrbitDecoration.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(400)) { BeginTime = TimeSpan.FromMilliseconds(140) });
-        OrbitDecoration.RenderTransform = new RotateTransform();
-        ((RotateTransform)OrbitDecoration.RenderTransform).BeginAnimation(RotateTransform.AngleProperty,
-            new DoubleAnimation(0, 360, TimeSpan.FromSeconds(50)) { RepeatBehavior = RepeatBehavior.Forever });
+        StartOrbitDecoration();
+    }
+
+    /// <summary>
+    /// Slow decorative rotation of the orbit ring, driven by a 10 Hz timer instead of an endless per-frame
+    /// animation. It stops while motion is reduced, the orbit is hidden or the window closes.
+    /// </summary>
+    private void StartOrbitDecoration()
+    {
+        _orbitTimer?.Stop();
+        if (_reduce) return;
+
+        OrbitDecoration.RenderTransform = _orbitRotation;
+        _orbitRotation.Angle = _orbitAngle;
+        if (_orbitTimer is null)
+        {
+            _orbitTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(100) };
+            _orbitTimer.Tick += OnOrbitTick;
+            Closed += (_, _) => _orbitTimer?.Stop();
+            IsVisibleChanged += (_, _) => SyncOrbitTimer();
+        }
+        SyncOrbitTimer();
+    }
+
+    private void SyncOrbitTimer()
+    {
+        if (_orbitTimer is null) return;
+        if (_reduce || !IsVisible || OrbitPanel.Visibility != Visibility.Visible) _orbitTimer.Stop();
+        else if (!_orbitTimer.IsEnabled) _orbitTimer.Start();
+    }
+
+    private void OnOrbitTick(object? sender, EventArgs e)
+    {
+        if (_reduce || !IsVisible || OrbitPanel.Visibility != Visibility.Visible)
+        {
+            _orbitTimer?.Stop();
+            return;
+        }
+
+        _orbitAngle = (_orbitAngle + OrbitSpinDegreesPerTick) % 360.0;
+        _orbitRotation.Angle = _orbitAngle;
+    }
+
+    private static System.Windows.Media.Effects.DropShadowEffect CreateHoverShadow(RadialSectorButton sector)
+    {
+        // One frozen shadow per sector, reused on every hover instead of allocating per MouseEnter.
+        var shadow = new System.Windows.Media.Effects.DropShadowEffect
+        {
+            Color = sector.Accent,
+            BlurRadius = 16,
+            ShadowDepth = 0,
+            Opacity = .7,
+        };
+        shadow.Freeze();
+        return shadow;
     }
 
     private void Hover(Button button, bool on)
@@ -217,7 +279,7 @@ public partial class FileOrbitWindow
             ((SolidColorBrush)shape.Fill).BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(color, TimeSpan.FromMilliseconds(250)));
             ((SolidColorBrush)shape.Stroke).BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(color, TimeSpan.FromMilliseconds(250)));
         }
-        motion.Visual.Effect = on ? new System.Windows.Media.Effects.DropShadowEffect { Color = sector.Accent, BlurRadius = 16, ShadowDepth = 0, Opacity = .7 } : null;
+        motion.Visual.Effect = on ? (motion.HoverShadow ??= CreateHoverShadow(sector)) : null;
         if (on)
         {
             HubTitle.Text = FileOrbitActionVisuals.Label(action); HubDetail.Text = HubDescription(action);

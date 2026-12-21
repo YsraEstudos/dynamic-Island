@@ -64,6 +64,9 @@ public sealed class SettingsApplier(SettingsHolder holder, ISettingsStore store,
 
     public Action? Applied { get; set; }
 
+    /// <summary>Raised right before the store write, so watchers can ignore the app's own in-flight save.</summary>
+    public Action? Saving { get; set; }
+
     /// <summary>
     /// Raised right after a save this process made succeeded, so the settings tamper watch can tell it from a hand edit.
     /// Not raised when the save fails: the file did not change, and re-snapshotting it would hide an external edit.
@@ -82,6 +85,7 @@ public sealed class SettingsApplier(SettingsHolder holder, ISettingsStore store,
     {
         bool startupChanged = holder.Current.StartWithWindows != s.StartWithWindows;
         holder.Current = s;
+        try { Saving?.Invoke(); } catch (Exception ex) { log.LogDebug(ex, "Settings saving handler failed"); }
         Persist(s);
         if (startupChanged)
         {
@@ -134,9 +138,7 @@ public static class ServiceRegistration
     /// </summary>
     internal static void Configure(IServiceCollection s, bool demo, ILoggerFactory loggerFactory, string? dataDirectory)
     {
-        string DataFile(string name) => dataDirectory is null
-            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DynamicIsland", name)
-            : Path.Combine(dataDirectory, name);
+        string DataFile(string name) => dataDirectory is null ? Island.Windows.Shell.AppPaths.DataFile(name) : Path.Combine(dataDirectory, name);
 
         s.AddSingleton(loggerFactory);
         s.AddSingleton(typeof(ILogger<>), typeof(Logger<>));
@@ -213,8 +215,10 @@ public static class ServiceRegistration
         if (demo) s.AddSingleton<IPhoneBlockNotifier, FakePhoneBlockNotifier>();
         else
         {
+            string? fcmKeyPath = dataDirectory is null ? null : DataFile("fcm-service-account.json");
             s.AddSingleton<IPhoneBlockNotifier>(sp => new FcmPhoneBlockNotifier(
-                FcmPhoneBlockNotifier.CreateHttpClient(), log: sp.GetService<ILogger<FcmPhoneBlockNotifier>>()));
+                FcmPhoneBlockNotifier.CreateHttpClient(), keyPath: fcmKeyPath,
+                log: sp.GetService<ILogger<FcmPhoneBlockNotifier>>()));
             // Ack stream of the phone (ntfy topic derived from the FCM token). Only the real app confirms blocks with it.
             s.AddSingleton(sp => new PhoneBlockAckListener(PhoneBlockAckListener.CreateHttpClient(),
                 log: sp.GetService<ILogger<PhoneBlockAckListener>>()));
@@ -222,7 +226,7 @@ public static class ServiceRegistration
             // id, so reinstalling the app no longer needs the token to be copied into the settings by hand.
             s.AddSingleton(sp => new PhoneTokenSyncListener(
                 PhoneTokenSyncListener.CreateHttpClient(),
-                FcmPhoneBlockNotifier.ReadProjectId() ?? string.Empty,
+                FcmPhoneBlockNotifier.ReadProjectId(fcmKeyPath) ?? string.Empty,
                 log: sp.GetService<ILogger<PhoneTokenSyncListener>>()));
         }
 
@@ -261,6 +265,7 @@ public static class ServiceRegistration
         });
         s.AddSingleton(sp => new MentalBridgeServer(
             sp.GetRequiredService<MentalTracker>(),
+            staticRoot: dataDirectory is null ? null : DataFile("rotina-blindada"),
             log: sp.GetService<ILogger<MentalBridgeServer>>()));
         s.AddSingleton(sp => new MentalWindowEnforcer(
             sp.GetRequiredService<MentalTracker>(),
@@ -271,7 +276,11 @@ public static class ServiceRegistration
         // gets an inspector that sees no profiles, no file repair and no persisted state.
         s.AddSingleton(sp =>
         {
-            var files = new GuardExtensionFiles(GuardExtensionFiles.DefaultDirectory);
+            // In tests every file-backed path is redirected to the temporary data directory.
+            string extensionDirectory = dataDirectory is null
+                ? GuardExtensionFiles.DefaultDirectory
+                : DataFile("guard-extension");
+            var files = new GuardExtensionFiles(extensionDirectory);
             return new GuardExtensionWatchdogService(
                 sp.GetRequiredService<IVolumeService>(),
                 sp.GetRequiredService<IColorFilterService>(),
@@ -279,9 +288,7 @@ public static class ServiceRegistration
                 demo ? () => [] : GuardExtensionWatchdogService.RealInspector(files),
                 repairFiles: demo ? null : () => files.Repair(),
                 store: demo ? null : new JsonGuardPunishmentStore(
-                    dataDirectory is null
-                        ? JsonGuardPunishmentStore.DefaultPath
-                        : Path.Combine(dataDirectory, Path.GetFileName(JsonGuardPunishmentStore.DefaultPath)),
+                    DataFile("tampermonkey-watchdog.json"),
                     sp.GetService<ILogger<JsonGuardPunishmentStore>>()),
                 log: sp.GetService<ILogger<GuardExtensionWatchdogService>>());
         });
@@ -312,42 +319,33 @@ public static class ServiceRegistration
         // Capture: Ctrl+Alt+P print, Ctrl+Alt+R record. Demo mode uses the fake backend, which captures and writes nothing.
         if (demo) s.AddSingleton<IScreenCaptureService, FakeScreenCaptureService>();
         else s.AddSingleton<IScreenCaptureService, WindowsScreenCaptureService>();
+        string captureFolder = dataDirectory is null ? CaptureLibrary.DefaultFolder : DataFile("Capturas");
         s.AddSingleton(sp => new CaptureController(
-            sp.GetRequiredService<IScreenCaptureService>(), CaptureLibrary.DefaultFolder,
+            sp.GetRequiredService<IScreenCaptureService>(), captureFolder,
             notice => sp.GetRequiredService<IslandCoordinator>().Post(new IslandEvent.NoticeRaised(notice)),
-            CaptureLibrary.LatestScreenshot(CaptureLibrary.DefaultFolder)));
+            CaptureLibrary.LatestScreenshot(captureFolder)));
         s.AddSingleton(sp => new CaptureHotkeys(
             sp.GetRequiredService<CaptureController>(),
             key => new GlobalHotkey(GlobalHotkey.ModControl | GlobalHotkey.ModAlt, key),
             action => System.Windows.Application.Current.Dispatcher.BeginInvoke(action)));
+        s.AddSingleton<ICaptureShortcutStatus>(sp => sp.GetRequiredService<CaptureHotkeys>());
 
         // Mixer
         if (demo) s.AddSingleton<IAudioMixerService, FakeAudioMixerService>();
         else s.AddSingleton<IAudioMixerService, WindowsAudioMixerService>();
 
-        s.AddSingleton(sp => new ShelfContext(
-            sp.GetRequiredService<PomodoroTimer>(), sp.GetRequiredService<AngryPomodoro>(), sp.GetRequiredService<PomodoroSchedule>(),
-            sp.GetRequiredService<FileTray>(),
-            sp.GetRequiredService<ClipboardHistory>(), sp.GetRequiredService<IClipboardService>(),
-            sp.GetRequiredService<IMediaService>(), sp.GetRequiredService<CalendarAgenda>(),
-            sp.GetRequiredService<QuickNotesService>(), sp.GetRequiredService<IQuickNotesWindowHost>(),
-            sp.GetRequiredService<Func<IslandSettings>>(),
-            sp.GetRequiredService<SettingsApplier>().Apply,
-            sp.GetRequiredService<BudgetBook>(), sp.GetRequiredService<IBudgetWindowHost>(),
-            sp.GetRequiredService<GameNotesService>(), sp.GetRequiredService<IGameNotesWindowHost>(),
-            sp.GetRequiredService<PerformanceMonitor>(),
-            sp.GetRequiredService<CaptureController>(), sp.GetRequiredService<CaptureHotkeys>(),
-            sp.GetRequiredService<IAudioMixerService>(),
-            // Simulated services stay silent: --demo never opens an audio device for the focus sounds.
-            focusAudioOutput: () => demo ? new NullFocusAudioOutput() : new FocusAudioOutput(),
-            weeklySchedule: sp.GetRequiredService<PomodoroWeeklySchedule>(),
-            angryDesktop: sp.GetRequiredService<AngryDesktopLock>(),
-            desktops: sp.GetRequiredService<IVirtualDesktopService>(),
-            focusTasks: sp.GetRequiredService<PomodoroTaskLink>()));
+        // Simulated services stay silent: --demo never opens an audio device for the focus sounds.
+        s.AddSingleton<Func<IFocusAudioOutput>>(_ => () => demo ? new NullFocusAudioOutput() : new FocusAudioOutput());
+        s.AddSingleton<Action<IslandSettings>>(sp => sp.GetRequiredService<SettingsApplier>().Apply);
+        // Constructor injection lets ValidateOnBuild check every ShelfContext dependency instead of only the factory lambda.
+        s.AddSingleton<ShelfContext>();
         if (demo) s.AddSingleton<IUpdateService, FakeUpdateService>();
         else s.AddSingleton<IUpdateService>(sp => new GitHubUpdateService(
             GitHubUpdateService.CreateHttpClient(), () => sp.GetRequiredService<SettingsHolder>().Current.UpdateRepository,
-            GitHubUpdateService.RunningVersion(typeof(ServiceRegistration).Assembly), log: sp.GetService<ILogger<GitHubUpdateService>>()));
+            GitHubUpdateService.RunningVersion(typeof(ServiceRegistration).Assembly),
+            downloadDirectory: dataDirectory is null ? null : DataFile("updates"),
+            log: sp.GetService<ILogger<GitHubUpdateService>>(),
+            handshake: dataDirectory is null ? null : new Island.Windows.Updates.UpdateHandshake(DataFile("update-state"))));
         // Weather for the idle capsule (Open-Meteo, no key). Demo uses fakes: no network and no file.
         if (demo)
         {

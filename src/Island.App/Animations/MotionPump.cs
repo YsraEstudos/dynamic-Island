@@ -42,11 +42,21 @@ public static class MotionPump
         _hasLast = true;
         dt = Math.Clamp(dt, 0.0, MaxStep);
 
-        // Iterate over a snapshot: clients may call Request() while stepping.
-        foreach (IFrameClient client in Clients.ToArray())
+        // Iterate over the clients present when the frame started without allocating a snapshot. A client that
+        // returns false is dropped and the list is compacted in place; clients added by Request() during the
+        // frame are kept at the tail and first stepped on the next frame.
+        int count = Clients.Count;
+        int write = 0;
+        for (int read = 0; read < count; read++)
         {
-            if (!client.OnFrame(dt)) Clients.Remove(client);
+            IFrameClient client = Clients[read];
+            if (client.OnFrame(dt)) Clients[write++] = client;
         }
+
+        int tail = Clients.Count - count;
+        for (int i = 0; i < tail; i++) Clients[write + i] = Clients[count + i];
+        int keep = write + tail;
+        if (keep < Clients.Count) Clients.RemoveRange(keep, Clients.Count - keep);
 
         if (Clients.Count == 0)
         {

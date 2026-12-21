@@ -316,12 +316,14 @@ public sealed class PomodoroTimer : IDisposable
         lock (_gate)
         {
             return new PomodoroTimerState(_phase, _phaseDuration, RemainingLocked(_clock()), _running, _planTotal, _planCycle,
-                _planFocusDuration, _planBreakDuration, _autoAdvance, _sessionGoal, _awaitingNextPhase, _longBreakEvery, _longBreakDuration, _freeFocusId, _freeFocusProfileId);
+                _planFocusDuration, _planBreakDuration, _autoAdvance, _sessionGoal, _awaitingNextPhase, _longBreakEvery, _longBreakDuration, _freeFocusId, _freeFocusProfileId, _prepareNotified);
         }
     }
 
     /// <summary>
     /// Puts back a state from <see cref="Capture"/>. A running state counts down again from its saved remaining time.
+    /// Impossible values (negative remaining, cycle beyond the plan, invalid durations) are normalized first, so a
+    /// corrupted file cannot complete a phase at once or lock the controls in an impossible plan.
     /// The controls lock is left alone: the Angry session restores its own. Does nothing on a disposed timer.
     /// </summary>
     public void Restore(PomodoroTimerState state)
@@ -331,22 +333,23 @@ public sealed class PomodoroTimer : IDisposable
         {
             if (_disposed) return;
             StopLocked();
-            _phase = state.Phase;
-            _phaseDuration = state.PhaseDuration;
-            _remainingAtStart = state.Remaining;
-            _planTotal = state.PlanTotal;
-            _planCycle = state.PlanCycle;
-            _planFocusDuration = state.PlanFocusDuration;
-            _planBreakDuration = state.PlanBreakDuration;
-            _longBreakEvery = state.LongBreakEvery;
-            _longBreakDuration = state.LongBreakDuration;
-            _freeFocusId = string.IsNullOrEmpty(state.FreeFocusId) && state.Phase == PomodoroPhase.FreeFocus ? Guid.NewGuid().ToString("N") : state.FreeFocusId;
-            _freeFocusProfileId = string.IsNullOrEmpty(state.FreeFocusProfileId) ? _settings().PomodoroProfileId : state.FreeFocusProfileId;
-            _autoAdvance = state.AutoAdvance;
-            _sessionGoal = state.SessionGoal;
-            _awaitingNextPhase = state.AwaitingNextPhase;
-            _prepareNotified = false;
-            if (state.Running)
+            PomodoroTimerState normalized = NormalizeState(state, _settings());
+            _phase = normalized.Phase;
+            _phaseDuration = normalized.PhaseDuration;
+            _remainingAtStart = normalized.Remaining;
+            _planTotal = normalized.PlanTotal;
+            _planCycle = normalized.PlanCycle;
+            _planFocusDuration = normalized.PlanFocusDuration;
+            _planBreakDuration = normalized.PlanBreakDuration;
+            _longBreakEvery = normalized.LongBreakEvery;
+            _longBreakDuration = normalized.LongBreakDuration;
+            _freeFocusId = string.IsNullOrEmpty(normalized.FreeFocusId) && normalized.Phase == PomodoroPhase.FreeFocus ? Guid.NewGuid().ToString("N") : normalized.FreeFocusId;
+            _freeFocusProfileId = string.IsNullOrEmpty(normalized.FreeFocusProfileId) ? _settings().PomodoroProfileId : normalized.FreeFocusProfileId;
+            _autoAdvance = normalized.AutoAdvance;
+            _sessionGoal = normalized.SessionGoal;
+            _awaitingNextPhase = normalized.AwaitingNextPhase;
+            _prepareNotified = normalized.PrepareNotified;
+            if (normalized.Running)
             {
                 _running = true;
                 _startedAt = _clock();
@@ -356,6 +359,78 @@ public sealed class PomodoroTimer : IDisposable
 
         RaiseChanged();
     }
+
+    private static readonly TimeSpan MaxRestorableDuration = TimeSpan.FromHours(24);
+    private static readonly TimeSpan MaxRestorableFreeFocus = TimeSpan.FromDays(365);
+
+    /// <summary>
+    /// Repairs a restored state so it passes <see cref="PomodoroTimerState.IsConsistent"/>. A negative remaining time
+    /// restarts the phase instead of completing it at once; a cycle beyond the plan is clamped; invalid durations fall
+    /// back to the settings.
+    /// </summary>
+    private static PomodoroTimerState NormalizeState(PomodoroTimerState state, IslandSettings settings)
+    {
+        PomodoroPhase phase = Enum.IsDefined(state.Phase) ? state.Phase : PomodoroPhase.Focus;
+        TimeSpan planFocus = RestorableDuration(state.PlanFocusDuration, FocusDuration(settings));
+        TimeSpan planBreak = RestorableDuration(state.PlanBreakDuration, BreakDuration(settings));
+        int longBreakEvery = Math.Clamp(state.LongBreakEvery, 0, MaxCycles);
+        TimeSpan longBreak = RestorableDuration(state.LongBreakDuration, PhaseMinutes(settings.PomodoroLongBreakMinutes));
+        string sessionGoal = state.SessionGoal ?? string.Empty;
+        string freeFocusId = state.FreeFocusId ?? string.Empty;
+        string freeFocusProfileId = state.FreeFocusProfileId ?? string.Empty;
+
+        if (phase == PomodoroPhase.FreeFocus)
+        {
+            TimeSpan freeRemaining = state.Remaining < TimeSpan.Zero ? TimeSpan.Zero
+                : state.Remaining > MaxRestorableFreeFocus ? MaxRestorableFreeFocus : state.Remaining;
+            return state with
+            {
+                Phase = phase,
+                PhaseDuration = TimeSpan.Zero,
+                Remaining = freeRemaining,
+                PlanTotal = 0,
+                PlanCycle = 0,
+                PlanFocusDuration = planFocus,
+                PlanBreakDuration = planBreak,
+                LongBreakEvery = longBreakEvery,
+                LongBreakDuration = longBreak,
+                SessionGoal = sessionGoal,
+                FreeFocusId = freeFocusId,
+                FreeFocusProfileId = freeFocusProfileId,
+            };
+        }
+
+        TimeSpan phaseDuration = state.PhaseDuration;
+        if (phaseDuration < TimeSpan.Zero || phaseDuration > MaxRestorableDuration
+            || (phaseDuration == TimeSpan.Zero && phase != PomodoroPhase.Prep))
+            phaseDuration = DurationFor(phase, settings);
+
+        TimeSpan remaining = state.Remaining;
+        if (remaining < TimeSpan.Zero) remaining = phaseDuration; // corrupt: never finish the phase immediately
+        if (remaining > phaseDuration) remaining = phaseDuration;
+
+        int planTotal = Math.Clamp(state.PlanTotal, 0, MaxCycles);
+        int planCycle = planTotal == 0 ? 0 : Math.Clamp(state.PlanCycle <= 0 ? 1 : state.PlanCycle, 1, planTotal);
+
+        return state with
+        {
+            Phase = phase,
+            PhaseDuration = phaseDuration,
+            Remaining = remaining,
+            PlanTotal = planTotal,
+            PlanCycle = planCycle,
+            PlanFocusDuration = planFocus,
+            PlanBreakDuration = planBreak,
+            LongBreakEvery = longBreakEvery,
+            LongBreakDuration = longBreak,
+            SessionGoal = sessionGoal,
+            FreeFocusId = freeFocusId,
+            FreeFocusProfileId = freeFocusProfileId,
+        };
+    }
+
+    private static TimeSpan RestorableDuration(TimeSpan value, TimeSpan fallback) =>
+        value > TimeSpan.Zero && value <= MaxRestorableDuration ? value : fallback;
 
     /// <summary>Stops counting down and keeps the remaining time. A plan stays active.</summary>
     public void Pause()

@@ -3,6 +3,8 @@ using CommunityToolkit.Mvvm.Input;
 using Island.Core.Abstractions;
 using Island.Core.Configuration;
 using Island.Core.Pomodoro;
+using Island.App.Localization;
+using Island.Windows.Display;
 
 namespace Island.App.ViewModels;
 
@@ -20,9 +22,11 @@ public sealed class SettingsViewModel : ObservableObject
 
     private readonly Action<IslandSettings> _apply;
     private readonly Func<IslandSettings> _getCurrent;
+    private readonly IReadOnlyList<MonitorInfo>? _monitors;
     private IslandSettings _current;
 
     private int _selectedMonitorIndex;
+    private string _monitorWarning = string.Empty;
     private int _compactWidth;
     private int _compactHeight;
     private int _topMargin;
@@ -62,13 +66,15 @@ public sealed class SettingsViewModel : ObservableObject
         Func<IslandSettings>? getCurrent = null,
         Func<PomodoroSoundKind, bool>? previewPomodoroSound = null,
         Func<bool>? securityLocked = null,
-        Func<bool>? confirmSecurityChange = null)
+        Func<bool>? confirmSecurityChange = null,
+        IReadOnlyList<MonitorInfo>? monitors = null)
     {
         ArgumentNullException.ThrowIfNull(initial);
         ArgumentNullException.ThrowIfNull(monitorNames);
         ArgumentNullException.ThrowIfNull(apply);
 
-        MonitorNames = monitorNames;
+        _monitors = monitors is { Count: > 0 } ? monitors : null;
+        MonitorNames = _monitors is not null ? MonitorDisplay.FormatNames(_monitors) : monitorNames;
         _apply = apply;
         _sendPhoneBlock = sendPhoneBlock;
         _checkForUpdates = checkForUpdates;
@@ -77,19 +83,45 @@ public sealed class SettingsViewModel : ObservableObject
         _confirmSecurityChange = confirmSecurityChange;
         ResetToDefaultsCommand = new RelayCommand(ResetToDefaults);
 
-        // Construction does not push to apply: the store already holds `initial`.
-        _current = Normalize(initial);
+        // Construction does not push to apply: the store already holds `initial`. The one exception is
+        // resolving/migrating the monitored identity (device path) when monitor metadata is supplied.
+        IslandSettings normalized = Normalize(initial);
+        _current = normalized;
         _getCurrent = getCurrent ?? (() => _current);
         PreviewPomodoroFocusSoundCommand = new RelayCommand(() => PreviewSound(_getCurrent().PomodoroFocusSound), () => _previewPomodoroSound is not null);
         PreviewPomodoroBreakSoundCommand = new RelayCommand(() => PreviewSound(_getCurrent().PomodoroBreakSound), () => _previewPomodoroSound is not null);
+        if (_monitors is not null)
+        {
+            IslandSettings resolved = ResolveMonitorIdentity(normalized, out bool fellBack);
+            _current = resolved;
+            if (fellBack) MonitorWarning = MissingMonitorWarning;
+            if (!resolved.Equals(normalized)) _apply(_current);
+        }
         LoadFrom(_current);
     }
 
     /// <summary>The last settings produced by this view model.</summary>
     public IslandSettings Current => _current;
 
-    /// <summary>Display names for the monitor picker; the selected index maps to <see cref="IslandSettings.MonitorIndex"/>.</summary>
+    /// <summary>
+    /// Display names for the monitor picker; the selected index maps to <see cref="IslandSettings.MonitorIndex"/>
+    /// and <see cref="IslandSettings.MonitorDevicePath"/>.
+    /// </summary>
     public IReadOnlyList<string> MonitorNames { get; }
+
+    private const string MissingMonitorWarning = AppStrings.SettingsMonitorMissingWarning;
+
+    /// <summary>Non-empty when the saved monitor is no longer attached and the primary display is being used instead.</summary>
+    public string MonitorWarning
+    {
+        get => _monitorWarning;
+        private set
+        {
+            if (SetProperty(ref _monitorWarning, value)) OnPropertyChanged(nameof(HasMonitorWarning));
+        }
+    }
+
+    public bool HasMonitorWarning => _monitorWarning.Length > 0;
 
     public IRelayCommand ResetToDefaultsCommand { get; }
 
@@ -156,9 +188,13 @@ public sealed class SettingsViewModel : ObservableObject
 
             if (SetProperty(ref _selectedMonitorIndex, value))
             {
+                string devicePath = _monitors is not null && (uint)value < (uint)_monitors.Count
+                    ? (_monitors[value].DevicePath ?? string.Empty)
+                    : string.Empty;
+                MonitorWarning = string.Empty;
                 // Picking a monitor means "the island lives there": drop any custom spot/dock saved elsewhere,
                 // otherwise the choice would have no effect while a custom position exists.
-                Commit(s => s with { MonitorIndex = value, UseCustomPosition = false, Dock = DockEdge.None });
+                Commit(s => s with { MonitorIndex = value, MonitorDevicePath = devicePath, UseCustomPosition = false, Dock = DockEdge.None });
             }
         }
     }
@@ -449,8 +485,24 @@ public sealed class SettingsViewModel : ObservableObject
 
     private void Commit(Func<IslandSettings, IslandSettings> change)
     {
-        _current = change(_getCurrent());
+        // Resolve the saved identity against the live monitors so a migrated device path is persisted with the change.
+        IslandSettings current = _monitors is not null ? ResolveMonitorIdentity(_getCurrent(), out _) : _getCurrent();
+        _current = change(current);
         _apply(_current);
+    }
+
+    private IslandSettings ResolveMonitorIdentity(IslandSettings settings, out bool fellBack)
+    {
+        fellBack = false;
+        if (_monitors is null) return settings;
+
+        MonitorResolution resolution = IslandPlacement.ResolveMonitor(_monitors, settings);
+        fellBack = resolution.FellBackToPrimary;
+        return settings with
+        {
+            MonitorIndex = resolution.Monitor.Index,
+            MonitorDevicePath = resolution.Monitor.DevicePath ?? string.Empty,
+        };
     }
 
     private void ResetToDefaults()
@@ -462,6 +514,7 @@ public sealed class SettingsViewModel : ObservableObject
         _current = Normalize(current with
         {
             MonitorIndex = defaults.MonitorIndex,
+            MonitorDevicePath = defaults.MonitorDevicePath,
             CompactWidth = defaults.CompactWidth,
             CompactHeight = defaults.CompactHeight,
             TopMargin = defaults.TopMargin,
@@ -480,6 +533,15 @@ public sealed class SettingsViewModel : ObservableObject
             PomodoroFocusSound = defaults.PomodoroFocusSound,
             PomodoroBreakSound = defaults.PomodoroBreakSound,
         });
+        if (_monitors is not null)
+        {
+            _current = ResolveMonitorIdentity(_current, out bool fellBack);
+            MonitorWarning = fellBack ? MissingMonitorWarning : string.Empty;
+        }
+        else
+        {
+            MonitorWarning = string.Empty;
+        }
         LoadFrom(_current);
         _apply(_current);
     }
@@ -513,6 +575,7 @@ public sealed class SettingsViewModel : ObservableObject
     private IslandSettings Normalize(IslandSettings s) => s with
     {
         MonitorIndex = IsValidMonitor(s.MonitorIndex) ? s.MonitorIndex : 0,
+        MonitorDevicePath = (s.MonitorDevicePath ?? string.Empty).Trim(),
         CompactWidth = Math.Clamp(s.CompactWidth, CompactWidthMin, CompactWidthMax),
         CompactHeight = Math.Clamp(s.CompactHeight, CompactHeightMin, CompactHeightMax),
         TopMargin = Math.Clamp(s.TopMargin, TopMarginMin, TopMarginMax),

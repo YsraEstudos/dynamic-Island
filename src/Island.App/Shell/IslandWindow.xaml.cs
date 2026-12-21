@@ -99,7 +99,8 @@ public partial class IslandWindow : System.Windows.Window
                 CompactLayer, VolumeLayer, VerticalCompactLayer, VerticalVolumeLayer,
                 PreviewLayer, NoticeLayer, ShelfLayer, ClipboardLayer, MiniLayer,
             },
-            initial.ReduceAnimations);
+            MotionPreferences.EffectiveReduceMotion(initial.ReduceAnimations),
+            new System.Windows.UIElement[] { ShelfLayer, ClipboardLayer });
 
         PreviewLayer.Attach(vm);
         NoticeLayer.Attach(vm);
@@ -173,6 +174,7 @@ public partial class IslandWindow : System.Windows.Window
 
         _vm.PropertyChanged += OnViewModelPropertyChanged;
         _vm.Idle.PropertyChanged += OnIdlePropertyChanged;
+        SystemParameters.StaticPropertyChanged += OnSystemParametersChanged;
     }
 
     /// <summary>"Open Settings" was chosen from the island context menu.</summary>
@@ -222,7 +224,7 @@ public partial class IslandWindow : System.Windows.Window
     public void ApplySettings()
     {
         IslandSettings settings = _settings();
-        _transitions.ReduceAnimations = settings.ReduceAnimations;
+        _transitions.ReduceAnimations = MotionPreferences.EffectiveReduceMotion(settings.ReduceAnimations);
         _vm.RefreshMotionPreferences();
         ShelfLayer.SetSaved(settings.GetShelfRows());
 
@@ -474,8 +476,26 @@ public partial class IslandWindow : System.Windows.Window
 
         RootGrid.IsHitTestVisible = true;
         if (Visibility != System.Windows.Visibility.Visible) Visibility = System.Windows.Visibility.Visible;
+        // Coming back from suspension, re-assert topmost: another window may have taken the top slot meanwhile.
+        IntPtr hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero) OverlayWindowService.KeepOnTop(hwnd);
         _transitions.FadeRoot(1.0, null);
     }
+
+    /// <summary>Windows animation switch changed: refresh the effective reduced-motion state without waiting for settings.</summary>
+    private void OnSystemParametersChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (!MotionPreferences.IsMotionParameter(e.PropertyName)) return;
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(new Action(ApplyMotionPreference));
+            return;
+        }
+        ApplyMotionPreference();
+    }
+
+    private void ApplyMotionPreference() =>
+        _transitions.ReduceAnimations = MotionPreferences.EffectiveReduceMotion(_settings().ReduceAnimations);
 
     /// <summary>Time of the last wheel page turn, for the debounce.</summary>
     private DateTime _lastWheelPage = DateTime.MinValue;
@@ -920,6 +940,7 @@ public partial class IslandWindow : System.Windows.Window
 
     private void OnClosed(object? sender, EventArgs e)
     {
+        SystemParameters.StaticPropertyChanged -= OnSystemParametersChanged;
         _vm.PropertyChanged -= OnViewModelPropertyChanged;
         _vm.Idle.PropertyChanged -= OnIdlePropertyChanged;
         ShelfLayer.LayoutChanged -= OnShelfLayoutChanged;

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Island.Core.Abstractions;
+using Island.Core.Audio;
 using Island.Windows.Audio;
 
 namespace Island.Windows.Tests;
@@ -8,6 +9,10 @@ namespace Island.Windows.Tests;
 /// Lifecycle and leak checks for the app mixer. The tests never change a session's volume or mute: they only start,
 /// meter and dispose, so the developer's real app volumes are left alone. They pass with no audio device as well.
 /// </summary>
+[CollectionDefinition("Audio mixer serial", DisableParallelization = true)]
+public sealed class AudioMixerSerialCollection { }
+
+[Collection("Audio mixer serial")]
 public sealed class WindowsAudioMixerServiceTests
 {
     private const int LifecycleCycles = 20;
@@ -101,6 +106,20 @@ public sealed class WindowsAudioMixerServiceTests
     public void ForegroundProcess_returns_a_process_id_or_zero()
     {
         Assert.True(ForegroundProcess.CurrentId() >= 0);
+    }
+
+    [Fact]
+    public void Session_structure_comparison_ignores_only_the_peak()
+    {
+        AppAudioSession session = new("id", "App", 1, "app", 50, false, 0.2, true, "C:/app.exe");
+        AppAudioSession louder = session with { Peak = 0.9 };
+        AppAudioSession muted = session with { Muted = true };
+        AppAudioSession quieter = session with { Volume = 40 };
+
+        Assert.True(WindowsAudioMixerService.SameStructure(new[] { session }, new[] { louder }));
+        Assert.False(WindowsAudioMixerService.SameStructure(new[] { session }, new[] { muted }));
+        Assert.False(WindowsAudioMixerService.SameStructure(new[] { session }, new[] { quieter }));
+        Assert.False(WindowsAudioMixerService.SameStructure(new[] { session }, Array.Empty<AppAudioSession>()));
     }
 
     private static void RunCycle()

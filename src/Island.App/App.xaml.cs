@@ -64,6 +64,7 @@ public partial class App : System.Windows.Application
     private PomodoroContinuity? _pomodoroContinuity;
     private PhoneBlockFlow? _phoneBlock;
     private SettingsTamperWatch? _settingsTamperWatch;
+    private FullscreenRecheckScheduler? _fullscreenRecheck;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -137,8 +138,7 @@ public partial class App : System.Windows.Application
     {
         try
         {
-            string dir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DynamicIsland", "logs");
+            string dir = AppPaths.LogsDirectory;
             Directory.CreateDirectory(dir);
             string line = $"{DateTimeOffset.Now:o} pid={Environment.ProcessId} {kind} args=[{args}]{Environment.NewLine}";
             lock (ExitTraceGate) File.AppendAllText(Path.Combine(dir, "exit-trace.log"), line);
@@ -183,7 +183,7 @@ public partial class App : System.Windows.Application
         // from the GPU, which used more CPU than rasterizing the pill directly. Must be set before the first window.
         System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
 
-        var logDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DynamicIsland", "logs");
+        var logDir = AppPaths.LogsDirectory;
         Log.Logger = new LoggerConfiguration()
             .WriteTo.File(Path.Combine(logDir, "island-.log"), rollingInterval: RollingInterval.Day, retainedFileCountLimit: 5)
             .CreateLogger();
@@ -204,15 +204,9 @@ public partial class App : System.Windows.Application
         _services = ServiceRegistration.Build(demo, loggerFactory);
         var sp = _services;
 
-        var quickNotes = sp.GetRequiredService<QuickNotesService>();
-        try { await quickNotes.InitializeAsync(); }
-        catch (Exception ex) { Log.Error(ex, "Quick notes failed to initialize"); }
-
         // GameNotes: the foreground game is tracked from launch, so its notes are ready when the widget or Ctrl+Alt+G opens them.
         sp.GetRequiredService<IForegroundGameTracker>().Start();
         sp.GetRequiredService<GameNotesHotkeyController>().Start();
-        try { await sp.GetRequiredService<GameNotesService>().InitializeAsync(); }
-        catch (Exception ex) { Log.Error(ex, "Game notes failed to initialize"); }
         _quickNotesWindowManager = sp.GetRequiredService<QuickNotesWindowManager>();
         _quickNotesHotkey = new QuickNotesHotkeyController(
             () => new GlobalHotkey(GlobalHotkey.ModControl | GlobalHotkey.ModAlt, 0x4E /* N */),
@@ -225,10 +219,21 @@ public partial class App : System.Windows.Application
             });
 
         var holder = sp.GetRequiredService<SettingsHolder>();
+        if (!demo)
+        {
+            // Reconcile the Run key with the saved setting off the UI thread: the key can be deleted (msconfig)
+            // or point at an old install folder after the app is moved.
+            bool startWithWindows = holder.Current.StartWithWindows;
+            StartupRegistrationReconciler startupReconciler =
+                StartupRegistrationReconciler.Real(loggerFactory.CreateLogger<StartupRegistrationReconciler>());
+            _ = Task.Run(() => startupReconciler.Reconcile(startWithWindows));
+        }
         var monitors = sp.GetRequiredService<MonitorService>();
         var media = sp.GetRequiredService<IMediaService>();
         var volume = sp.GetRequiredService<IVolumeService>();
         var display = sp.GetRequiredService<IDisplayService>();
+        _fullscreenRecheck = new FullscreenRecheckScheduler(
+            display, ApplyFullscreenRecheck, Dispatcher, loggerFactory.CreateLogger<FullscreenRecheckScheduler>());
         var coordinator = sp.GetRequiredService<IslandCoordinator>();
 
         var applier = sp.GetRequiredService<SettingsApplier>();
@@ -242,8 +247,12 @@ public partial class App : System.Windows.Application
             _quickNotesHotkey?.SetEnabled(holder.Current.QuickNotesHotkeyEnabled);
         });
         // The change stays applied in memory; tell the user it will not survive a restart until a later save works.
-        applier.SaveFailed = _ => coordinator.Post(new IslandEvent.NoticeRaised(
-            new Notice("Configurações não foram salvas", "A mudança vale até fechar a ilha; tente de novo.", "timer", Urgent: true)));
+        applier.SaveFailed = _ =>
+        {
+            _settingsTamperWatch?.CancelApplicationSave();
+            coordinator.Post(new IslandEvent.NoticeRaised(
+                new Notice("Configurações não foram salvas", "A mudança vale até fechar a ilha; tente de novo.", NoticeGlyphs.Timer, Urgent: true)));
+        };
         _quickNotesHotkey.SetEnabled(holder.Current.QuickNotesHotkeyEnabled);
         _window.OpenSettingsRequested += () => OpenSettings(holder, applier, monitors);
         // Mental bridge (Rotina Blindada): on-demand HTTPS server (does NOT start at launch).
@@ -253,7 +262,7 @@ public partial class App : System.Windows.Application
             if (demo)
             {
                 coordinator.Post(new IslandEvent.NoticeRaised(
-                    new Notice("Rotina Blindada", "Indisponível no modo demo", "timer")));
+                    new Notice("Rotina Blindada", "Indisponível no modo demo", NoticeGlyphs.Timer)));
                 return;
             }
             if (mentalBridge.Start())
@@ -266,13 +275,13 @@ public partial class App : System.Windows.Application
                 {
                     Log.Warning(ex, "Could not open Rotina Blindada URL {Url}", mentalBridge.BaseUrl);
                     coordinator.Post(new IslandEvent.NoticeRaised(
-                        new Notice("Rotina Blindada", "Não foi possível abrir o navegador.", "timer")));
+                        new Notice("Rotina Blindada", "Não foi possível abrir o navegador.", NoticeGlyphs.Timer)));
                 }
             }
             else
             {
                 coordinator.Post(new IslandEvent.NoticeRaised(
-                    new Notice("Rotina Blindada", "Não foi possível iniciar o servidor HTTPS local.", "timer")));
+                    new Notice("Rotina Blindada", "Não foi possível iniciar o servidor HTTPS local.", NoticeGlyphs.Timer)));
             }
         }
         void StopMentalSite() => mentalBridge.Stop();
@@ -290,6 +299,10 @@ public partial class App : System.Windows.Application
         // O orbit pede o envio ao outro PC; o handler lê _sysGuard no disparo (criado mais abaixo na inicialização).
         _window.SendToPeerRequested += paths => _sysGuard?.SendPathsToPeer(paths);
         _window.Show();
+
+        // Notes read disk in the background after the first frame is painted; the widgets refresh on Changed.
+        _ = InitializeQuickNotesAsync(sp.GetRequiredService<QuickNotesService>());
+        _ = InitializeGameNotesAsync(sp.GetRequiredService<GameNotesService>());
 
         volume.Initialize();
         display.Start();
@@ -344,7 +357,7 @@ public partial class App : System.Windows.Application
         // The chosen Angry desktop (saved in settings) is held while a focus is locked; see AngryDesktopLock.
         sp.GetRequiredService<AngryDesktopLock>().SetTargetDesktop(AngryDesktopLock.ParseDesktopId(holder.Current.PomodoroAngryDesktopId));
         siteGuard.SiteBlocked += site => coordinator.Post(new IslandEvent.NoticeRaised(
-            new Notice($"{BlockedSites.DisplayName(site)} bloqueado", "Pomodoro raivoso ativo", "timer")));
+            new Notice($"{BlockedSites.DisplayName(site)} bloqueado", "Pomodoro raivoso ativo", NoticeGlyphs.Timer)));
 
         // Event-driven WM_CLOSE enforcer (zero idle polling, zero SysGuard blocking).
         mentalBridge.RunningChanged += running => Dispatcher.BeginInvoke(() =>
@@ -364,13 +377,13 @@ public partial class App : System.Windows.Application
                         ? "Cérebro supremo registrado"
                         : "Desespero expirado",
                     $"R$ {debt.AmountBrl:0} pendentes para {debt.Recipient}",
-                    "timer")));
+                    NoticeGlyphs.Timer)));
 
             mentalEnforcer.WindowClosed += label => coordinator.Post(new IslandEvent.NoticeRaised(
                 new Notice(
                     $"{label} fechado",
                     label == "Twitter/X" ? "Sem saldo disponível no Rotina Blindada" : "Conteúdo bloqueado pelo Dynamic Island",
-                    "timer")));
+                    NoticeGlyphs.Timer)));
 
             mentalEnforcer.Start();
             // Let Twitter/X stay open during Angry Pomodoro while the Mental wallet still has seconds remaining.
@@ -384,9 +397,9 @@ public partial class App : System.Windows.Application
         {
             var guardWatchdog = sp.GetRequiredService<GuardExtensionWatchdogService>();
             guardWatchdog.Violation += problems => coordinator.Post(new IslandEvent.NoticeRaised(
-                new Notice("Extensão de bloqueio desligada", GuardExtensionWatchdogService.DescribeForUser(problems), "timer")));
+                new Notice("Extensão de bloqueio desligada", GuardExtensionWatchdogService.DescribeForUser(problems), NoticeGlyphs.Timer)));
             guardWatchdog.Cleared += () => coordinator.Post(new IslandEvent.NoticeRaised(
-                new Notice("Extensão de bloqueio ativa", "Som e cores restaurados", "timer")));
+                new Notice("Extensão de bloqueio ativa", "Som e cores restaurados", NoticeGlyphs.Timer)));
             guardWatchdog.Start();
         }
 
@@ -439,14 +452,14 @@ public partial class App : System.Windows.Application
             // the Task Manager (PC-01/PC-03). A stale or corrupted file was removed by TakeRestorable.
             angry.RestoreSession(live.ToResumeState());
             coordinator.Post(new IslandEvent.NoticeRaised(
-                new Notice("Foco retomado", "A sessão Angry continua de onde parou.", "timer")));
+                new Notice("Foco retomado", "A sessão Angry continua de onde parou.", NoticeGlyphs.Timer)));
         }
 
         if (!demo && !smoke)
         {
-            string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DynamicIsland", "pomodoro-session.json");
+            string path = AppPaths.DataFile("pomodoro-session.json");
             _pomodoroContinuity = new PomodoroContinuity(focusTimer, angry, () => holder.Current,
-                new PomodoroNormalSessionStore(path), text => coordinator.Post(new IslandEvent.NoticeRaised(new Notice("Pomodoro", text, "timer"))));
+                new PomodoroNormalSessionStore(path), text => coordinator.Post(new IslandEvent.NoticeRaised(new Notice("Pomodoro", text, NoticeGlyphs.Timer))));
             _pomodoroContinuity.Start(_window);
         }
 
@@ -465,6 +478,7 @@ public partial class App : System.Windows.Application
             {
                 _settingsTamperWatch = new SettingsTamperWatch(settingsStore.Path);
                 _settingsTamperWatch.ChangedExternally += OnSettingsChangedExternally;
+                applier.Saving = () => _settingsTamperWatch?.BeginApplicationSave();
                 applier.Saved = () => _settingsTamperWatch?.NoteApplicationSave();
                 if (angry.IsSessionActive) _settingsTamperWatch.Start();
             }
@@ -476,9 +490,9 @@ public partial class App : System.Windows.Application
         var pomodoro = sp.GetRequiredService<PomodoroTimer>();
         var focusTasks = sp.GetRequiredService<PomodoroTaskLink>();
         focusTasks.TaskAssigned += task => coordinator.Post(new IslandEvent.NoticeRaised(
-            new Notice("Tarefa vinculada", task.Title, "check")));
+            new Notice("Tarefa vinculada", task.Title, NoticeGlyphs.Check)));
         focusTasks.TaskCompleted += task => coordinator.Post(new IslandEvent.NoticeRaised(
-            new Notice("Tarefa concluída", task.Title, "check")));
+            new Notice("Tarefa concluída", task.Title, NoticeGlyphs.Check)));
         pomodoro.Transitioned += t =>
         {
             coordinator.Post(new IslandEvent.NoticeRaised(PomodoroNotices.For(t)));
@@ -489,7 +503,7 @@ public partial class App : System.Windows.Application
         {
             if (!pomodoro.IsPreparingForBreak) return;
             if (coordinator.State.Mode == IslandMode.Expanded && holder.Current.ShelfWidgets.Contains("pomodoro")) return;
-            coordinator.Post(new IslandEvent.NoticeRaised(new Notice("Pausa em 30 segundos", "Conclua seu raciocínio; a pausa está chegando.", "timer", Urgent: true)));
+            coordinator.Post(new IslandEvent.NoticeRaised(new Notice("Pausa em 30 segundos", "Conclua seu raciocínio; a pausa está chegando.", NoticeGlyphs.Timer, Urgent: true)));
         });
         var weeklyPomodoroSchedule = sp.GetRequiredService<PomodoroWeeklySchedule>();
         if (!smoke)
@@ -610,440 +624,5 @@ public partial class App : System.Windows.Application
             done.Tick += (_, _) => { done.Stop(); Log.Information("Smoke test passed"); ShutdownIsland(0); };
             done.Start();
         }
-    }
-
-    /// <summary>
-    /// Confirms to a waiting update script that this version opened, and tells the user when the last update was rolled
-    /// back or not installed (the script's reason goes to the log).
-    /// </summary>
-    private static void ReportUpdateHandshake(IslandCoordinator coordinator)
-    {
-        var handshake = new Island.Windows.Updates.UpdateHandshake();
-        Version running = Island.Windows.Updates.GitHubUpdateService.RunningVersion(typeof(App).Assembly);
-        if (handshake.ConfirmStartup(running)) Log.Information("Confirmed the startup of updated version {Version}", running);
-
-        if (handshake.TakeOutcome() is not { } outcome) return;
-        Log.Warning("Update {Tag} was not kept ({Kind}): {Reason}", outcome.Tag, outcome.Kind, outcome.Reason);
-        coordinator.Post(new IslandEvent.NoticeRaised(outcome.RolledBack
-            ? new Notice("Atualização desfeita", $"{outcome.Tag} não abriu; a versão anterior voltou.", "timer", Urgent: true)
-            : new Notice("Atualização não instalada", $"{outcome.Tag} não foi copiada; nada mudou.", "timer", Urgent: true)));
-    }
-
-    /// <summary>Routes passive Windows signals through the coordinator's shared priorities and timer.</summary>
-    private void OnSystemNoticeRaised(object? sender, Notice notice) =>
-        _noticeCoordinator?.Post(new IslandEvent.NoticeRaised(notice));
-
-    /// <summary>
-    /// settings.json changed under a running app (the user edited it by hand during a focus). Put the in-memory values
-    /// back — they are what the session is running with — and tell the user instead of silently accepting the tamper.
-    /// </summary>
-    private void OnSettingsChangedExternally()
-    {
-        Dispatcher.BeginInvoke(new Action(() =>
-        {
-            if (_services?.GetService<SettingsHolder>() is not { } holder
-                || _services.GetService<SettingsApplier>() is not { } applier) return;
-
-            applier.Apply(holder.Current);
-            _noticeCoordinator?.Post(new IslandEvent.NoticeRaised(new Notice(
-                "Configuração alterada por fora",
-                "As configurações em vigor foram reaplicadas; edite pela ilha.",
-                "timer",
-                Urgent: true)));
-        }));
-    }
-
-    /// <summary>
-    /// Reinicia a ilha elevada (UAC) a partir da bandeja: sobe a nova instância com
-    /// --elevated-handoff (ela espera o mutex da instância única) e só então encerra esta.
-    /// Cancelar o UAC não fecha nada. Os lançamentos normais continuam sem elevação de propósito:
-    /// elevar o app inteiro quebraria o arrastar-e-soltar do Explorer (UIPI) e pediria UAC a cada logon.
-    /// </summary>
-    private async void RestartAsAdministrator()
-    {
-        string? exe = Environment.ProcessPath;
-        if (string.IsNullOrWhiteSpace(exe))
-        {
-            Log.Warning("Reiniciar como administrador: caminho do executável desconhecido");
-            return;
-        }
-
-        if (_quitRequestInProgress) return;
-        _quitRequestInProgress = true;
-        bool launched = false;
-        try
-        {
-            if (!await PrepareRecordingForHandoffAsync()) return;
-            using var elevated = Process.Start(new ProcessStartInfo(exe)
-            {
-                UseShellExecute = true,
-                Verb = "runas",
-                Arguments = "--elevated-handoff",
-            });
-            if (elevated is null) return;
-            launched = true;
-            Log.Warning("Reiniciando como administrador (transferência para a nova instância elevada)");
-            ShutdownIsland();
-        }
-        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
-        {
-            // UAC cancelado: esta instância continua como está.
-        }
-        catch (Exception ex)
-        {
-            Log.Warning(ex, "Não foi possível reiniciar como administrador");
-        }
-        finally
-        {
-            if (!launched) _services?.GetService<CaptureController>()?.CancelHandoffPreparation();
-            _quitRequestInProgress = false;
-        }
-    }
-
-    /// <summary>
-    /// Internal shutdown: lets the island window close (it refuses every user-facing close) and stops the application.
-    /// Used by update install, handoff, smoke/soak runs and OS session end.
-    /// </summary>
-    private void ShutdownIsland(int exitCode = 0)
-    {
-        _window?.AllowCloseForShutdown();
-        Shutdown(exitCode);
-    }
-
-    /// <summary>
-    /// "Install update" from the island menu. An Angry session does not block it: the session is saved and the new process
-    /// continues it (see <see cref="PrepareForUpdate"/>). Progress is shown as temporary notices; failures are logged and shown as a notice.
-    /// </summary>
-    private async Task InstallUpdateAsync(IUpdateService updates, IslandCoordinator coordinator, JsonAngryResumeStore angryResume)
-    {
-        if (_quitRequestInProgress) return;
-        UpdateInfo? update = updates.Available;
-        if (update is null)
-        {
-            // Nothing cached yet (background checks run on a long interval): check now, so choosing
-            // "Install update" always leads somewhere instead of silently doing nothing.
-            coordinator.Post(new IslandEvent.NoticeRaised(new Notice("Checking for updates", "Update", "timer")));
-            try
-            {
-                update = await updates.CheckAsync();
-            }
-            catch (Exception ex)
-            {
-                Log.Warning(ex, "Update check failed");
-                coordinator.Post(new IslandEvent.NoticeRaised(new Notice("Update failed", "See the logs", "timer")));
-                return;
-            }
-            if (update is null)
-            {
-                coordinator.Post(new IslandEvent.NoticeRaised(new Notice("Update", "You're up to date.", "timer")));
-                return;
-            }
-        }
-        if (_quitRequestInProgress) return;
-        _quitRequestInProgress = true;
-        bool launched = false;
-        try
-        {
-            coordinator.Post(new IslandEvent.NoticeRaised(new Notice($"Downloading {update.Tag}", "Update", "timer")));
-            launched = await updates.InstallAsync(update, beforeLaunch: () => Dispatcher.InvokeAsync(async () =>
-            {
-                // No edits or new note windows may slip between this flush and process exit.
-                _quickNotesWindowManager?.SetEditingEnabled(false);
-                return await FlushQuickNotesBeforeShutdownAsync(reopenOnFailure: false)
-                    && await PrepareRecordingForHandoffAsync()
-                    && PrepareForUpdate(angryResume);
-            }).Task.Unwrap());
-            if (launched)
-            {
-                Log.Warning("Saída para instalar a atualização {Tag}", update.Tag);
-                ShutdownIsland(); // No awaits or fallible notifications after the helper has started.
-            }
-        }
-        catch (Exception ex)
-        {
-            Log.Error(ex, "Installing update {Tag} failed", update.Tag);
-            if (!launched) coordinator.Post(new IslandEvent.NoticeRaised(new Notice("Update failed", "See the logs", "timer")));
-        }
-        finally
-        {
-            if (!launched)
-            {
-                // The update did not happen: put the guard back on this still-running session.
-                _services?.GetService<CaptureController>()?.CancelHandoffPreparation();
-                _liveState?.EnsureGuardian();
-                _quickNotesWindowManager?.SetEditingEnabled(true);
-                if (_quickNotesWindowManager?.HasSaveError == true) _quickNotesWindowManager.OpenNotes();
-            }
-            _quitRequestInProgress = false;
-        }
-    }
-
-    private async Task<bool> PrepareRecordingForHandoffAsync()
-    {
-        CaptureController? capture = _services?.GetService<CaptureController>();
-        if (capture is null || await capture.StopRecordingForHandoffAsync()) return true;
-
-        _noticeCoordinator?.Post(new IslandEvent.NoticeRaised(new Notice(
-            "Gravação ainda não está pronta", "Confira Capturas antes de tentar novamente", CaptureController.RecordGlyph)));
-        return false;
-    }
-
-    // An Angry session saved before an update is taken again only this soon after, so an update that never relaunched cannot resume it later.
-    private static readonly TimeSpan AngryResumeMaxAge = TimeSpan.FromMinutes(10);
-
-    /// <summary>
-    /// The last check before an update replaces the app. An Angry session is saved for the new process to continue, so
-    /// no phrase is asked. When it cannot be saved, the phrase is still required.
-    /// </summary>
-    private bool PrepareForUpdate(JsonAngryResumeStore angryResume)
-    {
-        // The update replaces the executable: the guardian must not reopen the old one mid-replacement (the new process
-        // starts its own guardian when it restores the session). The live state is flushed before the save so a failed
-        // update still has a fresh fallback.
-        _liveState?.StopGuardian();
-        _liveState?.Flush();
-        if (_angry?.CaptureSession() is not { } session) return ConfirmNotLocked();
-        return angryResume.TrySave(session, DateTimeOffset.Now) || ConfirmNotLocked();
-    }
-
-    private async Task<bool> FlushQuickNotesBeforeShutdownAsync(bool reopenOnFailure = true)
-    {
-        if (_quickNotesWindowManager is not { } notes) return true;
-
-        await notes.FlushPendingSaveAsync();
-        if (!notes.HasSaveError) return true;
-
-        if (reopenOnFailure) notes.OpenNotes();
-        return false;
-    }
-
-    private async void ShutdownAfterQuickNotesFlush()
-    {
-        try
-        {
-            if (await FlushQuickNotesBeforeShutdownAsync()) ShutdownIsland();
-        }
-        catch (Exception ex)
-        {
-            Log.Error(ex, "Could not flush quick notes before soak shutdown");
-        }
-    }
-
-    /// <summary>Asks the update source for a newer release and describes the outcome in one line. Never throws.</summary>
-    private static async Task<string> CheckForUpdatesAsync(IUpdateService updates)
-    {
-        try
-        {
-            UpdateInfo? update = await updates.CheckAsync();
-            return update is null ? "You're up to date." : $"{update.Tag} is available. Right-click the island and choose Install update.";
-        }
-        catch (Exception ex)
-        {
-            Log.Warning(ex, "Update check failed");
-            return "Couldn't check for updates. Try again later.";
-        }
-    }
-
-    /// <summary>"Check for updates" from the island menu: the outcome is a temporary notice.</summary>
-    private static async Task CheckUpdatesFromMenuAsync(IUpdateService updates, IslandCoordinator coordinator)
-    {
-        coordinator.Post(new IslandEvent.NoticeRaised(new Notice("Checking for updates", "Update", "timer")));
-        string result = await CheckForUpdatesAsync(updates);
-        coordinator.Post(new IslandEvent.NoticeRaised(new Notice("Update", result, "timer")));
-    }
-
-    /// <summary>True when no Angry session is active, or when its phrase was entered during a locked focus.</summary>
-    private bool ConfirmNotLocked() => _angry is not { IsSessionActive: true } || UnlockWindow.ShowFor(_angry);
-
-    private void OpenSettings(SettingsHolder holder, SettingsApplier applier, MonitorService monitors)
-    {
-        if (_settingsWindow is null)
-        {
-            var names = monitors.GetMonitors()
-                .Select(m => $"Monitor {m.Index + 1}{(m.IsPrimary ? " (primary)" : "")} - {m.Width}x{m.Height}")
-                .ToList();
-            var phone = _services!.GetRequiredService<IPhoneBlockNotifier>();
-            var updates = _services!.GetRequiredService<IUpdateService>();
-            var svm = new SettingsViewModel(holder.Current, names, applier.Apply, (span, token) => phone.NotifyAsync(span, token),
-                () => CheckForUpdatesAsync(updates), () => holder.Current,
-                _services!.GetRequiredService<PomodoroSoundPlayer>().Play,
-                securityLocked: () => _angry?.IsSessionActive == true,
-                // Turning the phone block off outside a session needs a typed phrase (PC-02): one click is not enough.
-                confirmSecurityChange: () => SecurityConfirmWindow.Confirm(_settingsWindow, "desligar o bloqueio do celular"));
-            _settingsWindow = new SettingsWindow(svm);
-            // Closing really closes it, so its visual tree is freed instead of sitting hidden for the app's lifetime.
-            _settingsWindow.Closed += (_, _) => _settingsWindow = null;
-        }
-        _settingsWindow.ShowOrActivate();
-    }
-
-    private void OnDisplayChanged(object? s, EventArgs e) => Dispatcher.BeginInvoke(() => _window?.Nudge());
-
-    private void OnSessionSwitch(object? s, SessionSwitchEventArgs e)
-    {
-        if (e.Reason == SessionSwitchReason.SessionUnlock) Dispatcher.BeginInvoke(() => _window?.Nudge());
-        if (e.Reason == SessionSwitchReason.SessionLock)
-        {
-            Dispatcher.BeginInvoke(() => _pomodoroContinuity?.Lock());
-            StopRecordingFor("a sessão do Windows foi bloqueada");
-        }
-    }
-
-    /// <summary>
-    /// A screen recording must not keep capturing the lock screen or a sleeping machine: stop it and finalize the file,
-    /// and say why. Fire-and-forget; the controller's own timeout and notices cover a slow finalize.
-    /// </summary>
-    private void StopRecordingFor(string reason)
-    {
-        if (_services?.GetService<CaptureController>() is not { } capture) return;
-        if (capture.Phase is not (RecordingPhase.Starting or RecordingPhase.Recording)) return;
-
-        Log.Information("Stopping the screen recording: {Reason}", reason);
-        _ = StopAsync();
-
-        async Task StopAsync()
-        {
-            try
-            {
-                if (await capture.StopRecordingAsync().ConfigureAwait(false))
-                    _noticeCoordinator?.Post(new IslandEvent.NoticeRaised(new Notice(
-                        "Gravação parada", $"Salva porque {reason}", CaptureController.RecordGlyph)));
-            }
-            catch (Exception ex)
-            {
-                Log.Error(ex, "Stopping the screen recording failed");
-            }
-        }
-    }
-
-    private void OnPowerModeChanged(object? s, PowerModeChangedEventArgs e)
-    {
-        if (e.Mode == PowerModes.Suspend)
-        {
-            StopRecordingFor("o computador entrou em suspensão");
-            Dispatcher.Invoke(() => _pomodoroContinuity?.Suspend());
-            return;
-        }
-        if (e.Mode != PowerModes.Resume) return;
-        Dispatcher.BeginInvoke(() => _pomodoroContinuity?.Resume());
-        Dispatcher.BeginInvoke(() => _window?.Nudge());
-        Dispatcher.BeginInvoke(new Action(() => _services?.GetService<PomodoroWeeklySchedule>()?.RefreshNow()));
-    }
-
-    private void OnSystemTimeChanged(object? s, EventArgs e) =>
-        Dispatcher.BeginInvoke(new Action(() => _services?.GetService<PomodoroWeeklySchedule>()?.RefreshNow()));
-
-    /// <summary>Demo: a looping fake playlist plus periodic volume changes, so every state can be seen without real media.</summary>
-    private void StartDemo(IServiceProvider sp)
-    {
-        var media = sp.GetRequiredService<FakeMediaService>();
-        var vol = sp.GetRequiredService<FakeVolumeService>();
-        var progress = sp.GetRequiredService<FakeProgressFeed>();
-        media.SetPlaylist(
-            new MediaInfo("Blue Hour", "Nova Coast", null, true, TimeSpan.FromSeconds(83), TimeSpan.FromSeconds(214), "demo"),
-            new MediaInfo("Glass Tides", "Nova Coast", null, true, TimeSpan.Zero, TimeSpan.FromSeconds(187), "demo"));
-        var hist = sp.GetRequiredService<ClipboardHistory>();
-        hist.Add(ClipboardItem.FromText("Meet at the studio at four. Bring the new cut."));
-        hist.Add(ClipboardItem.FromText("#1219ED"));
-        hist.Add(ClipboardItem.FromText("https://weeknight.kitchen/nachos"));
-        hist.Add(ClipboardItem.FromText("A better clipboard?"));
-        int n = 0;
-        _demoTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _demoTimer.Tick += (_, _) =>
-        {
-            n++;
-            media.Tick(TimeSpan.FromSeconds(1));
-            if (n % 30 == 5) coordinatorNotice("Caps Lock ativado", "Letras maiúsculas", "caps-on");
-            if (n % 30 == 10) coordinatorNotice("Caps Lock desativado", "Letras minúsculas", "caps-off");
-            if (n % 30 == 15) coordinatorNotice("Bluetooth conectado", "Fones de ouvido", "bluetooth-on");
-            if (n % 30 == 20) coordinatorNotice("Bluetooth desconectado", "Fones de ouvido", "bluetooth-off");
-            if (n % 30 == 25) coordinatorNotice("USB conectado", "Dispositivo de armazenamento", "usb-on");
-            if (n % 30 == 0) coordinatorNotice("USB removido", "Dispositivo de armazenamento", "usb-off");
-            if (n % 12 == 0) vol.SetLevel(vol.Current.Level >= 90 ? 30 : vol.Current.Level + 15);
-            if (n % 40 == 0) _ = media.NextAsync();
-            // Demo task: climbs from 0 to 100 in about 12 s, then finishes. A new id every 30 s cycle.
-            int step = n % 30;
-            string taskId = $"demo-{n / 30}";
-            if (step == 1) progress.Push(new ProgressUpdate(taskId, "Cortar: aula.mp4", "Corte", ProgressState.Running, 0.0, null, "SuperPrograma"));
-            else if (step is >= 2 and <= 13) progress.Push(new ProgressUpdate(taskId, "Cortar: aula.mp4", "Corte", ProgressState.Running, (step - 1) * 100.0 / 12.0, null, "SuperPrograma"));
-            else if (step == 14) progress.Push(new ProgressUpdate(taskId, "Cortar: aula.mp4", "Corte", ProgressState.Done, 100.0, "Corte concluído", "SuperPrograma"));
-        };
-        _demoTimer.Start();
-
-        void coordinatorNotice(string title, string subtitle, string glyph) =>
-            sp.GetRequiredService<IslandCoordinator>().Post(new IslandEvent.NoticeRaised(new Notice(title, subtitle, glyph)));
-    }
-
-    /// <summary>Parses <c>--soak</c> (10 minutes) or <c>--soak=minutes</c>. Returns null when no soak run is requested.</summary>
-    private static TimeSpan? ParseSoak(string[] args)
-    {
-        const double DefaultMinutes = 10;
-        foreach (string arg in args)
-        {
-            if (arg == "--soak") return TimeSpan.FromMinutes(DefaultMinutes);
-            if (!arg.StartsWith("--soak=", StringComparison.OrdinalIgnoreCase)) continue;
-
-            string value = arg["--soak=".Length..];
-            if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double minutes)
-                && minutes > 0 && minutes <= 24 * 60)
-            {
-                return TimeSpan.FromMinutes(minutes);
-            }
-
-            Log.Warning("Invalid --soak value '{Value}'; using {Default} minutes", value, DefaultMinutes);
-            return TimeSpan.FromMinutes(DefaultMinutes);
-        }
-        return null;
-    }
-
-    protected override void OnExit(ExitEventArgs e)
-    {
-        // WPF can deadlock while it destroys a window that holds the mouse capture (the stylus code waits for its pen
-        // thread, already gone). The process then lingers without a window and keeps the install folder locked, so an
-        // update can never replace it. Release the capture first, and force the exit if shutdown still hangs.
-        Mouse.Capture(null);
-        int exitCode = e.ApplicationExitCode;
-        new Thread(() => { Thread.Sleep(TimeSpan.FromSeconds(5)); Environment.Exit(exitCode); })
-        { IsBackground = true, Name = "Island.ExitWatchdog" }.Start();
-
-        if (_clipboardItemCaptured is { } clipboardHandler &&
-            _services?.GetService<IClipboardService>() is { } clipboardService)
-        {
-            clipboardService.ItemCaptured -= clipboardHandler;
-            _clipboardItemCaptured = null;
-        }
-        if (_clipboardCaptureQueue is { } clipboardQueue)
-        {
-            clipboardQueue.DiscardPending();
-            _ = clipboardQueue.DisposeAsync();
-        }
-
-        foreach (var source in _systemNoticeSources)
-        {
-            source.NoticeRaised -= OnSystemNoticeRaised;
-            source.Dispose();
-        }
-        _noticeCoordinator = null;
-        SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
-        SystemEvents.SessionSwitch -= OnSessionSwitch;
-        SystemEvents.PowerModeChanged -= OnPowerModeChanged;
-        SystemEvents.TimeChanged -= OnSystemTimeChanged;
-        _demoTimer?.Stop();
-        _pomodoroContinuity?.Dispose();
-        _soak?.Dispose();
-        _liveState?.Dispose();
-        _phoneBlock?.Dispose();
-        _settingsTamperWatch?.Dispose();
-        _hotkey?.Dispose();
-        _quickNotesHotkey?.Dispose();
-        _sysGuard?.Dispose();
-        _tray?.Dispose();
-        _quickNotesWindowManager?.CloseForShutdown();
-        _settingsWindow?.CloseForShutdown();
-        _window?.CloseForShutdown();
-        _services?.Dispose();
-        _guard?.Dispose();
-        Log.CloseAndFlush();
-        base.OnExit(e);
     }
 }

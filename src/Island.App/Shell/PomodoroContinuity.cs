@@ -20,18 +20,25 @@ internal sealed class PomodoroContinuity : IDisposable
     private readonly UiSignal _stateChanged;
     private PomodoroTimerState? _lastObserved;
     private PomodoroTimerState? _lastSaved;
+    private PomodoroTimerState? _lastRequested;
     private bool _started;
     private bool _disposed;
     private bool _suspended;
     private bool _ownsSnapshot;
     private bool _saveErrorReported;
+
+    // Background checkpoint writer: one drain at a time, newest pending snapshot wins (stale ones coalesce),
+    // and a final synchronous flush waits for the in-flight write so the last state always lands on disk last.
+    private readonly object _saveLock = new();
+    private SaveOperation? _pendingSave;
+    private bool _drainActive;
     internal Func<TimeSpan> IdleTimeProvider { get; set; } = IdleTime;
 
     public PomodoroContinuity(PomodoroTimer timer, AngryPomodoro angry, Func<IslandSettings> settings,
         PomodoroNormalSessionStore store, Action<string> notice)
     {
         _timer = timer; _angry = angry; _settings = settings; _store = store; _notice = notice;
-        _poll = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        _poll = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
         _poll.Tick += OnPoll;
         _stateChanged = new UiSignal(_poll.Dispatcher, RefreshCheckpoints);
     }
@@ -60,7 +67,7 @@ internal sealed class PomodoroContinuity : IDisposable
     public void Suspend()
     {
         _suspended = PauseFocus();
-        Save(_timer.Capture());
+        Save(_timer.Capture(), flush: true);
     }
 
     public void Resume()
@@ -89,7 +96,7 @@ internal sealed class PomodoroContinuity : IDisposable
         // A running timer raises Changed every second. Only a structural change requires a save here.
         // The periodic checkpoint keeps the recovery window for elapsed time during a running phase.
         if (!state.Running || _lastObserved is not { } previous || (previous with { Remaining = state.Remaining }) != state)
-            Save(state);
+            Save(state, flush: false);
         _lastObserved = state;
         UpdatePoll(state);
     }
@@ -102,7 +109,7 @@ internal sealed class PomodoroContinuity : IDisposable
             && PauseFocus()) _notice("Foco pausado por inatividade. Clique em iniciar para continuar.");
 
         PomodoroTimerState state = _timer.Capture();
-        Save(state);
+        Save(state, flush: false);
         UpdatePoll(state);
     }
 
@@ -122,36 +129,166 @@ internal sealed class PomodoroContinuity : IDisposable
         return true;
     }
 
-    private void Save(PomodoroTimerState state)
+    private void Save(PomodoroTimerState state, bool flush)
     {
         if (_angry.IsSessionActive) return;
-        if (state.Running || state.PlanTotal > 0 || state.AwaitingNextPhase || state.Phase == PomodoroPhase.FreeFocus || state.Remaining < state.PhaseDuration)
+        if (ShouldPersist(state))
         {
-            if (state == _lastSaved)
+            if (!flush && (state == _lastRequested || state == _lastSaved))
             {
                 _saveErrorReported = false;
                 return;
             }
 
-            bool saved = _store.Save(state);
-            if (saved)
+            _lastRequested = state;
+            _ownsSnapshot = true;
+            var operation = SaveOperation.Save(state);
+            if (flush) Flush(operation);
+            else Enqueue(operation);
+            return;
+        }
+
+        bool hadSnapshot = _ownsSnapshot || _lastRequested is not null;
+        _ownsSnapshot = false;
+        _lastSaved = null;
+        _lastRequested = null;
+        _saveErrorReported = false;
+        if (hadSnapshot)
+        {
+            var operation = SaveOperation.Clear();
+            if (flush) Flush(operation);
+            else Enqueue(operation);
+        }
+    }
+
+    private static bool ShouldPersist(PomodoroTimerState state) =>
+        state.Running || state.PlanTotal > 0 || state.AwaitingNextPhase
+        || state.Phase == PomodoroPhase.FreeFocus || state.Remaining < state.PhaseDuration;
+
+    private enum SaveKind
+    {
+        Save,
+        Clear,
+    }
+
+    private readonly record struct SaveOperation(SaveKind Kind, PomodoroTimerState? State)
+    {
+        public static SaveOperation Save(PomodoroTimerState state) => new(SaveKind.Save, state);
+        public static SaveOperation Clear() => new(SaveKind.Clear, null);
+    }
+
+    /// <summary>Queues a write on the thread pool. A newer operation replaces any pending older one.</summary>
+    private void Enqueue(SaveOperation operation)
+    {
+        bool startWorker;
+        lock (_saveLock)
+        {
+            _pendingSave = operation;
+            startWorker = !_drainActive;
+            if (startWorker) _drainActive = true;
+        }
+        if (startWorker) _ = Task.Run(Drain);
+    }
+
+    /// <summary>Final synchronous flush (suspend/dispose): waits for any in-flight write, then writes the final state last.</summary>
+    private void Flush(SaveOperation operation)
+    {
+        lock (_saveLock)
+        {
+            _pendingSave = operation;
+            if (_drainActive)
             {
-                _lastSaved = state;
-                _ownsSnapshot = true;
+                while (_drainActive) Monitor.Wait(_saveLock);
+                return;
             }
-            else if (!_saveErrorReported)
+            _drainActive = true;
+        }
+        Drain();
+    }
+
+    private void Drain()
+    {
+        while (true)
+        {
+            SaveOperation operation;
+            lock (_saveLock)
             {
-                _notice("Não foi possível salvar a sessão para recuperação.");
+                if (_pendingSave is not { } pending)
+                {
+                    _drainActive = false;
+                    Monitor.PulseAll(_saveLock);
+                    return;
+                }
+                operation = pending;
+                _pendingSave = null;
             }
 
-            _saveErrorReported = !saved;
+            bool saved;
+            try
+            {
+                if (operation.Kind == SaveKind.Clear)
+                {
+                    _store.Clear();
+                    saved = true;
+                }
+                else
+                {
+                    saved = _store.Save(operation.State!);
+                }
+            }
+            catch (Exception)
+            {
+                saved = false;
+            }
+
+            if (operation.Kind == SaveKind.Save) ReportSaveResult(operation.State!, saved);
         }
-        else
+    }
+
+    private void ReportSaveResult(PomodoroTimerState state, bool saved)
+    {
+        Dispatcher dispatcher = _poll.Dispatcher;
+        if (dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished) return;
+        try
         {
-            if (_ownsSnapshot) _store.Clear();
-            _ownsSnapshot = false;
-            _lastSaved = null;
+            dispatcher.BeginInvoke(new Action(() => OnSaveResult(state, saved)));
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or TaskCanceledException) { }
+    }
+
+    private void OnSaveResult(PomodoroTimerState state, bool saved)
+    {
+        if (saved)
+        {
+            _lastSaved = state;
+            _ownsSnapshot = true;
             _saveErrorReported = false;
+            if (_started && !_disposed && !_angry.IsSessionActive) UpdatePoll(_timer.Capture());
+            return;
+        }
+
+        _lastRequested = null;   // allow the next checkpoint to retry
+        if (_disposed) return;
+        if (!_saveErrorReported)
+        {
+            _saveErrorReported = true;
+            _notice("Não foi possível salvar a sessão para recuperação.");
+        }
+        if (_started && !_angry.IsSessionActive) UpdatePoll(_timer.Capture());
+    }
+
+    /// <summary>Test hook: waits until every queued checkpoint write has finished.</summary>
+    internal bool WaitForPendingSaves(TimeSpan timeout)
+    {
+        DateTime deadline = DateTime.UtcNow + timeout;
+        lock (_saveLock)
+        {
+            while (_drainActive)
+            {
+                TimeSpan remaining = deadline - DateTime.UtcNow;
+                if (remaining <= TimeSpan.Zero || !Monitor.Wait(_saveLock, remaining)) return false;
+            }
+            return _pendingSave is null;
         }
     }
 
@@ -175,6 +312,6 @@ internal sealed class PomodoroContinuity : IDisposable
         _angry.LockChanged -= _stateChanged.Signal;
         _stateChanged.Dispose();
         _poll.Stop();
-        Save(_timer.Capture());
+        Save(_timer.Capture(), flush: true);
     }
 }

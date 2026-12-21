@@ -59,8 +59,10 @@ public sealed class FakeAudioMixerServiceTests
     public void Metering_scope_moves_peaks_and_disposing_it_stops_the_timer()
     {
         using var mixer = new FakeAudioMixerService();
+        int structural = 0;
+        mixer.Changed += (_, _) => structural++;
         var raised = new CountdownEvent(3);
-        mixer.Changed += (_, _) => { if (raised.CurrentCount > 0) raised.Signal(); };
+        mixer.PeaksChanged += (_, _) => { if (raised.CurrentCount > 0) raised.Signal(); };
 
         IDisposable scope = mixer.BeginMetering();
         bool moved = raised.Wait(TimeSpan.FromSeconds(5));
@@ -70,5 +72,6 @@ public sealed class FakeAudioMixerServiceTests
         Assert.True(moved, "peaks should be updated while a metering scope is open");
         Assert.Contains(whileMetering, s => s.Active && PeakSmoother.IsAudible(s.Peak));
         Assert.All(mixer.Sessions, s => Assert.Equal(0.0, s.Peak));
+        Assert.Equal(0, structural);
     }
 }

@@ -32,12 +32,48 @@ public sealed class JsonPerformanceSettingsStoreTests : IDisposable
     }
 
     [Fact]
-    public void Corrupt_file_loads_the_defaults_instead_of_throwing()
+    public void Corrupt_file_loads_the_defaults_and_is_quarantined()
     {
         Directory.CreateDirectory(_dir);
         File.WriteAllText(FilePath, "{ not json");
+        byte[] corrupt = File.ReadAllBytes(FilePath);
+        var store = new JsonPerformanceSettingsStore(_dir);
 
-        Assert.Equal(PerformanceAlertSettings.Default, new JsonPerformanceSettingsStore(_dir).Load());
+        Assert.Equal(PerformanceAlertSettings.Default, store.Load());
+
+        Assert.False(File.Exists(FilePath));
+        string bad = Assert.Single(Directory.GetFiles(_dir, "performance.json.bad*"));
+        Assert.Equal(corrupt, File.ReadAllBytes(bad));
+        Assert.Null(store.LoadError);
+
+        // The corrupt copy was preserved; a later save writes a fresh file instead of overwriting it.
+        store.Save(new PerformanceAlertSettings(false, 80, 80));
+        Assert.Equal(corrupt, File.ReadAllBytes(bad));
+        Assert.Equal(new PerformanceAlertSettings(false, 80, 80), new JsonPerformanceSettingsStore(_dir).Load());
+    }
+
+    [Fact]
+    public void An_io_failure_blocks_the_next_save_so_recoverable_data_is_not_overwritten()
+    {
+        Directory.CreateDirectory(_dir);
+        const string original = """{ "enabled": false, "cpuLimitC": 80, "gpuLimitC": 80 }""";
+        File.WriteAllText(FilePath, original);
+        var store = new JsonPerformanceSettingsStore(_dir);
+
+        using (var locked = new FileStream(FilePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.Equal(PerformanceAlertSettings.Default, store.Load());
+            Assert.NotNull(store.LoadError);
+        }
+
+        Assert.Throws<IOException>(() => store.Save(new PerformanceAlertSettings(false, 70, 70)));
+        Assert.Equal(original, File.ReadAllText(FilePath));
+
+        // Once the file is readable again, a load clears the block and saving works.
+        Assert.Equal(new PerformanceAlertSettings(false, 80, 80), store.Load());
+        Assert.Null(store.LoadError);
+        store.Save(new PerformanceAlertSettings(false, 70, 70));
+        Assert.Equal(new PerformanceAlertSettings(false, 70, 70), new JsonPerformanceSettingsStore(_dir).Load());
     }
 
     [Fact]

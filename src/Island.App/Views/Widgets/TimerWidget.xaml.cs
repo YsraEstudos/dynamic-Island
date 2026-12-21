@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
+using Island.App.Animations;
 using Island.App.Widgets;
 using Island.Core.Tools.Timers;
 using Brush = System.Windows.Media.Brush;
@@ -90,7 +91,7 @@ public partial class TimerWidget : UserControl
         IsVisibleChanged += (_, _) => Refresh();
     }
 
-    private bool ReduceAnimations => _context.Settings().ReduceAnimations;
+    private bool ReduceAnimations => MotionPreferences.EffectiveReduceMotion(_context.Settings().ReduceAnimations);
 
     private void Subscribe()
     {
@@ -99,6 +100,7 @@ public partial class TimerWidget : UserControl
         _subscribed = true;
         _tools.Countdown.Changed += OnModelChanged;
         _tools.Stopwatch.Changed += OnModelChanged;
+        SystemParameters.StaticPropertyChanged += OnSystemParametersChanged;
         // A countdown that ended while the widget was away keeps its finished look, without replaying the flash.
         _finished = _tools.Countdown.State == CountdownState.Finished;
         Ring.Tone = _orange;
@@ -113,6 +115,7 @@ public partial class TimerWidget : UserControl
         _subscribed = false;
         _tools.Countdown.Changed -= OnModelChanged;
         _tools.Stopwatch.Changed -= OnModelChanged;
+        SystemParameters.StaticPropertyChanged -= OnSystemParametersChanged;
         _frame.Stop();
         _flashTimer.Stop();
         _flashing = false;
@@ -122,6 +125,11 @@ public partial class TimerWidget : UserControl
 
     /// <summary>Arrives on any thread; the work runs on the UI thread through <see cref="UiSignal"/>.</summary>
     private void OnModelChanged() => _signal.Signal();
+
+    private void OnSystemParametersChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (MotionPreferences.IsMotionParameter(e.PropertyName)) _signal.Signal();
+    }
 
     private void SelectMode(TimerMode mode)
     {

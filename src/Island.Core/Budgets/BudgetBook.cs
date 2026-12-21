@@ -1,3 +1,5 @@
+using Island.Core.Application;
+
 namespace Island.Core.Budgets;
 
 /// <summary>
@@ -10,14 +12,19 @@ public sealed class BudgetBook
     private const int DefaultPeriodDays = 7;
 
     private readonly IBudgetStore _store;
-    private readonly Func<DateTime> _clock;
+    private readonly TimeProvider _timeProvider;
     private readonly List<Budget> _budgets;
     private Guid? _selectedId;
 
     public BudgetBook(IBudgetStore store, Func<DateTime>? clock = null)
+        : this(store, clock is null ? TimeProvider.System : DelegateTimeProvider.FromLocalClock(clock))
+    {
+    }
+
+    public BudgetBook(IBudgetStore store, TimeProvider timeProvider)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
-        _clock = clock ?? (() => DateTime.Now);
+        _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         BudgetsData data = store.Load();
         _budgets = data.Budgets.ToList();
         _selectedId = data.SelectedId;
@@ -29,13 +36,15 @@ public sealed class BudgetBook
 
     public event Action? Changed;
 
-    public IReadOnlyList<Budget> Budgets => _budgets;
+    /// <summary>A snapshot: mutating it (even by casting to an array or list) does not touch the book.</summary>
+    public IReadOnlyList<Budget> Budgets => _budgets.ToArray();
 
-    public DateTime Now => _clock();
+    // Day boundaries (the 4h reset) follow the injected clock's local time.
+    public DateTime Now => _timeProvider.GetLocalNow().DateTime;
 
     public Budget? Selected => _budgets.FirstOrDefault(b => b.Id == _selectedId) ?? _budgets.FirstOrDefault();
 
-    public BudgetPlan PlanOf(Budget budget) => BudgetPlanner.Plan(budget, _clock());
+    public BudgetPlan PlanOf(Budget budget) => BudgetPlanner.Plan(budget, Now);
 
     public Budget Add()
     {
@@ -97,7 +106,7 @@ public sealed class BudgetBook
 
     private Budget NewBudget(string name)
     {
-        DateOnly start = DateOnly.FromDateTime(_clock().AddHours(-DefaultResetHour));
+        DateOnly start = DateOnly.FromDateTime(Now.AddHours(-DefaultResetHour));
         return new Budget
         {
             Name = name,
@@ -119,6 +128,6 @@ public sealed class BudgetBook
     {
         try { _store.Save(new BudgetsData(_budgets.ToList(), _selectedId)); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* next change retries */ }
-        Changed?.Invoke();
+        SafeEvents.Raise(Changed, ex => System.Diagnostics.Trace.TraceWarning("Changed listener failed: {0}", ex));
     }
 }

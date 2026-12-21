@@ -1,4 +1,5 @@
 using Island.App.Composition;
+using Island.App.Widgets;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -23,20 +24,25 @@ public sealed class ServiceRegistrationTests
         Assert.NotNull(provider);
     }
 
-    [Fact]
-    public void Demo_factories_Resolve_WithoutMissingDependencies_OrTouchingUserData()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void All_factories_Resolve_WithoutMissingDependencies_OrTouchingUserData(bool demo)
     {
         string dataDir = Path.Combine(Path.GetTempPath(), "island-di-factories-" + Guid.NewGuid().ToString("N"));
         try
         {
             var services = new ServiceCollection();
-            ServiceRegistration.Configure(services, demo: true, NullLoggerFactory.Instance, dataDir);
+            ServiceRegistration.Configure(services, demo, NullLoggerFactory.Instance, dataDir);
             using ServiceProvider provider = services.BuildServiceProvider(
                 new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
 
             // ValidateOnBuild does not execute ImplementationFactory lambdas; resolving every factory-backed
             // singleton here catches a missing GetRequiredService inside a lambda (the v0.4.12 failure mode).
-            foreach (ServiceDescriptor descriptor in services.Where(d => d.ImplementationFactory is not null))
+            // ShelfContext is constructor-injected now, so it is resolved explicitly as well (its dependencies are
+            // also checked by ValidateOnBuild). Productions stores point at dataDir instead of %LocalAppData%.
+            foreach (ServiceDescriptor descriptor in services.Where(d =>
+                         d.ImplementationFactory is not null || d.ServiceType == typeof(ShelfContext)))
             {
                 object? resolved = provider.GetRequiredService(descriptor.ServiceType);
                 Assert.NotNull(resolved);

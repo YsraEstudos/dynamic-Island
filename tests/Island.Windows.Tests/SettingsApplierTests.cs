@@ -10,10 +10,12 @@ public sealed class SettingsApplierTests
     private sealed class FlakyStore : ISettingsStore
     {
         public bool Fail { get; set; }
+        public Action? OnSave { get; set; }
         public int Saves { get; private set; }
         public IslandSettings Load() => new();
         public void Save(IslandSettings settings)
         {
+            OnSave?.Invoke();
             if (Fail) throw new IOException("disk unavailable");
             Saves++;
         }
@@ -68,5 +70,19 @@ public sealed class SettingsApplierTests
         store.Fail = true;
         applier.Apply(holder.Current);
         Assert.Equal(2, failures);
+    }
+
+    [Fact]
+    public void Saving_callback_runs_before_store_write_and_saved_after()
+    {
+        var (applier, holder, store) = Create();
+        var order = new List<string>();
+        applier.Saving = () => order.Add("saving");
+        store.OnSave = () => order.Add("save");
+        applier.Saved = () => order.Add("saved");
+
+        applier.Apply(holder.Current);
+
+        Assert.Equal(["saving", "save", "saved"], order);
     }
 }

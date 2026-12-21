@@ -70,6 +70,7 @@ public sealed class IslandTransitions : IFrameClient
     private readonly Border _shape;
     private readonly UIElement _root;
     private readonly Dictionary<UIElement, LayerState> _layers = new();
+    private readonly HashSet<UIElement> _noBlurLayers;
 
     private readonly SpringValue _width;
     private readonly SpringValue _height;
@@ -89,16 +90,20 @@ public sealed class IslandTransitions : IFrameClient
     private UIElement? _pending;
     private Action? _pendingBeforeIn;
     private double _phaseElapsed;
+    private bool _shapeBusy;
+    private bool _shapeDirty;
 
     private bool _rootFading;
     private double _rootElapsed;
     private double _rootDuration;
     private Action? _rootDone;
 
-    public IslandTransitions(Border shape, UIElement root, IEnumerable<UIElement> layers, bool reduceAnimations)
+    public IslandTransitions(Border shape, UIElement root, IEnumerable<UIElement> layers, bool reduceAnimations,
+        IEnumerable<UIElement>? noBlurLayers = null)
     {
         _shape = shape;
         _root = root;
+        _noBlurLayers = noBlurLayers is null ? new HashSet<UIElement>() : new HashSet<UIElement>(noBlurLayers);
         ReduceAnimations = reduceAnimations;
 
         _width = new SpringValue(SpringValue.OmegaForSettleTime(WidthSettleSeconds, WidthZeta), WidthZeta, 124.0);
@@ -131,12 +136,15 @@ public sealed class IslandTransitions : IFrameClient
             _height.Snap(height);
             _radius.Snap(radius);
             ApplyShape();
+            _shapeBusy = false;
+            _shapeDirty = false;
             return;
         }
 
         _width.SetTarget(width);
         _height.SetTarget(height);
         _radius.SetTarget(radius);
+        _shapeDirty = true;
         MotionPump.Request(this);
     }
 
@@ -199,11 +207,18 @@ public sealed class IslandTransitions : IFrameClient
     private bool OnFrame(double dt)
     {
         // Advance all three shape springs (no short-circuit: each must advance).
+        // Only reapply the shape while a spring moved (or on the frame it settles), not every frame at rest.
         bool widthAtRest = _width.Advance(dt);
         bool heightAtRest = _height.Advance(dt);
         bool radiusAtRest = _radius.Advance(dt);
-        ApplyShape();
-        bool busy = !(widthAtRest && heightAtRest && radiusAtRest);
+        bool shapeMoving = !(widthAtRest && heightAtRest && radiusAtRest);
+        if (shapeMoving || _shapeBusy || _shapeDirty)
+        {
+            ApplyShape();
+            _shapeDirty = false;
+        }
+        _shapeBusy = shapeMoving;
+        bool busy = shapeMoving;
 
         if (_phase != Phase.Idle)
         {
@@ -372,7 +387,9 @@ public sealed class IslandTransitions : IFrameClient
     {
         if (element is null || !_layers.TryGetValue(element, out LayerState? state)) return;
 
-        double blur = Math.Max(0.0, _contentBlur.Current);
+        // Large layers (Shelf/Clipboard) skip the BlurEffect: it is expensive on the software render path and the
+        // opacity + scale transition already reads as a cross-fade. Small layers keep their blur.
+        double blur = _noBlurLayers.Contains(element) ? 0.0 : Math.Max(0.0, _contentBlur.Current);
         element.Opacity = Math.Clamp(_contentOpacity.Current, 0.0, 1.0);
         state.Blur.Radius = blur;
         // Effect is only attached during the transition so text is rendered crisp at rest.

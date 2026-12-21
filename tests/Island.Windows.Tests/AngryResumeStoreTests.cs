@@ -11,8 +11,12 @@ public sealed class AngryResumeStoreTests : IDisposable
 
     public void Dispose()
     {
-        if (File.Exists(_path)) File.Delete(_path);
-        if (File.Exists(_path + ".tmp")) File.Delete(_path + ".tmp");
+        foreach (string file in Directory.GetFiles(Path.GetDirectoryName(_path)!, Path.GetFileName(_path) + "*"))
+        {
+            try { File.Delete(file); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
     }
 
     private static AngryResumeState Sample() => new(
@@ -41,11 +45,39 @@ public sealed class AngryResumeStoreTests : IDisposable
     }
 
     [Fact]
-    public void An_unreadable_file_is_dropped_without_throwing()
+    public void A_corrupt_file_is_quarantined_without_throwing()
     {
         File.WriteAllText(_path, "{ not json");
 
         Assert.Null(new JsonAngryResumeStore(_path).Take(SavedAt, MaxAge));
+        Assert.False(File.Exists(_path));
+        Assert.Equal("{ not json", File.ReadAllText(_path + ".bad"));
+    }
+
+    [Fact]
+    public void An_inconsistent_session_is_rejected_and_preserved_as_bad()
+    {
+        var store = new JsonAngryResumeStore(_path);
+        AngryResumeState inconsistent = Sample() with
+        {
+            // More cycles than the plan has: impossible state, must not be restored into the timer controls.
+            Timer = Sample().Timer with { PlanCycle = 5, PlanTotal = 4 },
+        };
+        Assert.True(store.TrySave(inconsistent, SavedAt));
+
+        Assert.Null(store.Take(SavedAt.AddSeconds(5), MaxAge));
+        Assert.False(File.Exists(_path));
+        Assert.True(File.Exists(_path + ".bad"));
+    }
+
+    [Fact]
+    public void A_session_saved_in_the_future_is_restored_instead_of_dropped()
+    {
+        var store = new JsonAngryResumeStore(_path);
+        Assert.True(store.TrySave(Sample(), SavedAt));
+
+        // The clock moved backwards between the save and the restart (age < 0): restore the session.
+        Assert.Equal(Sample(), store.Take(SavedAt.AddMinutes(-2), MaxAge));
         Assert.False(File.Exists(_path));
     }
 

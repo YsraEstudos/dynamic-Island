@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Threading.Channels;
 using Island.Core.Abstractions;
 using Island.Core.Models;
@@ -16,6 +17,9 @@ namespace Island.Windows.Media;
 public sealed class WindowsMediaService : IMediaService
 {
     private static readonly TimeSpan CoalesceWindow = TimeSpan.FromMilliseconds(80);
+
+    /// <summary>Upper bound for a media thumbnail; larger artwork is skipped instead of filling memory and the update folder.</summary>
+    internal const int MaxThumbnailBytes = 2 * 1024 * 1024;
 
     private readonly ILogger<WindowsMediaService>? _logger;
     private readonly object _gate = new();
@@ -283,9 +287,7 @@ public sealed class WindowsMediaService : IMediaService
         {
             using var winrtStream = await reference.OpenReadAsync().AsTask(ct).ConfigureAwait(false);
             using var managed = winrtStream.AsStreamForRead();
-            using var buffer = new MemoryStream();
-            await managed.CopyToAsync(buffer, ct).ConfigureAwait(false);
-            bytes = buffer.ToArray();
+            bytes = await ReadBoundedAsync(managed, MaxThumbnailBytes, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -303,6 +305,39 @@ public sealed class WindowsMediaService : IMediaService
             _thumbnail = bytes;
         }
         return bytes;
+    }
+
+    /// <summary>
+    /// Reads the whole stream into an array only while it stays within <paramref name="maxBytes"/>. The scratch buffer
+    /// comes from the array pool (reused between tracks) and is returned even when the stream is too large, fails or is
+    /// cancelled; an oversized stream throws <see cref="InvalidDataException"/> before its extra bytes are copied.
+    /// </summary>
+    internal static async Task<byte[]> ReadBoundedAsync(Stream source, int maxBytes, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxBytes, 1);
+
+        byte[] scratch = ArrayPool<byte>.Shared.Rent(maxBytes + 1);
+        try
+        {
+            int total = 0;
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                int read = await source.ReadAsync(scratch.AsMemory(total, scratch.Length - total), ct).ConfigureAwait(false);
+                if (read == 0) break;
+
+                total += read;
+                if (total > maxBytes)
+                    throw new InvalidDataException($"The media thumbnail exceeds the {maxBytes}-byte limit.");
+            }
+
+            return scratch.AsSpan(0, total).ToArray();
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(scratch);
+        }
     }
 
     private void OnCurrentSessionChanged(object? sender, CurrentSessionChangedEventArgs e)

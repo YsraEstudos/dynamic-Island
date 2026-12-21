@@ -1,7 +1,8 @@
 <Window x:Class="Island.App.Shell.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Dynamic Island — Settings"
+        xmlns:loc="clr-namespace:Island.App.Localization"
+        Title="{x:Static loc:AppStrings.SettingsWindowTitle}"
         Width="460"
         Height="560"
         ResizeMode="NoResize"
@@ -312,8 +313,8 @@
 
         <!-- Header -->
         <StackPanel Grid.Row="0" Margin="24,20,24,12">
-            <TextBlock Text="Settings" FontSize="22" FontWeight="SemiBold"/>
-            <TextBlock Text="Changes apply immediately." Style="{StaticResource SettingsSubtitle}"/>
+            <TextBlock Text="{x:Static loc:AppStrings.SettingsHeader}" FontSize="22" FontWeight="SemiBold"/>
+            <TextBlock Text="{x:Static loc:AppStrings.SettingsSubtitle}" Style="{StaticResource SettingsSubtitle}"/>
         </StackPanel>
 
         <!-- Content -->
@@ -325,14 +326,14 @@
                 <!-- Position -->
                 <Border Style="{StaticResource SettingsCard}">
                     <StackPanel>
-                        <TextBlock Style="{StaticResource SettingsSectionHeader}" Text="POSITION"/>
+                        <TextBlock Style="{StaticResource SettingsSectionHeader}" Text="{x:Static loc:AppStrings.SettingsSectionPosition}"/>
 
                         <Grid Margin="0,8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock Style="{StaticResource SettingsRowLabel}" Text="Display"/>
+                            <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{x:Static loc:AppStrings.SettingsRowDisplay}"/>
                             <ComboBox Grid.Column="1"
                                       Width="200"
                                       Style="{StaticResource SettingsComboBox}"
@@ -341,11 +342,27 @@
                                       SelectedIndex="{Binding SelectedMonitorIndex, Mode=TwoWay}"/>
                         </Grid>
 
+                        <TextBlock Text="{Binding MonitorWarning}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,8"
+                                   FontSize="11"
+                                   Foreground="#F5C451">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding MonitorWarning}" Value="">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+
                         <Border Style="{StaticResource SettingsDivider}"/>
 
                         <StackPanel Margin="0,10,0,10">
                             <Grid>
-                                <TextBlock Style="{StaticResource SettingsRowLabel}" Text="Top margin"/>
+                                <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{x:Static loc:AppStrings.SettingsRowTopMargin}"/>
                                 <TextBlock Style="{StaticResource SettingsRowValue}"
                                            Text="{Binding TopMargin, StringFormat={}{0} px}"/>
                             </Grid>
@@ -362,11 +379,11 @@
                 <!-- Size -->
                 <Border Style="{StaticResource SettingsCard}">
                     <StackPanel>
-                        <TextBlock Style="{StaticResource SettingsSectionHeader}" Text="SIZE"/>
+                        <TextBlock Style="{StaticResource SettingsSectionHeader}" Text="{x:Static loc:AppStrings.SettingsSectionSize}"/>
 
                         <StackPanel Margin="0,10,0,10">
                             <Grid>
-                                <TextBlock Style="{StaticResource SettingsRowLabel}" Text="Compact width"/>
+                                <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{x:Static loc:AppStrings.SettingsRowCompactWidth}"/>
                                 <TextBlock Style="{StaticResource SettingsRowValue}"
                                            Text="{Binding CompactWidth, StringFormat={}{0} px}"/>
                             </Grid>
@@ -382,7 +399,7 @@
 
                         <StackPanel Margin="0,10,0,10">
                             <Grid>
-                                <TextBlock Style="{StaticResource SettingsRowLabel}" Text="Compact height"/>
+                                <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{x:Static loc:AppStrings.SettingsRowCompactHeight}"/>
                                 <TextBlock Style="{StaticResource SettingsRowValue}"
                                            Text="{Binding CompactHeight, StringFormat={}{0} px}"/>
                             </Grid>
@@ -399,11 +416,11 @@
                 <!-- Timing -->
                 <Border Style="{StaticResource SettingsCard}">
                     <StackPanel>
-                        <TextBlock Style="{StaticResource SettingsSectionHeader}" Text="TIMING"/>
+                        <TextBlock Style="{StaticResource SettingsSectionHeader}" Text="{x:Static loc:AppStrings.SettingsSectionTiming}"/>
 
                         <StackPanel Margin="0,10,0,10">
                             <Grid>
-                                <TextBlock Style="{StaticResource SettingsRowLabel}" Text="Volume display"/>
+                                <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{x:Static loc:AppStrings.SettingsRowVolumeDisplay}"/>
                                 <TextBlock Style="{StaticResource SettingsRowValue}"
                                            Text="{Binding VolumeDisplaySeconds, StringFormat={}{0:0.0} s}"/>
                             </Grid>
@@ -419,7 +436,7 @@
 
                         <StackPanel Margin="0,10,0,10">
                             <Grid>
-                                <TextBlock Style="{StaticResource SettingsRowLabel}" Text="Media preview"/>
+                                <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{x:Static loc:AppStrings.SettingsRowMediaPreview}"/>
                                 <TextBlock Style="{StaticResource SettingsRowValue}"
                                            Text="{Binding MediaPreviewSeconds, StringFormat={}{0:0.0} s}"/>
                             </Grid>
@@ -436,7 +453,7 @@
                 <!-- Behavior -->
                 <Border Style="{StaticResource SettingsCard}">
                     <StackPanel>
-                        <TextBlock Style="{StaticResource SettingsSectionHeader}" Text="BEHAVIOR"/>
+                        <TextBlock Style="{StaticResource SettingsSectionHeader}" Text="{x:Static loc:AppStrings.SettingsSectionBehavior}"/>
 
                         <Grid Margin="0,8">
                             <Grid.ColumnDefinitions>
@@ -444,9 +461,9 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                                <TextBlock Style="{StaticResource SettingsRowLabel}" Text="Hide in fullscreen"/>
+                                <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{x:Static loc:AppStrings.SettingsRowHideInFullscreen}"/>
                                 <TextBlock Style="{StaticResource SettingsRowDescription}"
-                                           Text="Step aside while an app is fullscreen."/>
+                                           Text="{x:Static loc:AppStrings.SettingsDescHideInFullscreen}"/>
                             </StackPanel>
                             <ToggleButton Grid.Column="1" Style="{StaticResource SettingsSwitch}"
                                           VerticalAlignment="Center"
@@ -461,9 +478,9 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                                <TextBlock Style="{StaticResource SettingsRowLabel}" Text="Reduce animations"/>
+                                <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{x:Static loc:AppStrings.SettingsRowReduceAnimations}"/>
                                 <TextBlock Style="{StaticResource SettingsRowDescription}"
-                                           Text="Use simple fades instead of motion."/>
+                                           Text="{x:Static loc:AppStrings.SettingsDescReduceAnimations}"/>
                             </StackPanel>
                             <ToggleButton Grid.Column="1" Style="{StaticResource SettingsSwitch}"
                                           VerticalAlignment="Center"
@@ -478,9 +495,9 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                                <TextBlock Style="{StaticResource SettingsRowLabel}" Text="Start with Windows"/>
+                                <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{x:Static loc:AppStrings.SettingsRowStartWithWindows}"/>
                                 <TextBlock Style="{StaticResource SettingsRowDescription}"
-                                           Text="Launch Dynamic Island when you sign in."/>
+                                           Text="{x:Static loc:AppStrings.SettingsDescStartWithWindows}"/>
                             </StackPanel>
                             <ToggleButton Grid.Column="1" Style="{StaticResource SettingsSwitch}"
                                           VerticalAlignment="Center"
@@ -495,9 +512,9 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                                <TextBlock Style="{StaticResource SettingsRowLabel}" Text="Show volume"/>
+                                <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{x:Static loc:AppStrings.SettingsRowShowVolume}"/>
                                 <TextBlock Style="{StaticResource SettingsRowDescription}"
-                                           Text="Show the volume indicator when it changes."/>
+                                           Text="{x:Static loc:AppStrings.SettingsDescShowVolume}"/>
                             </StackPanel>
                             <ToggleButton Grid.Column="1" Style="{StaticResource SettingsSwitch}"
                                           VerticalAlignment="Center"
@@ -512,9 +529,9 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                                <TextBlock Style="{StaticResource SettingsRowLabel}" Text="Show media"/>
+                                <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{x:Static loc:AppStrings.SettingsRowShowMedia}"/>
                                 <TextBlock Style="{StaticResource SettingsRowDescription}"
-                                           Text="Show the track that is currently playing."/>
+                                           Text="{x:Static loc:AppStrings.SettingsDescShowMedia}"/>
                             </StackPanel>
                             <ToggleButton Grid.Column="1" Style="{StaticResource SettingsSwitch}"
                                           VerticalAlignment="Center"
@@ -526,24 +543,24 @@
                 <!-- Pomodoro sounds -->
                 <Border x:Name="PomodoroSoundCard" Style="{StaticResource SettingsCard}">
                     <StackPanel>
-                        <TextBlock Style="{StaticResource SettingsSectionHeader}" Text="SONS DO POMODORO"/>
+                        <TextBlock Style="{StaticResource SettingsSectionHeader}" Text="{x:Static loc:AppStrings.SettingsSectionPomodoroSounds}"/>
                         <Grid Margin="0,8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <StackPanel Margin="0,0,12,0">
-                                <TextBlock Style="{StaticResource SettingsRowLabel}" Text="Avisos sonoros"/>
-                                <TextBlock Style="{StaticResource SettingsRowDescription}" Text="Toques curtos ao trocar de etapa."/>
+                                <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{x:Static loc:AppStrings.SettingsRowPomodoroSound}"/>
+                                <TextBlock Style="{StaticResource SettingsRowDescription}" Text="{x:Static loc:AppStrings.SettingsDescPomodoroSound}"/>
                             </StackPanel>
                             <ToggleButton x:Name="PomodoroSoundSwitch" Grid.Column="1"
                                           Style="{StaticResource SettingsSwitch}" VerticalAlignment="Center"
-                                          AutomationProperties.Name="Avisos sonoros do Pomodoro"
+                                          AutomationProperties.Name="{x:Static loc:AppStrings.SettingsAutomationPomodoroSound}"
                                           IsChecked="{Binding PomodoroSoundEnabled, Mode=TwoWay}"/>
                         </Grid>
                         <Border Style="{StaticResource SettingsDivider}"/>
                         <StackPanel Margin="0,10,0,4">
-                            <TextBlock Style="{StaticResource SettingsRowLabel}" Text="Ao entrar no descanso"/>
+                            <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{x:Static loc:AppStrings.SettingsRowBreakSound}"/>
                             <Grid Margin="0,8,0,0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
@@ -552,16 +569,16 @@
                                 <ComboBox x:Name="PomodoroBreakSoundPicker"
                                           Style="{StaticResource SettingsComboBox}" ItemContainerStyle="{StaticResource SettingsComboItem}"
                                           ItemsSource="{Binding PomodoroSounds}" DisplayMemberPath="Label" SelectedValuePath="Value"
-                                          AutomationProperties.Name="Som ao entrar no descanso"
+                                          AutomationProperties.Name="{x:Static loc:AppStrings.SettingsAutomationBreakSound}"
                                           SelectedValue="{Binding PomodoroBreakSound, Mode=TwoWay}"/>
                                 <Button x:Name="PreviewPomodoroBreakSoundButton" Grid.Column="1" Margin="10,0,0,0"
-                                        Content="Ouvir" Style="{StaticResource SettingsButton}"
-                                        AutomationProperties.Name="Ouvir som do descanso"
+                                        Content="{x:Static loc:AppStrings.SettingsPreviewSoundText}" Style="{StaticResource SettingsButton}"
+                                        AutomationProperties.Name="{x:Static loc:AppStrings.SettingsAutomationPreviewBreakSound}"
                                         Command="{Binding PreviewPomodoroBreakSoundCommand}"/>
                             </Grid>
                         </StackPanel>
                         <StackPanel Margin="0,10,0,4">
-                            <TextBlock Style="{StaticResource SettingsRowLabel}" Text="Ao voltar ao foco"/>
+                            <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{x:Static loc:AppStrings.SettingsRowFocusSound}"/>
                             <Grid Margin="0,8,0,0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
@@ -570,16 +587,16 @@
                                 <ComboBox x:Name="PomodoroFocusSoundPicker"
                                           Style="{StaticResource SettingsComboBox}" ItemContainerStyle="{StaticResource SettingsComboItem}"
                                           ItemsSource="{Binding PomodoroSounds}" DisplayMemberPath="Label" SelectedValuePath="Value"
-                                          AutomationProperties.Name="Som ao voltar ao foco"
+                                          AutomationProperties.Name="{x:Static loc:AppStrings.SettingsAutomationFocusSound}"
                                           SelectedValue="{Binding PomodoroFocusSound, Mode=TwoWay}"/>
                                 <Button x:Name="PreviewPomodoroFocusSoundButton" Grid.Column="1" Margin="10,0,0,0"
-                                        Content="Ouvir" Style="{StaticResource SettingsButton}"
-                                        AutomationProperties.Name="Ouvir som do foco"
+                                        Content="{x:Static loc:AppStrings.SettingsPreviewSoundText}" Style="{StaticResource SettingsButton}"
+                                        AutomationProperties.Name="{x:Static loc:AppStrings.SettingsAutomationPreviewFocusSound}"
                                         Command="{Binding PreviewPomodoroFocusSoundCommand}"/>
                             </Grid>
                         </StackPanel>
                         <TextBlock Style="{StaticResource SettingsRowDescription}" Margin="0,8,0,0"
-                                   Text="Escolher salva a preferência. Ouvir toca uma amostra, mesmo com os avisos silenciados."/>
+                                   Text="{x:Static loc:AppStrings.SettingsPomodoroSoundHelp}"/>
                         <TextBlock Style="{StaticResource SettingsRowDescription}" Text="{Binding SoundPreviewStatus}"
                                    AutomationProperties.LiveSetting="Polite"/>
                     </StackPanel>
@@ -588,7 +605,7 @@
                 <!-- Quick notes -->
                 <Border Style="{StaticResource SettingsCard}">
                     <StackPanel>
-                        <TextBlock Style="{StaticResource SettingsSectionHeader}" Text="NOTAS RÁPIDAS"/>
+                        <TextBlock Style="{StaticResource SettingsSectionHeader}" Text="{x:Static loc:AppStrings.SettingsSectionQuickNotes}"/>
 
                         <Grid Margin="0,8">
                             <Grid.ColumnDefinitions>
@@ -596,14 +613,14 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                                <TextBlock Style="{StaticResource SettingsRowLabel}" Text="Atalho global de captura"/>
+                                <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{x:Static loc:AppStrings.SettingsRowCaptureShortcut}"/>
                                 <TextBlock Style="{StaticResource SettingsRowDescription}"
-                                           Text="Ctrl+Alt+N abre uma nota rápida de qualquer aplicativo."/>
+                                           Text="{x:Static loc:AppStrings.SettingsDescCaptureShortcut}"/>
                             </StackPanel>
                             <ToggleButton Grid.Column="1" Style="{StaticResource SettingsSwitch}"
                                           VerticalAlignment="Center"
-                                          AutomationProperties.Name="Atalho global de captura de notas rápidas"
-                                          AutomationProperties.HelpText="Ativa ou desativa Ctrl+Alt+N. A Estante continua disponível."
+                                          AutomationProperties.Name="{x:Static loc:AppStrings.SettingsAutomationCaptureShortcut}"
+                                          AutomationProperties.HelpText="{x:Static loc:AppStrings.SettingsHelpCaptureShortcut}"
                                           IsChecked="{Binding QuickNotesHotkeyEnabled, Mode=TwoWay}"/>
                         </Grid>
                     </StackPanel>
@@ -612,7 +629,7 @@
                 <!-- Idle capsule: weather or the start of a scheduled pomodoro, when nothing else is showing -->
                 <Border Style="{StaticResource SettingsCard}">
                     <StackPanel>
-                        <TextBlock Style="{StaticResource SettingsSectionHeader}" Text="CÁPSULA OCIOSA"/>
+                        <TextBlock Style="{StaticResource SettingsSectionHeader}" Text="{x:Static loc:AppStrings.SettingsSectionIdleCapsule}"/>
 
                         <Grid Margin="0,8">
                             <Grid.ColumnDefinitions>
@@ -620,29 +637,29 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                                <TextBlock Style="{StaticResource SettingsRowLabel}" Text="Clima e horário do pomodoro"/>
+                                <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{x:Static loc:AppStrings.SettingsRowIdleWeather}"/>
                                 <TextBlock Style="{StaticResource SettingsRowDescription}"
-                                           Text="Com a ilha recolhida e sem música nem pomodoro, mostra a temperatura e a chance de chuva, ou o horário de um pomodoro agendado. Usa a internet."/>
+                                           Text="{x:Static loc:AppStrings.SettingsDescIdleWeather}"/>
                             </StackPanel>
                             <ToggleButton Grid.Column="1" Style="{StaticResource SettingsSwitch}"
                                           VerticalAlignment="Center"
-                                          AutomationProperties.Name="Clima e horário do pomodoro na cápsula ociosa"
+                                          AutomationProperties.Name="{x:Static loc:AppStrings.SettingsAutomationIdleWeather}"
                                           IsChecked="{Binding IdleModeEnabled, Mode=TwoWay}"/>
                         </Grid>
 
                         <Border Style="{StaticResource SettingsDivider}"/>
 
                         <StackPanel Margin="0,10,0,10">
-                            <TextBlock Style="{StaticResource SettingsRowLabel}" Text="Cidade do clima"/>
+                            <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{x:Static loc:AppStrings.SettingsRowWeatherCity}"/>
                             <TextBlock Style="{StaticResource SettingsRowDescription}"
-                                       Text="Em branco, usa a localização aproximada pelo IP (uma consulta ao ipwho.is)."/>
+                                       Text="{x:Static loc:AppStrings.SettingsDescWeatherCity}"/>
                             <TextBox Margin="0,8,0,0"
                                      Padding="10,7"
                                      Background="{StaticResource SettingsRaisedBrush}"
                                      BorderBrush="{StaticResource SettingsBorderBrush}"
                                      Foreground="{StaticResource SettingsTextBrush}"
                                      CaretBrush="{StaticResource SettingsTextBrush}"
-                                     AutomationProperties.Name="Cidade do clima"
+                                     AutomationProperties.Name="{x:Static loc:AppStrings.SettingsAutomationWeatherCity}"
                                      KeyDown="OnCommitOnEnter"
                                      Text="{Binding WeatherCity, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"/>
                         </StackPanel>
@@ -652,7 +669,7 @@
                 <!-- Phone -->
                 <Border Style="{StaticResource SettingsCard}">
                     <StackPanel>
-                        <TextBlock Style="{StaticResource SettingsSectionHeader}" Text="PHONE"/>
+                        <TextBlock Style="{StaticResource SettingsSectionHeader}" Text="{x:Static loc:AppStrings.SettingsSectionPhone}"/>
 
                         <Grid Margin="0,8">
                             <Grid.ColumnDefinitions>
@@ -660,9 +677,9 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                                <TextBlock Style="{StaticResource SettingsRowLabel}" Text="Block phone during Angry"/>
+                                <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{x:Static loc:AppStrings.SettingsRowBlockPhone}"/>
                                 <TextBlock Style="{StaticResource SettingsRowDescription}"
-                                           Text="The phone stays blocked through focus and until the final three minutes of each timed break. The Foco app needs its accessibility service on (Nível 2 recommended), or nothing is applied. The extra block stays applied through the whole break."/>
+                                           Text="{x:Static loc:AppStrings.SettingsDescBlockPhone}"/>
                             </StackPanel>
                             <ToggleButton Grid.Column="1" Style="{StaticResource SettingsSwitch}"
                                           VerticalAlignment="Center"
@@ -673,9 +690,9 @@
                         <Border Style="{StaticResource SettingsDivider}"/>
 
                         <StackPanel Margin="0,10,0,10">
-                            <TextBlock Style="{StaticResource SettingsRowLabel}" Text="Phone token"/>
+                            <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{x:Static loc:AppStrings.SettingsRowPhoneToken}"/>
                             <TextBlock Style="{StaticResource SettingsRowDescription}"
-                                       Text="In the Foco app on the phone: Bloqueio por horário → Copiar token do celular. Paste here."/>
+                                       Text="{x:Static loc:AppStrings.SettingsDescPhoneToken}"/>
                             <TextBox Margin="0,8,0,0"
                                      Padding="10,7"
                                      Background="{StaticResource SettingsRaisedBrush}"
@@ -689,7 +706,7 @@
                             <Button x:Name="PhoneTestButton"
                                     Margin="0,10,0,0"
                                     HorizontalAlignment="Left"
-                                    Content="Send 1-minute test block"
+                                    Content="{x:Static loc:AppStrings.SettingsButtonSendPhoneTest}"
                                     IsEnabled="{Binding CanSendPhoneTest}"
                                     Click="OnSendPhoneTest"
                                     Style="{StaticResource SettingsButton}"/>
@@ -702,15 +719,15 @@
                 <!-- Updates -->
                 <Border Style="{StaticResource SettingsCard}">
                     <StackPanel>
-                        <TextBlock Style="{StaticResource SettingsSectionHeader}" Text="UPDATES"/>
+                        <TextBlock Style="{StaticResource SettingsSectionHeader}" Text="{x:Static loc:AppStrings.SettingsSectionUpdates}"/>
 
                         <StackPanel Margin="0,10,0,10">
-                            <TextBlock Style="{StaticResource SettingsRowLabel}" Text="App updates"/>
+                            <TextBlock Style="{StaticResource SettingsRowLabel}" Text="{x:Static loc:AppStrings.SettingsRowAppUpdates}"/>
                             <TextBlock Style="{StaticResource SettingsRowDescription}"
-                                       Text="The app checks GitHub on its own every few hours. Check now to look right away."/>
+                                       Text="{x:Static loc:AppStrings.SettingsDescAppUpdates}"/>
                             <Button Margin="0,10,0,0"
                                     HorizontalAlignment="Left"
-                                    Content="Check for updates"
+                                    Content="{x:Static loc:AppStrings.SettingsButtonCheckForUpdates}"
                                     IsEnabled="{Binding CanCheckForUpdates}"
                                     Click="OnCheckForUpdates"
                                     Style="{StaticResource SettingsButton}"/>
@@ -730,7 +747,7 @@
                 BorderThickness="0,1,0,0">
             <Grid>
                 <Button HorizontalAlignment="Right"
-                        Content="Reset to defaults"
+                        Content="{x:Static loc:AppStrings.SettingsButtonResetToDefaults}"
                         Command="{Binding ResetToDefaultsCommand}"
                         Style="{StaticResource SettingsButton}"/>
             </Grid>

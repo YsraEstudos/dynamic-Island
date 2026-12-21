@@ -1,4 +1,5 @@
 using Island.Core.Abstractions;
+using Island.Core.Application;
 
 namespace Island.Core.Pomodoro;
 
@@ -39,7 +40,7 @@ public sealed class PomodoroSchedule : IDisposable
     private readonly PomodoroTimer _timer;
     private readonly AngryPomodoro _angry;
     private readonly IIslandScheduler _scheduler;
-    private readonly Func<DateTimeOffset> _clock;
+    private readonly TimeProvider _timeProvider;
     private readonly IPomodoroScheduleStore? _store;
 
     // Guards the fields below. Timer calls and events happen outside it.
@@ -57,15 +58,25 @@ public sealed class PomodoroSchedule : IDisposable
     /// </summary>
     public PomodoroSchedule(PomodoroTimer timer, AngryPomodoro angry, IIslandScheduler scheduler,
         Func<DateTimeOffset>? clock = null, IPomodoroScheduleStore? store = null)
+        : this(timer, angry, scheduler, clock is null ? TimeProvider.System : DelegateTimeProvider.FromOffsetClock(clock), store)
+    {
+    }
+
+    /// <summary>
+    /// <paramref name="store"/> persists scheduled starts; null keeps them in memory only.
+    /// A missing or broken file means no saved starts.
+    /// </summary>
+    public PomodoroSchedule(PomodoroTimer timer, AngryPomodoro angry, IIslandScheduler scheduler,
+        TimeProvider timeProvider, IPomodoroScheduleStore? store = null)
     {
         _timer = timer ?? throw new ArgumentNullException(nameof(timer));
         _angry = angry ?? throw new ArgumentNullException(nameof(angry));
         _scheduler = scheduler ?? throw new ArgumentNullException(nameof(scheduler));
-        _clock = clock ?? (() => DateTimeOffset.Now);
+        _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _store = store;
 
         // Starts already due are armed with zero delay, so they fire on the scheduler, after the caller can subscribe.
-        var now = _clock();
+        var now = _timeProvider.GetLocalNow();
         lock (_gate)
         {
             if (_store is not null)
@@ -127,7 +138,7 @@ public sealed class PomodoroSchedule : IDisposable
         {
             if (_disposed) return false;
 
-            var now = _clock();
+            var now = _timeProvider.GetLocalNow();
             int index = _starts.FindIndex(s => s.Id == id);
             if (index < 0 || at <= now) return false;
 
@@ -150,7 +161,7 @@ public sealed class PomodoroSchedule : IDisposable
         {
             if (_disposed) return null;
 
-            var now = _clock();
+            var now = _timeProvider.GetLocalNow();
             due = at <= now;
             if (!due)
             {
@@ -183,7 +194,7 @@ public sealed class PomodoroSchedule : IDisposable
 
             _starts.RemoveAt(index);
             Save();
-            RearmLocked(_clock());
+            RearmLocked(_timeProvider.GetLocalNow());
         }
 
         RaiseChanged();
@@ -199,7 +210,7 @@ public sealed class PomodoroSchedule : IDisposable
 
             _starts.Clear();
             Save();
-            RearmLocked(_clock());
+            RearmLocked(_timeProvider.GetLocalNow());
         }
 
         RaiseChanged();
@@ -256,7 +267,7 @@ public sealed class PomodoroSchedule : IDisposable
         {
             if (_disposed || generation != _generation || _starts.Count == 0) return;
 
-            var now = _clock();
+            var now = _timeProvider.GetLocalNow();
             if (_starts[0].At > now)
             {
                 RearmLocked(now);
@@ -311,5 +322,5 @@ public sealed class PomodoroSchedule : IDisposable
     // Caller holds the lock. The adapter owns serialization and recovery.
     private void Save() => _store?.Save(_starts.ToArray());
 
-    private void RaiseChanged() => Changed?.Invoke();
+    private void RaiseChanged() => SafeEvents.Raise(Changed, ex => System.Diagnostics.Trace.TraceWarning("Changed listener failed: {0}", ex));
 }

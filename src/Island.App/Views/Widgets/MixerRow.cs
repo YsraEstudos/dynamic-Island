@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -48,6 +49,8 @@ internal sealed class MixerRow
     private readonly ShelfButton _mute;
     private string? _iconPath;
     private bool _mutedIconShown;
+    private int _shownVolume = -1;
+    private bool _shownMuted;
     private AppAudioSession? _session;
 
     public MixerRow(string id, Geometry speaker, Geometry speakerMuted, Action<string, int> setVolume, Action<string, bool> setMuted)
@@ -174,8 +177,14 @@ internal sealed class MixerRow
         }
 
         if (_name.Text != session.Name) _name.Text = session.Name;
-        string percent = session.Muted ? "mudo" : $"{session.Volume}%";
-        if (_percent.Text != percent) _percent.Text = percent;
+
+        // Format the percentage only when the value it displays changes.
+        if (_shownVolume != session.Volume || _shownMuted != session.Muted)
+        {
+            _shownVolume = session.Volume;
+            _shownMuted = session.Muted;
+            _percent.Text = session.Muted ? "mudo" : string.Create(CultureInfo.InvariantCulture, $"{session.Volume}%");
+        }
 
         if (!_slider.IsDragging && _slider.Value != session.Volume) _slider.Value = session.Volume;
 
@@ -185,8 +194,14 @@ internal sealed class MixerRow
             _mute.Icon = session.Muted ? _speakerMuted : _speaker;
         }
 
-        _peakScale.ScaleX = AudioVolumeMath.ClampPeak(session.Peak);
+        UpdatePeak(session.Peak);
         _root.Opacity = session.Active ? 1.0 : 0.4;
+    }
+
+    /// <summary>Meter tick path: moves only the peak bar transform.</summary>
+    public void UpdatePeak(double peak)
+    {
+        _peakScale.ScaleX = AudioVolumeMath.ClampPeak(peak);
     }
 
     private static Brush Frozen(byte red, byte green, byte blue)

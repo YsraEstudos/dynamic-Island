@@ -15,16 +15,30 @@ internal sealed class WindowsKeyboardHook : IKeyboardHook
     private readonly object _gate = new();
     private readonly ILogger? _logger;
     private readonly KeyboardHookNativeMethods.LowLevelKeyboardProc _hookProc;
+    private readonly Func<IMessageWindowHost> _createThread;
+    private readonly Func<IntPtr> _installNativeHook;
+    private readonly Func<IntPtr, bool> _uninstallNativeHook;
 
-    private MessageWindowThread? _thread;
+    private IMessageWindowHost? _thread;
     private Action<KeyboardInputEvent>? _callback;
     private IntPtr _hook;
+    // Bumped whenever the owning thread is replaced or disposed. Queued work from an abandoned thread carries
+    // an old generation and refuses to install a hook or touch _hook.
+    private long _generation;
     private bool _disposed;
 
-    public WindowsKeyboardHook(ILogger? logger = null)
+    public WindowsKeyboardHook(ILogger? logger = null) : this(logger, createThread: null, installNativeHook: null, uninstallNativeHook: null)
+    {
+    }
+
+    internal WindowsKeyboardHook(ILogger? logger, Func<IMessageWindowHost>? createThread,
+        Func<IntPtr>? installNativeHook, Func<IntPtr, bool>? uninstallNativeHook)
     {
         _logger = logger;
         _hookProc = HookProc;
+        _createThread = createThread ?? (() => new MessageWindowThread("CapsLockHook", onMessage: null, logger: logger));
+        _installNativeHook = installNativeHook ?? InstallNativeHook;
+        _uninstallNativeHook = uninstallNativeHook ?? (hook => KeyboardHookNativeMethods.UnhookWindowsHookEx(hook));
     }
 
     public bool Start(Action<KeyboardInputEvent> callback, Func<bool> readInitialState, Action<bool> applyInitialState)
@@ -33,8 +47,24 @@ internal sealed class WindowsKeyboardHook : IKeyboardHook
         ArgumentNullException.ThrowIfNull(readInitialState);
         ArgumentNullException.ThrowIfNull(applyInitialState);
 
-        MessageWindowThread? failedThread = null;
-        bool installed;
+        // A previous start may have left a dead/timeout thread behind without a hook; replace it instead of
+        // reusing a dead window (or claiming success from a stale handle).
+        IMessageWindowHost? deadThread = null;
+        lock (_gate)
+        {
+            if (_disposed) return false;
+            if (_hook != IntPtr.Zero) return true;
+            if (_thread is not null && _thread.Handle == IntPtr.Zero)
+            {
+                deadThread = _thread;
+                _thread = null;
+                ++_generation;
+            }
+        }
+        deadThread?.Dispose();
+
+        IMessageWindowHost thread;
+        long generation;
         lock (_gate)
         {
             if (_disposed) return false;
@@ -42,44 +72,72 @@ internal sealed class WindowsKeyboardHook : IKeyboardHook
 
             if (_thread is null)
             {
-                var thread = new MessageWindowThread("CapsLockHook", onMessage: null, logger: _logger);
-                if (!thread.Start())
+                var created = _createThread();
+                if (!created.Start())
                 {
-                    thread.Dispose();
+                    created.Dispose();
                     return false;
                 }
-                _thread = thread;
+                _thread = created;
             }
 
             _callback = callback;
+            thread = _thread;
+            generation = ++_generation;
+        }
+
+        bool installed;
+        try
+        {
             // Seed and install on the same ready message thread. No hook callback can run between these actions.
-            installed = _thread.Invoke(() =>
+            installed = thread.Invoke(() =>
             {
+                lock (_gate)
+                {
+                    if (_disposed || generation != _generation) return false;
+                }
                 applyInitialState(readInitialState());
-                return InstallHook();
+                return InstallHook(generation);
             });
-            if (!installed)
+        }
+        catch (Exception ex)
+        {
+            TryLogDebug(ex, "Starting the Caps Lock low-level hook failed.");
+            installed = false;
+        }
+
+        if (installed)
+        {
+            lock (_gate)
+            {
+                if (!_disposed && generation == _generation && _hook != IntPtr.Zero) return true;
+            }
+            installed = false;
+        }
+
+        IMessageWindowHost? failedThread = null;
+        lock (_gate)
+        {
+            if (generation == _generation)
             {
                 _callback = null;
                 failedThread = _thread;
                 _thread = null;
+                ++_generation; // invalidate any queued work on the abandoned thread
             }
         }
-
         failedThread?.Dispose();
-        return installed;
+        return false;
     }
 
-    private bool InstallHook()
+    private IntPtr InstallNativeHook()
     {
-        if (_disposed || _hook != IntPtr.Zero) return _hook != IntPtr.Zero;
-
         IntPtr module = NativeMethods.GetModuleHandleW(null);
         if (module == IntPtr.Zero)
         {
             _logger?.LogWarning("GetModuleHandleW failed while installing the Caps Lock hook (error {Error}).",
                 Marshal.GetLastPInvokeError());
-            return false;
+            return IntPtr.Zero;
         }
 
         IntPtr hook = KeyboardHookNativeMethods.SetWindowsHookExW(
@@ -90,11 +148,34 @@ internal sealed class WindowsKeyboardHook : IKeyboardHook
         if (hook == IntPtr.Zero)
         {
             _logger?.LogWarning("SetWindowsHookExW for Caps Lock failed (error {Error}).", Marshal.GetLastPInvokeError());
-            return false;
+        }
+        return hook;
+    }
+
+    private bool InstallHook(long generation)
+    {
+        lock (_gate)
+        {
+            if (_disposed || generation != _generation) return false;
+            if (_hook != IntPtr.Zero) return true;
         }
 
-        _hook = hook;
-        return true;
+        IntPtr hook = _installNativeHook();
+        if (hook == IntPtr.Zero) return false;
+
+        bool accepted;
+        lock (_gate)
+        {
+            accepted = !_disposed && generation == _generation && _hook == IntPtr.Zero;
+            if (accepted) _hook = hook;
+        }
+        if (accepted) return true;
+
+        // The thread timed out, was disposed or was superseded while SetWindowsHookExW was running: do not leak
+        // the hook on a condemned thread.
+        try { _uninstallNativeHook(hook); }
+        catch (Exception ex) { TryLogDebug(ex, "Discarding a stale Caps Lock hook failed."); }
+        return false;
     }
 
     private IntPtr HookProc(int code, UIntPtr wParam, IntPtr lParam)
@@ -143,17 +224,22 @@ internal sealed class WindowsKeyboardHook : IKeyboardHook
 
     public void Dispose()
     {
-        MessageWindowThread? thread;
+        IMessageWindowHost? thread;
         lock (_gate)
         {
             if (_disposed) return;
             _disposed = true;
             _callback = null;
+            ++_generation;
             thread = _thread;
             _thread = null;
         }
 
-        if (thread is null) return;
+        if (thread is null)
+        {
+            UninstallHook();
+            return;
+        }
 
         bool uninstalled;
         try
@@ -177,9 +263,19 @@ internal sealed class WindowsKeyboardHook : IKeyboardHook
 
     private bool UninstallHook()
     {
-        IntPtr hook = _hook;
-        _hook = IntPtr.Zero;
-        return hook == IntPtr.Zero || KeyboardHookNativeMethods.UnhookWindowsHookEx(hook);
+        IntPtr hook;
+        lock (_gate)
+        {
+            hook = _hook;
+            _hook = IntPtr.Zero;
+        }
+        if (hook == IntPtr.Zero) return true;
+        try { return _uninstallNativeHook(hook); }
+        catch (Exception ex)
+        {
+            TryLogDebug(ex, "Unhooking the Caps Lock low-level hook failed.");
+            return false;
+        }
     }
 }
 

@@ -68,6 +68,45 @@ public sealed class BrowserTitleReaderTests
     }
 
     [Fact]
+    public async Task TimedOutRead_IsAbandonedAndLatestRequestIsDelivered()
+    {
+        using var release = new ManualResetEventSlim();
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondDelivered = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var delivered = new ConcurrentQueue<(IntPtr Window, string? Title)>();
+        var reader = new BrowserTitleReader(hwnd =>
+        {
+            if (hwnd == (IntPtr)1)
+            {
+                firstStarted.TrySetResult();
+                release.Wait(TimeSpan.FromSeconds(5));
+                firstFinished.TrySetResult();
+                return "Stuck";
+            }
+            return "Fresh";
+        }, (hwnd, title) =>
+        {
+            delivered.Enqueue((hwnd, title));
+            if (hwnd == (IntPtr)2) secondDelivered.TrySetResult(title);
+        }, readTimeout: TimeSpan.FromMilliseconds(100));
+
+        try
+        {
+            reader.Queue((IntPtr)1, null);
+            await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            reader.Queue((IntPtr)2, null);
+
+            // The stuck first read times out, is abandoned, and the worker picks up the newer request.
+            Assert.Equal("Fresh", await secondDelivered.Task.WaitAsync(TimeSpan.FromSeconds(3)));
+            release.Set();
+            await firstFinished.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.DoesNotContain(delivered, result => result.Window == (IntPtr)1);
+        }
+        finally { release.Set(); reader.Cancel(); }
+    }
+
+    [Fact]
     public async Task Cancel_DropsResultAlreadyPostedToOwnerThread()
     {
         var context = new HeldContext();

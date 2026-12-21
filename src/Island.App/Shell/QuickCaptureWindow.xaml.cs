@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using Island.App.Animations;
@@ -20,7 +21,7 @@ namespace Island.App.Shell;
 /// </summary>
 public partial class QuickCaptureWindow : Window
 {
-    private const double Margin = 10;
+    private const double CardMargin = 10;
     private const double CardWidth = 400;
     private const double CardHeight = 206;
     private static readonly Color WidgetColor = Color.FromRgb(0x16, 0x16, 0x16);
@@ -49,7 +50,7 @@ public partial class QuickCaptureWindow : Window
         _openInApp = openInApp ?? throw new ArgumentNullException(nameof(openInApp));
         InitializeComponent();
 
-        _morph = new WindowMorph(Card, Content, Shadow, WidgetColor, CardColor);
+        _morph = new WindowMorph(Card, CardContent, Shadow, WidgetColor, CardColor);
         BuildColorDots();
         NoteBox.TextChanged += (_, _) =>
         {
@@ -81,11 +82,19 @@ public partial class QuickCaptureWindow : Window
         ResetHint();
 
         Rect? from = source?.Invoke();
-        Rect card = ComputeCardRect(from);
-        Left = card.X - Margin;
-        Top = card.Y - Margin;
-        Width = CardWidth + Margin * 2;
-        Height = CardHeight + Margin * 2;
+        // Park the not-yet-shown window on the source monitor so WorkAreaFor resolves that monitor, then place the card there.
+        if (from is { } origin)
+        {
+            Left = origin.X;
+            Top = origin.Y;
+        }
+        _ = new WindowInteropHelper(this).EnsureHandle();
+        Rect area = WindowPlacement.WorkAreaFor(this);
+        Rect card = ComputeCardRect(from, area);
+        Left = card.X - CardMargin;
+        Top = card.Y - CardMargin;
+        Width = CardWidth + CardMargin * 2;
+        Height = CardHeight + CardMargin * 2;
 
         Show();
         _morph.Open(card, from, _reduceAnimations());
@@ -100,9 +109,8 @@ public partial class QuickCaptureWindow : Window
         Close();
     }
 
-    private static Rect ComputeCardRect(Rect? from)
+    private static Rect ComputeCardRect(Rect? from, Rect area)
     {
-        Rect area = WindowPlacement.WorkArea;
         double x;
         double y;
         if (from is { } source)
@@ -119,7 +127,7 @@ public partial class QuickCaptureWindow : Window
         return WindowPlacement.Clamp(new Rect(x, y, CardWidth, CardHeight), area);
     }
 
-    private Rect CurrentCardRect() => new(Left + Margin, Top + Margin, CardWidth, CardHeight);
+    private Rect CurrentCardRect() => new(Left + CardMargin, Top + CardMargin, CardWidth, CardHeight);
 
     private void BuildColorDots()
     {

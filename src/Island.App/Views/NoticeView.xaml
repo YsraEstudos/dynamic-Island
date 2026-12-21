@@ -26,10 +26,12 @@
 
         <StackPanel Grid.Column="2" VerticalAlignment="Center">
             <TextBlock Text="{Binding DisplayedNotice.Title, ElementName=NoticeRoot}"
+                       ToolTip="{Binding DisplayedNotice.Title, ElementName=NoticeRoot}"
                        Style="{StaticResource TitleTextStyle}"
                        FontSize="15"
                        TextTrimming="CharacterEllipsis" />
             <TextBlock Text="{Binding DisplayedNotice.Subtitle, ElementName=NoticeRoot}"
+                       ToolTip="{Binding DisplayedNotice.Subtitle, ElementName=NoticeRoot}"
                        Style="{StaticResource ArtistTextStyle}"
                        Margin="0,2,0,0"
                        TextTrimming="CharacterEllipsis"

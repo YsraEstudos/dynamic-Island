@@ -1,4 +1,5 @@
 using Island.Core.Abstractions;
+using Island.Core.Application;
 using System.Security;
 
 namespace Island.Core.Calendar;
@@ -132,7 +133,7 @@ public sealed class CalendarAgenda
             }
         }
 
-        if (changed) Changed?.Invoke();
+        if (changed) SafeEvents.Raise(Changed, ex => System.Diagnostics.Trace.TraceWarning("Changed listener failed: {0}", ex));
         return found;
     }
 
@@ -145,7 +146,7 @@ public sealed class CalendarAgenda
             _store.Save(next);
             _data = next;
         }
-        Changed?.Invoke();
+        SafeEvents.Raise(Changed, ex => System.Diagnostics.Trace.TraceWarning("Changed listener failed: {0}", ex));
     }
 
     private void EnsureLoaded()

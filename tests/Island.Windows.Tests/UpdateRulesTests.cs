@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text.Json;
 using Island.Core.Models;
 using Island.Windows.Updates;
@@ -7,12 +8,16 @@ namespace Island.Windows.Tests;
 public sealed class UpdateRulesTests
 {
     private const string Package = "https://github.com/YsraEstudos/dynamic-Island/releases/download/v0.2.0/DynamicIsland-0.2.0-win-x64.zip";
+    private const string DigestHex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
     private static string Release(string tag, params (string Name, string Url)[] assets) =>
+        ReleaseWithDigest(tag, "sha256:" + DigestHex, assets);
+
+    private static string ReleaseWithDigest(string tag, string? digest, params (string Name, string Url)[] assets) =>
         JsonSerializer.Serialize(new
         {
             tag_name = tag,
-            assets = assets.Select(a => new { name = a.Name, browser_download_url = a.Url }).ToArray(),
+            assets = assets.Select(a => new { name = a.Name, browser_download_url = a.Url, digest }).ToArray(),
         });
 
     [Theory]
@@ -45,6 +50,27 @@ public sealed class UpdateRulesTests
         Assert.Equal(new Version(0, 2, 0, 0), update.Version);
         Assert.Equal("v0.2.0", update.Tag);
         Assert.Equal(Package, update.DownloadUrl.ToString());
+        Assert.Equal(DigestHex, update.Sha256);
+    }
+
+    [Fact]
+    public void A_release_without_a_sha256_digest_is_not_an_update()
+    {
+        string json = ReleaseWithDigest("v0.2.0", null, ("DynamicIsland-0.2.0-win-x64.zip", Package));
+
+        Assert.Null(UpdateRules.Evaluate(json, new Version(0, 1, 0)));
+    }
+
+    [Theory]
+    [InlineData("md5:0123456789abcdef0123456789abcdef")]
+    [InlineData("sha256:not-hex")]
+    [InlineData("sha256:0123456789abcdef")]
+    [InlineData("sha256:" + "z" + "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde")]
+    public void A_release_with_an_invalid_digest_is_not_an_update(string digest)
+    {
+        string json = ReleaseWithDigest("v0.2.0", digest, ("DynamicIsland-0.2.0-win-x64.zip", Package));
+
+        Assert.Null(UpdateRules.Evaluate(json, new Version(0, 1, 0)));
     }
 
     [Theory]
@@ -249,7 +275,7 @@ public sealed class UpdateRulesTests
         string tools = Path.Combine(install, "tools");
         Directory.CreateDirectory(source);
         Directory.CreateDirectory(tools);
-        File.WriteAllText(Path.Combine(source, "app.dll"), "v2");
+        File.WriteAllText(Path.Combine(source, "app.dll"), "versao-2");
         File.WriteAllText(Path.Combine(install, "app.dll"), "v1");
         File.WriteAllText(Path.Combine(install, "removed-in-v2.dll"), "stale");
         File.WriteAllText(Path.Combine(tools, "ffmpeg.exe"), "user binary");
@@ -272,7 +298,7 @@ public sealed class UpdateRulesTests
             Assert.True(process.WaitForExit(30_000), "robocopy timed out");
             Assert.True(process.ExitCode < 8, $"robocopy failed with exit code {process.ExitCode}");
 
-            Assert.Equal("v2", File.ReadAllText(Path.Combine(install, "app.dll")));
+            Assert.Equal("versao-2", File.ReadAllText(Path.Combine(install, "app.dll")));
             Assert.False(File.Exists(Path.Combine(install, "removed-in-v2.dll")), "a DLL dropped from the release must not linger");
             Assert.True(File.Exists(Path.Combine(tools, "ffmpeg.exe")), "/XD tools must keep the user's tools folder");
             Assert.Equal("user binary", File.ReadAllText(Path.Combine(tools, "ffmpeg.exe")));
@@ -290,5 +316,131 @@ public sealed class UpdateRulesTests
     {
         Assert.Equal(Path.Combine("C:", "Programs", "DynamicIsland.previous"),
             GitHubUpdateService.BackupDirectoryFor(Path.Combine("C:", "Programs", "DynamicIsland") + Path.DirectorySeparatorChar));
+    }
+
+    private static string MakeZip(string dir, params (string Name, byte[] Content)[] entries)
+    {
+        string path = Path.Combine(dir, "pkg-" + Guid.NewGuid().ToString("N") + ".zip");
+        using var file = File.Create(path);
+        using var archive = new ZipArchive(file, ZipArchiveMode.Create);
+        foreach ((string name, byte[] content) in entries)
+        {
+            ZipArchiveEntry entry = archive.CreateEntry(name);
+            using Stream stream = entry.Open();
+            stream.Write(content, 0, content.Length);
+        }
+        return path;
+    }
+
+    [Theory]
+    [InlineData("../evil.txt")]
+    [InlineData("sub/../../evil.txt")]
+    [InlineData("/absolute.txt")]
+    [InlineData("C:\\evil.txt")]
+    [InlineData("C:/evil.txt")]
+    [InlineData("\\\\server\\share\\evil.txt")]
+    public void Extraction_rejects_traversal_absolute_and_drive_paths(string badName)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "island-safe-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string zip = MakeZip(dir, (badName, new byte[] { 1, 2, 3 }));
+            string root = Path.Combine(dir, "out");
+
+            Assert.Throws<InvalidDataException>(() => UpdateRules.ExtractPackage(zip, root));
+            Assert.False(File.Exists(Path.Combine(dir, "evil.txt")));
+            Assert.False(File.Exists(Path.Combine(dir, "absolute.txt")));
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    [Fact]
+    public void Extraction_rejects_entries_through_a_reparse_point()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "island-reparse-" + Guid.NewGuid().ToString("N"));
+        string outside = Path.Combine(dir, "outside");
+        string root = Path.Combine(dir, "out");
+        string link = Path.Combine(root, "link");
+        Directory.CreateDirectory(outside);
+        Directory.CreateDirectory(root);
+        try
+        {
+            if (!CreateJunction(link, outside)) return;
+
+            string zip = MakeZip(dir, ("link/evil.txt", new byte[] { 1, 2, 3 }));
+            Assert.Throws<InvalidDataException>(() => UpdateRules.ExtractPackage(zip, root));
+            Assert.False(File.Exists(Path.Combine(outside, "evil.txt")));
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(link)) Directory.Delete(link);
+                if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    [Fact]
+    public void Extraction_enforces_entry_count_and_uncompressed_size_limits()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "island-limits-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string zip = MakeZip(dir, ("a.txt", new byte[60]), ("b.txt", new byte[60]));
+
+            Assert.Throws<InvalidDataException>(() =>
+                UpdateRules.ExtractPackage(zip, Path.Combine(dir, "too-many"), maxEntries: 1));
+            Assert.Throws<InvalidDataException>(() =>
+                UpdateRules.ExtractPackage(zip, Path.Combine(dir, "too-big"), maxUncompressedBytes: 100));
+
+            string good = Path.Combine(dir, "good");
+            UpdateRules.ExtractPackage(zip, good, maxEntries: 2, maxUncompressedBytes: 120);
+            Assert.Equal(60, new FileInfo(Path.Combine(good, "a.txt")).Length);
+            Assert.Equal(60, new FileInfo(Path.Combine(good, "b.txt")).Length);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static bool CreateJunction(string link, string target)
+    {
+        try
+        {
+            var start = new System.Diagnostics.ProcessStartInfo("cmd.exe")
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+            start.ArgumentList.Add("/c");
+            start.ArgumentList.Add("mklink");
+            start.ArgumentList.Add("/J");
+            start.ArgumentList.Add(link);
+            start.ArgumentList.Add(target);
+            using var process = System.Diagnostics.Process.Start(start);
+            if (process is null) return false;
+            process.StandardOutput.ReadToEnd();
+            process.StandardError.ReadToEnd();
+            return process.WaitForExit(10_000) && process.ExitCode == 0;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 }

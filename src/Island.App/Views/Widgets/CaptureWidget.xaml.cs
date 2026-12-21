@@ -7,6 +7,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using Island.App.Animations;
 using Island.App.Widgets;
 using Island.Core.Abstractions;
 using Island.Core.Capture;
@@ -40,6 +41,7 @@ public partial class CaptureWidget : UserControl
     private bool _shownOnce;
     private string? _shownThumbnail;
     private bool _pulsing;
+    private bool _copying;
 
     public CaptureWidget(ShelfContext context)
     {
@@ -63,7 +65,7 @@ public partial class CaptureWidget : UserControl
 
         PrintButton.Click += () => _ = _capture.TakeScreenshotAsync();
         RecordButton.Click += () => _ = _capture.ToggleRecordingAsync();
-        CopyButton.Click += CopyLatest;
+        CopyButton.Click += () => _ = CopyLatestAsync();
         ThumbFrame.MouseLeftButtonUp += (_, _) => OpenLatest();
 
         Loaded += (_, _) => Subscribe();
@@ -76,6 +78,7 @@ public partial class CaptureWidget : UserControl
 
         _capture.Changed += OnChanged;
         if (_shortcuts is not null) _shortcuts.AvailabilityChanged += OnChanged;
+        SystemParameters.StaticPropertyChanged += OnSystemParametersChanged;
         _subscribed = true;
         Refresh();
     }
@@ -86,6 +89,7 @@ public partial class CaptureWidget : UserControl
 
         _capture.Changed -= OnChanged;
         if (_shortcuts is not null) _shortcuts.AvailabilityChanged -= OnChanged;
+        SystemParameters.StaticPropertyChanged -= OnSystemParametersChanged;
         _subscribed = false;
         _elapsedTimer.Stop();
         _copiedTimer.Stop();
@@ -94,11 +98,16 @@ public partial class CaptureWidget : UserControl
 
     private void OnChanged() => _signal.Signal();
 
+    private void OnSystemParametersChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (MotionPreferences.IsMotionParameter(e.PropertyName)) _signal.Signal();
+    }
+
     private void Refresh()
     {
         RecordingPhase phase = _capture.Phase;
         bool recording = phase == RecordingPhase.Recording;
-        bool reduce = _settings().ReduceAnimations;
+        bool reduce = MotionPreferences.EffectiveReduceMotion(_settings().ReduceAnimations);
 
         StatusTitle.Text = phase switch
         {
@@ -199,14 +208,19 @@ public partial class CaptureWidget : UserControl
         ConflictText.Text = conflicts.Count > 0 ? $"{string.Join(" e ", conflicts)} em uso por outro app" : string.Empty;
     }
 
-    private void CopyLatest()
+    private async Task CopyLatestAsync()
     {
         string? path = _capture.LastScreenshotPath;
-        if (string.IsNullOrEmpty(path) || !File.Exists(path)) return;
+        if (_copying || string.IsNullOrEmpty(path) || !File.Exists(path)) return;
 
+        _copying = true;
+        bool wasEnabled = CopyButton.IsEnabled;
+        CopyButton.IsEnabled = false;
         try
         {
-            _clipboard.SetImage(File.ReadAllBytes(path));
+            // Read the file and put it on the clipboard off the UI thread; the button is disabled meanwhile.
+            byte[] bytes = await Task.Run(() => File.ReadAllBytes(path));
+            await Task.Run(() => _clipboard.SetImage(bytes));
             CopyButton.LabelText = "Copiado";
             _copiedTimer.Stop();
             _copiedTimer.Start();
@@ -214,6 +228,11 @@ public partial class CaptureWidget : UserControl
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // The file was removed or is locked; nothing is copied and the label stays as it was.
+        }
+        finally
+        {
+            _copying = false;
+            CopyButton.IsEnabled = wasEnabled;
         }
     }
 

@@ -16,6 +16,7 @@ public sealed class SettingsTamperWatch : IDisposable
     private Timer? _timer;
     private long _length = -1;
     private DateTime _lastWriteUtc = DateTime.MinValue;
+    private bool _applicationSaveInProgress;
     private bool _disposed;
 
     /// <param name="path">Full path of settings.json.</param>
@@ -53,10 +54,26 @@ public sealed class SettingsTamperWatch : IDisposable
         timer?.Dispose();
     }
 
+    /// <summary>Marks an in-flight save by this app; polls during the write are ignored until NoteApplicationSave/Cancel.</summary>
+    public void BeginApplicationSave()
+    {
+        lock (_gate) _applicationSaveInProgress = true;
+    }
+
+    /// <summary>Clears an in-flight save marker after a failed write (the file was not changed by us).</summary>
+    public void CancelApplicationSave()
+    {
+        lock (_gate) _applicationSaveInProgress = false;
+    }
+
     /// <summary>Records the file as the app left it, so the app's own save is not reported as an external edit.</summary>
     public void NoteApplicationSave()
     {
-        lock (_gate) Snapshot();
+        lock (_gate)
+        {
+            _applicationSaveInProgress = false;
+            Snapshot();
+        }
     }
 
     private void Check()
@@ -65,6 +82,9 @@ public sealed class SettingsTamperWatch : IDisposable
         lock (_gate)
         {
             if (_disposed || _timer is null) return;
+            // A poll that lands in the middle of our own Save()+NoteApplicationSave() must neither report the save
+            // nor advance the snapshot (which would hide a real external edit racing with it).
+            if (_applicationSaveInProgress) return;
             try
             {
                 var file = new FileInfo(_path);

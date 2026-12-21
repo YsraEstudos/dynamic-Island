@@ -155,6 +155,30 @@ public sealed class AngryLiveStateStoreTests : IDisposable
     }
 
     [Fact]
+    public void Polling_read_reuses_the_cached_state_until_the_file_changes()
+    {
+        var store = new AngryLiveStateStore(_path);
+        AngryLiveState first = AngryLiveState.FromSession(Session(), Now, phoneBlockEnabled: true);
+        Assert.True(store.Save(first));
+        AngryLiveState? read1 = store.ReadIfChanged();
+        Assert.NotNull(read1);
+        Assert.Equal(Now, read1.SavedAtUtc);
+        Assert.Same(read1, store.ReadIfChanged());
+
+        AngryLiveState second = Live(Now.AddSeconds(15), locked: false, phoneBlock: false);
+        Assert.True(store.Save(second));
+        // Make sure the stat changes even on filesystems with coarse timestamps.
+        File.SetLastWriteTimeUtc(_path, File.GetLastWriteTimeUtc(_path).AddSeconds(1));
+        AngryLiveState? read2 = store.ReadIfChanged();
+
+        Assert.NotNull(read2);
+        Assert.NotSame(read1, read2);
+        Assert.Equal(Now.AddSeconds(15), read2.SavedAtUtc);
+        Assert.False(read2.Locked);
+        Assert.False(read2.PhoneBlockEnabled);
+    }
+
+    [Fact]
     public void A_break_snapshot_releases_twitter_and_instagram_only_in_its_final_minute()
     {
         var store = new AngryLiveStateStore(_path);

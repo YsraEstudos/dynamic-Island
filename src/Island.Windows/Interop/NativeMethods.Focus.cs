@@ -11,6 +11,12 @@ internal static partial class NativeMethods
     public const int OBJID_CLIENT = -4;
     public const int SW_MINIMIZE = 6;
     public const uint WM_CLOSE = 0x0010;
+    public const uint WM_GETTEXT = 0x000D;
+    public const uint WM_GETTEXTLENGTH = 0x000E;
+    public const uint SMTO_ABORTIFHUNG = 0x0002;
+
+    private const uint WindowTextTimeoutMs = 200;
+    private const int MaxWindowTitleChars = 4096;
 
     [return: MarshalAs(UnmanagedType.Bool)]
     public delegate bool EnumWindowCallback(IntPtr hwnd, IntPtr parameter);
@@ -23,12 +29,9 @@ internal static partial class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool IsWindowVisible(IntPtr hwnd);
 
-    [LibraryImport("user32.dll", EntryPoint = "GetWindowTextLengthW")]
-    public static partial int GetWindowTextLengthW(IntPtr hwnd);
-
-    // A raw pointer keeps this on LibraryImport without a custom marshaller; see GetWindowTitle for the buffer.
-    [LibraryImport("user32.dll", EntryPoint = "GetWindowTextW")]
-    public static unsafe partial int GetWindowTextW(IntPtr hwnd, char* text, int maxCount);
+    [LibraryImport("user32.dll", EntryPoint = "SendMessageTimeoutW", SetLastError = true)]
+    private static partial IntPtr SendMessageTimeoutW(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam,
+        uint flags, uint timeout, out IntPtr result);
 
     /// <summary>
     /// Asynchronous on purpose: the request is queued to the window's own thread, so a hung browser cannot
@@ -71,17 +74,34 @@ internal static partial class NativeMethods
         }
     }
 
-    /// <summary>Reads a window title. Returns an empty string when the window has none or no longer exists.</summary>
+    /// <summary>
+    /// Reads a window title without blocking on a hung cross-process window: WM_GETTEXT/WM_GETTEXTLENGTH are sent
+    /// with SendMessageTimeout and a short timeout. Returns an empty string when the window has none, no longer
+    /// exists, or does not answer in time.
+    /// </summary>
     public static unsafe string GetWindowTitle(IntPtr hwnd)
     {
-        int length = GetWindowTextLengthW(hwnd);
-        if (length <= 0) return string.Empty;
+        if (hwnd == IntPtr.Zero) return string.Empty;
 
-        // GetWindowTextW writes a terminating NUL, so the buffer needs one slot more than the text.
+        if (SendMessageTimeoutW(hwnd, WM_GETTEXTLENGTH, IntPtr.Zero, IntPtr.Zero,
+                SMTO_ABORTIFHUNG, WindowTextTimeoutMs, out IntPtr lengthResult) == IntPtr.Zero)
+            return string.Empty;
+
+        long reported = lengthResult.ToInt64();
+        if (reported <= 0) return string.Empty;
+        int length = (int)Math.Min(reported, MaxWindowTitleChars);
+
+        // WM_GETTEXT writes a terminating NUL, so the buffer needs one slot more than the text.
         char[] buffer = new char[length + 1];
         fixed (char* text = buffer)
         {
-            int copied = GetWindowTextW(hwnd, text, buffer.Length);
+            if (SendMessageTimeoutW(hwnd, WM_GETTEXT, (IntPtr)buffer.Length, (IntPtr)text,
+                    SMTO_ABORTIFHUNG, WindowTextTimeoutMs, out IntPtr copiedResult) == IntPtr.Zero)
+                return string.Empty;
+
+            long reportedCopied = copiedResult.ToInt64();
+            if (reportedCopied <= 0) return string.Empty;
+            int copied = (int)Math.Min(reportedCopied, length);
             return new string(text, 0, copied);
         }
     }

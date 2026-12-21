@@ -18,15 +18,16 @@ public sealed class WindowsClipboardService : IClipboardService
 {
     private const int MaxTextChars = 20_000;
     private const int DebounceMs = 300;
-    private const int OpenAttempts = 5;
-    private const int OpenRetryDelayMs = 20;
+    private const int OpenRetryWindowMs = 2000;
+    private const int OpenRetryInitialDelayMs = 20;
+    private const int OpenRetryMaxDelayMs = 200;
     private const int WriteAttempts = 3;
-    private const int ReadAttempts = 3;
     private const int ErrorClipboardNotOpen = 1418;
 
     private readonly ILogger<WindowsClipboardService>? _logger;
     private readonly Func<uint, ClipboardItem?> _capture;
     private readonly Func<bool> _captureEnabled;
+    private readonly Func<IntPtr, bool> _openClipboard;
 
     // Registered formats used for the privacy checks and PNG input/output. 0 means registration failed.
     private readonly uint _formatExcludeFromMonitoring;
@@ -35,7 +36,7 @@ public sealed class WindowsClipboardService : IClipboardService
     private readonly uint _formatPng;
 
     private readonly object _lifecycle = new();
-    private readonly object _state = new();   // guards _ownSequence, _lastText, _lastTextTick
+    private readonly object _state = new();   // guards _ownSequence, _lastText, _lastTextTick, capture worker state
     private readonly object _clipboardIoGate = new();   // serializes clipboard reads and writes in this process
 
     private volatile MessageWindowThread? _window;
@@ -46,13 +47,25 @@ public sealed class WindowsClipboardService : IClipboardService
     private int _suppressDepth;
     private uint? _ownSequence;
 
+    // Latest clipboard sequence waiting for the capture worker. The message window only queues; a busy clipboard
+    // (a large selection being copied) is retried on the worker instead of blocking the message loop.
+    private bool _captureRunning;
+    private uint? _pendingSequence;
+
     private string? _lastText;
     private long _lastTextTick;
 
     public WindowsClipboardService(ILogger<WindowsClipboardService>? logger = null,
         Func<uint, ClipboardItem?>? capture = null, Func<bool>? captureEnabled = null)
+        : this(logger, capture, captureEnabled, openClipboard: null)
+    {
+    }
+
+    internal WindowsClipboardService(ILogger<WindowsClipboardService>? logger,
+        Func<uint, ClipboardItem?>? capture, Func<bool>? captureEnabled, Func<IntPtr, bool>? openClipboard)
     {
         _logger = logger;
+        _openClipboard = openClipboard ?? NativeMethods.OpenClipboard;
         _capture = capture ?? (sequence =>
         {
             lock (_clipboardIoGate) return ReadSnapshot(sequence, Environment.ProcessId);
@@ -156,6 +169,7 @@ public sealed class WindowsClipboardService : IClipboardService
             window = _window;
             _window = null;
         }
+        lock (_state) _pendingSequence = null;
         if (window is null) return;
 
         IntPtr hwnd = window.Handle;
@@ -184,10 +198,47 @@ public sealed class WindowsClipboardService : IClipboardService
         lock (_state)
         {
             if (_ownSequence == sequence) return;
+            _pendingSequence = sequence;
+            if (_captureRunning) return;
+            _captureRunning = true;
+        }
+
+        // Off the message loop: a large copy with the clipboard busy can take up to the retry window without
+        // delaying the next WM_CLIPBOARDUPDATE.
+        _ = Task.Run(CaptureLoop);
+    }
+
+    private void CaptureLoop()
+    {
+        while (true)
+        {
+            uint sequence;
+            lock (_state)
+            {
+                if (_pendingSequence is not { } pending)
+                {
+                    _captureRunning = false;
+                    return;
+                }
+                sequence = pending;
+                _pendingSequence = null;
+            }
+
+            try { ProcessCapture(sequence); }
+            catch (Exception ex) { _logger?.LogDebug(ex, "Capturing clipboard sequence {Sequence} failed.", sequence); }
+        }
+    }
+
+    private void ProcessCapture(uint sequence)
+    {
+        if (_disposed || !_captureEnabled() || Volatile.Read(ref _suppressDepth) > 0) return;
+        lock (_state)
+        {
+            if (_ownSequence == sequence) return;
         }
 
         ClipboardItem? item = _capture(sequence);
-        if (item is null || Volatile.Read(ref _suppressDepth) > 0 ||
+        if (item is null || _disposed || Volatile.Read(ref _suppressDepth) > 0 ||
             NativeMethods.GetClipboardSequenceNumber() != sequence) return;
 
         if (item.Text is { } text)
@@ -204,42 +255,55 @@ public sealed class WindowsClipboardService : IClipboardService
         if (!_disposed) RaiseItemCaptured(item);
     }
 
-    /// <summary>Copies a single clipboard sequence while holding the native clipboard lock.</summary>
+    /// <summary>
+    /// Copies a single clipboard sequence while holding the native clipboard lock. Waits with backoff for the
+    /// clipboard to become free (up to <see cref="OpenRetryWindowMs"/>) instead of giving up on the first busy open.
+    /// </summary>
     public ClipboardItem? ReadSnapshot(uint sequence, int ownerProcessId)
     {
-        for (int attempt = 1; attempt <= ReadAttempts; attempt++)
+        long deadline = Environment.TickCount64 + OpenRetryWindowMs;
+        int delay = OpenRetryInitialDelayMs;
+        while (true)
         {
             if (NativeMethods.GetClipboardSequenceNumber() != sequence) return null;
-            if (!TryOpenClipboard(IntPtr.Zero))
+
+            if (TryOpenClipboard(IntPtr.Zero, deadline, () => NativeMethods.GetClipboardSequenceNumber() == sequence))
             {
-                _logger?.LogDebug("Clipboard is busy; skipping this update.");
-                return null;
+                bool retry = false;
+                try
+                {
+                    if (NativeMethods.GetClipboardSequenceNumber() != sequence) return null;
+                    var item = ReadCapturableItem(ownerProcessId);
+                    return NativeMethods.GetClipboardSequenceNumber() == sequence ? item : null;
+                }
+                catch (ClipboardLockLostException)
+                {
+                    _logger?.LogDebug("The clipboard lock was lost while reading; retrying.");
+                    retry = true;
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogDebug(ex, "Reading the clipboard failed.");
+                    return null;
+                }
+                finally
+                {
+                    NativeMethods.CloseClipboard();
+                }
+
+                if (!retry) return null;
+            }
+            else
+            {
+                _logger?.LogDebug("Clipboard stayed busy until the retry window ended.");
             }
 
-            try
-            {
-                if (NativeMethods.GetClipboardSequenceNumber() != sequence) return null;
-                var item = ReadCapturableItem(ownerProcessId);
-                return NativeMethods.GetClipboardSequenceNumber() == sequence ? item : null;
-            }
-            catch (ClipboardLockLostException)
-            {
-                _logger?.LogDebug("The clipboard lock was lost while reading (attempt {Attempt}).", attempt);
-            }
-            catch (Exception ex)
-            {
-                _logger?.LogDebug(ex, "Reading the clipboard failed.");
-                return null;
-            }
-            finally
-            {
-                NativeMethods.CloseClipboard();
-            }
-
-            if (attempt < ReadAttempts) Thread.Sleep(OpenRetryDelayMs);
+            if (NativeMethods.GetClipboardSequenceNumber() != sequence) return null;
+            long remaining = deadline - Environment.TickCount64;
+            if (remaining <= 0) return null;
+            Thread.Sleep((int)Math.Min(delay, remaining));
+            delay = Math.Min(delay * 2, OpenRetryMaxDelayMs);
         }
-
-        return null;
     }
 
     private ClipboardItem? ReadCapturableItem(int ownerProcessId)
@@ -378,16 +442,22 @@ public sealed class WindowsClipboardService : IClipboardService
     private sealed class ClipboardLockLostException : Exception;
 
     /// <summary>
-    /// Opens the clipboard with retries (another app may hold it briefly). Returns false if it stays busy.
+    /// Opens the clipboard with exponential backoff (another app may hold it briefly). Gives up after the deadline
+    /// (default: about 2 s from now).
     /// </summary>
-    private static bool TryOpenClipboard(IntPtr owner)
+    private bool TryOpenClipboard(IntPtr owner, long? deadline = null, Func<bool>? shouldContinue = null)
     {
-        for (int attempt = 1; attempt <= OpenAttempts; attempt++)
+        long limit = deadline ?? Environment.TickCount64 + OpenRetryWindowMs;
+        int delay = OpenRetryInitialDelayMs;
+        while (true)
         {
-            if (NativeMethods.OpenClipboard(owner)) return true;
-            if (attempt < OpenAttempts) Thread.Sleep(OpenRetryDelayMs);
+            if (shouldContinue is not null && !shouldContinue()) return false;
+            if (_openClipboard(owner)) return true;
+            long remaining = limit - Environment.TickCount64;
+            if (remaining <= 0) return false;
+            Thread.Sleep((int)Math.Min(delay, remaining));
+            delay = Math.Min(delay * 2, OpenRetryMaxDelayMs);
         }
-        return false;
     }
 
     /// <summary>
@@ -399,10 +469,13 @@ public sealed class WindowsClipboardService : IClipboardService
         Interlocked.Increment(ref _suppressDepth);
         try
         {
+            long deadline = Environment.TickCount64 + OpenRetryWindowMs;
             for (int attempt = 1; attempt <= WriteAttempts; attempt++)
             {
-                if (TryWriteOnce(formats)) return true;
-                if (attempt < WriteAttempts) Thread.Sleep(OpenRetryDelayMs);
+                if (TryWriteOnce(formats, deadline)) return true;
+                long remaining = deadline - Environment.TickCount64;
+                if (remaining <= 0) break;
+                if (attempt < WriteAttempts) Thread.Sleep((int)Math.Min(OpenRetryInitialDelayMs * attempt, remaining));
             }
             return false;
         }
@@ -412,19 +485,19 @@ public sealed class WindowsClipboardService : IClipboardService
         }
     }
 
-    private bool TryWriteOnce((uint Format, byte[] Data)[] formats)
+    private bool TryWriteOnce((uint Format, byte[] Data)[] formats, long deadline)
     {
         // Serialize writes with local reads. The external reader uses its own process and OS clipboard lock.
-        lock (_clipboardIoGate) return TryWriteOnceLocked(formats);
+        lock (_clipboardIoGate) return TryWriteOnceLocked(formats, deadline);
     }
 
-    private bool TryWriteOnceLocked((uint Format, byte[] Data)[] formats)
+    private bool TryWriteOnceLocked((uint Format, byte[] Data)[] formats, long deadline)
     {
         // Our window becomes the clipboard owner, which the owner check then recognises as ours.
         IntPtr owner;
         try { owner = _window?.Handle ?? IntPtr.Zero; }
         catch (ObjectDisposedException) { owner = IntPtr.Zero; }
-        if (!TryOpenClipboard(owner)) return false;
+        if (!TryOpenClipboard(owner, deadline)) return false;
 
         try
         {

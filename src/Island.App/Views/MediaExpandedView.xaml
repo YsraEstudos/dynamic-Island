@@ -20,7 +20,7 @@
                           StrokeEndLineCap="Round" />
                 </Canvas>
             </Viewbox>
-            <TextBlock Text="Nothing playing"
+            <TextBlock Text="Nada tocando"
                        Margin="0,8,0,0"
                        HorizontalAlignment="Center"
                        FontSize="13"

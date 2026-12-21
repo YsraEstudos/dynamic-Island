@@ -28,6 +28,8 @@ public sealed class GuardExtensionWatchdogService : IDisposable
     private readonly object _gate = new();
     private GuardPunishmentState? _punishment;
     private string _lastProblemKey = string.Empty;
+    private string _lastRepairedProblemKey = string.Empty;
+    private bool _repairOnNextCheck = true;
     private IDisposable? _next;
     private bool _started;
     private bool _disposed;
@@ -67,9 +69,68 @@ public sealed class GuardExtensionWatchdogService : IDisposable
     /// </summary>
     public static readonly IReadOnlyList<(string Browser, string Directory)> RequiredProfiles = [("Edge", "Default")];
 
-    /// <summary>Production wiring: reads the real browser profiles and inspects the required ones.</summary>
+    /// <summary>Production wiring: reads the cached browser profiles and inspects only the required ones.</summary>
     public static Func<IReadOnlyList<GuardExtensionFinding>> RealInspector(GuardExtensionFiles files) =>
-        Inspector(files, BrowserProfileReader.ReadAll, RequiredProfiles);
+        RealInspector(files, RequiredProfiles, BrowserProfileReader.DefaultBrowsers,
+            BrowserProfileReader.GetFileStamp, BrowserProfileReader.ReadShared);
+
+    internal static Func<IReadOnlyList<GuardExtensionFinding>> RealInspector(
+        GuardExtensionFiles files,
+        IReadOnlyList<(string Browser, string Directory)> required,
+        IEnumerable<(string Browser, string UserDataDirectory)> browsers,
+        Func<string, FileStamp?> stat,
+        Func<string, string?> readFile)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+        ArgumentNullException.ThrowIfNull(required);
+        ArgumentNullException.ThrowIfNull(browsers);
+        ArgumentNullException.ThrowIfNull(stat);
+        ArgumentNullException.ThrowIfNull(readFile);
+
+        var reader = new CachedBrowserProfileReader(browsers.ToArray(), stat, readFile);
+        var stateCache = new Dictionary<(string Browser, string Directory), (string? Secure, string? Prefs, GuardExtensionState? State)>();
+        return () => InspectCached(files, reader.Read(required), required, stateCache);
+    }
+
+    private static IReadOnlyList<GuardExtensionFinding> InspectCached(
+        GuardExtensionFiles files,
+        IReadOnlyList<BrowserProfile> all,
+        IReadOnlyList<(string Browser, string Directory)> required,
+        Dictionary<(string Browser, string Directory), (string? Secure, string? Prefs, GuardExtensionState? State)> cache)
+    {
+        var findings = new List<GuardExtensionFinding>();
+        foreach ((string browser, string directory) in required)
+        {
+            BrowserProfile? profile = all.FirstOrDefault(p =>
+                string.Equals(p.Browser, browser, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(p.Directory, directory, StringComparison.OrdinalIgnoreCase));
+            if (profile is null)
+            {
+                // No profile at all for this browser means its list could not be read right now: unknown, skip.
+                if (!all.Any(p => string.Equals(p.Browser, browser, StringComparison.OrdinalIgnoreCase))) continue;
+                findings.Add(new GuardExtensionFinding(browser, directory, directory, GuardExtensionState.Missing));
+                continue;
+            }
+
+            var key = (profile.Browser.ToLowerInvariant(), profile.Directory.ToLowerInvariant());
+            GuardExtensionState? state;
+            if (cache.TryGetValue(key, out var cached)
+                && ReferenceEquals(cached.Secure, profile.SecurePreferencesJson)
+                && ReferenceEquals(cached.Prefs, profile.PreferencesJson))
+            {
+                // The cached strings are the same instances, so the files did not change since the last parse.
+                state = cached.State;
+            }
+            else
+            {
+                state = GuardExtensionInspector.Inspect(profile, files.IsGuardPath, GuardExtensionFiles.StoreIds);
+                cache[key] = (profile.SecurePreferencesJson, profile.PreferencesJson, state);
+            }
+            if (state is { } known) findings.Add(new GuardExtensionFinding(profile.Browser, profile.Directory, profile.DisplayName, known));
+        }
+
+        return findings;
+    }
 
     /// <summary>
     /// Inspects the profiles in <paramref name="required"/>. A required profile that the browser no longer lists
@@ -117,9 +178,10 @@ public sealed class GuardExtensionWatchdogService : IDisposable
             // A punishment left by an earlier run (or by the old Tampermonkey watchdog) is resumed, so that the
             // captured settings are what gets restored once everything is fine.
             _punishment = _store?.Load();
+            _repairOnNextCheck = true;
+            // Never run the first IO-heavy check on the caller's (UI) thread: schedule it immediately instead.
+            _next ??= _scheduler.Schedule(TimeSpan.Zero, Check);
         }
-
-        Check();
     }
 
     /// <summary>Runs one check now (internal: tests drive it directly).</summary>
@@ -132,25 +194,49 @@ public sealed class GuardExtensionWatchdogService : IDisposable
             _next = null;
         }
 
-        try { _repairFiles?.Invoke(); }
-        catch (Exception ex) { _log?.LogWarning(ex, "Could not repair the guard extension folder."); }
-
-        IReadOnlyList<GuardExtensionFinding> findings;
-        try { findings = _inspect(); }
-        catch (Exception ex)
+        bool repairFirst;
+        lock (_gate)
         {
-            _log?.LogWarning(ex, "Could not inspect the browser profiles; keeping the current state.");
-            findings = [];
-            lock (_gate)
-            {
-                // Unknown is not "fine": an ongoing punishment stays until a successful check clears it.
-                if (_punishment is not null) Reassert();
-                ScheduleNext();
-            }
+            repairFirst = _repairOnNextCheck;
+            _repairOnNextCheck = false;
+        }
+        if (repairFirst) RunRepair();
+
+        IReadOnlyList<GuardExtensionFinding>? findings = TryInspect();
+        if (findings is null)
+        {
+            HandleInspectFailure();
             return;
         }
 
         GuardExtensionFinding[] problems = findings.Where(f => f.State != GuardExtensionState.Active).ToArray();
+        if (problems.Length > 0 && !repairFirst && _repairFiles is not null)
+        {
+            string problemKey = ProblemKey(problems);
+            bool shouldRepair;
+            lock (_gate)
+            {
+                if (_disposed) return;
+                shouldRepair = problemKey != _lastRepairedProblemKey;
+                _lastRepairedProblemKey = problemKey;
+            }
+
+            if (shouldRepair)
+            {
+                // The extension folder may have diverged (edited, deleted). Repair once per distinct problem set
+                // and inspect again; healthy cycles do not touch the extension files.
+                RunRepair();
+                IReadOnlyList<GuardExtensionFinding>? afterRepair = TryInspect();
+                if (afterRepair is null)
+                {
+                    HandleInspectFailure();
+                    return;
+                }
+                findings = afterRepair;
+                problems = findings.Where(f => f.State != GuardExtensionState.Active).ToArray();
+            }
+        }
+
         Action? notify = null;
         lock (_gate)
         {
@@ -165,7 +251,7 @@ public sealed class GuardExtensionWatchdogService : IDisposable
                 }
 
                 Reassert();
-                string key = string.Join('|', problems.Select(p => $"{p.Browser}/{p.Directory}/{p.State}"));
+                string key = ProblemKey(problems);
                 if (key != _lastProblemKey)
                 {
                     _lastProblemKey = key;
@@ -175,6 +261,7 @@ public sealed class GuardExtensionWatchdogService : IDisposable
             else
             {
                 _lastProblemKey = string.Empty;
+                _lastRepairedProblemKey = string.Empty;
                 if (_punishment is { } previous)
                 {
                     Restore(previous);
@@ -191,6 +278,36 @@ public sealed class GuardExtensionWatchdogService : IDisposable
         try { notify?.Invoke(); }
         catch (Exception ex) { _log?.LogDebug(ex, "Guard extension notification handler failed."); }
     }
+
+    private void HandleInspectFailure()
+    {
+        lock (_gate)
+        {
+            if (_disposed) return;
+            // Unknown is not "fine": an ongoing punishment stays until a successful check clears it.
+            if (_punishment is not null) Reassert();
+            ScheduleNext();
+        }
+    }
+
+    private void RunRepair()
+    {
+        try { _repairFiles?.Invoke(); }
+        catch (Exception ex) { _log?.LogWarning(ex, "Could not repair the guard extension folder."); }
+    }
+
+    private IReadOnlyList<GuardExtensionFinding>? TryInspect()
+    {
+        try { return _inspect(); }
+        catch (Exception ex)
+        {
+            _log?.LogWarning(ex, "Could not inspect the browser profiles; keeping the current state.");
+            return null;
+        }
+    }
+
+    private static string ProblemKey(IEnumerable<GuardExtensionFinding> problems) =>
+        string.Join('|', problems.Select(p => $"{p.Browser}/{p.Directory}/{p.State}"));
 
     private GuardPunishmentState Capture()
     {

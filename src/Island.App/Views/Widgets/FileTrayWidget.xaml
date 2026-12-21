@@ -33,7 +33,7 @@
                           StrokeEndLineCap="Round" />
                 </Canvas>
             </Viewbox>
-            <TextBlock Text="Drop files here"
+            <TextBlock Text="Solte arquivos aqui"
                        Margin="0,6,0,0"
                        HorizontalAlignment="Center"
                        FontSize="12"
@@ -58,7 +58,7 @@
                                  Width="62" Height="22" CornerRadius="11"
                                  HorizontalAlignment="Right"
                                  Background="#2C2C2E"
-                                 LabelText="Clear"
+                                 LabelText="Limpar"
                                  LabelBrush="{StaticResource TextSecondaryBrush}" />
             </Grid>
 

@@ -1,9 +1,20 @@
+using Island.Core.Abstractions;
 using Island.Windows.Display;
 
 namespace Island.Windows.Tests;
 
 public sealed class FullscreenDetectorTests
 {
+    [Fact]
+    public void Evaluate_IsExposedByTheInterface()
+    {
+        using IDisplayService detector = new FullscreenDetector();
+
+        bool result = detector.Evaluate();
+
+        Assert.Equal(result, detector.IsFullscreenAppActive);
+    }
+
     [Fact]
     public void Evaluate_WithoutStart_MatchesIsFullscreenAppActive()
     {

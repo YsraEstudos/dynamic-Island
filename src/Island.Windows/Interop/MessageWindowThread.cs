@@ -4,6 +4,14 @@ using Microsoft.Extensions.Logging;
 
 namespace Island.Windows.Interop;
 
+/// <summary>Operations the hook owners need from a dedicated message-loop thread (fakeable in tests).</summary>
+internal interface IMessageWindowHost : IDisposable
+{
+    IntPtr Handle { get; }
+    bool Start(int timeoutMs = 2000);
+    bool Invoke(Func<bool> func, int timeoutMs = 2000);
+}
+
 /// <summary>
 /// A dedicated background thread that owns one message-only window and runs its message loop.
 /// Window messages are dispatched on that thread; other threads can run code there through <see cref="Invoke"/>.
@@ -12,7 +20,7 @@ namespace Island.Windows.Interop;
 /// <see cref="Dispose"/> posts a stop message, destroys the window on the thread, posts WM_QUIT, and joins (2 s max).
 /// </para>
 /// </summary>
-internal sealed class MessageWindowThread : IDisposable
+internal sealed class MessageWindowThread : IMessageWindowHost
 {
     private const int DefaultTimeoutMs = 2000;
     private static int _classCounter;

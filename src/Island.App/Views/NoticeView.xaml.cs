@@ -13,9 +13,6 @@ namespace Island.App.Views;
 /// </summary>
 public partial class NoticeView : System.Windows.Controls.UserControl
 {
-    private const string CheckGlyph = "check";
-    private const string TimerGlyph = "timer";
-
     public static readonly System.Windows.DependencyProperty DisplayedNoticeProperty =
         System.Windows.DependencyProperty.Register(nameof(DisplayedNotice), typeof(Notice), typeof(NoticeView));
 
@@ -50,28 +47,28 @@ public partial class NoticeView : System.Windows.Controls.UserControl
     {
         switch (notice?.Glyph)
         {
-            case CheckGlyph:
+            case NoticeGlyphs.Check:
                 SetGlyph("UiIconCheck", "AccentGreenBrush");
                 break;
-            case TimerGlyph:
+            case NoticeGlyphs.Timer:
                 SetGlyph("UiIconTimer", "AccentOrangeBrush");
                 break;
-            case "caps-on":
+            case NoticeGlyphs.CapsOn:
                 SetGlyph("NoticeIconCapsOn", "AccentGreenBrush");
                 break;
-            case "caps-off":
+            case NoticeGlyphs.CapsOff:
                 SetGlyph("NoticeIconCapsOff", "TextSecondaryBrush");
                 break;
-            case "bluetooth-on":
+            case NoticeGlyphs.BluetoothOn:
                 SetGlyph("NoticeIconBluetoothOn", "AccentBlueBrush");
                 break;
-            case "bluetooth-off":
+            case NoticeGlyphs.BluetoothOff:
                 SetGlyph("NoticeIconBluetoothOff", "TextSecondaryBrush");
                 break;
-            case "usb-on":
+            case NoticeGlyphs.UsbOn:
                 SetGlyph("NoticeIconUsbOn", "AccentBlueBrush");
                 break;
-            case "usb-off":
+            case NoticeGlyphs.UsbOff:
                 SetGlyph("NoticeIconUsbOff", "TextSecondaryBrush");
                 break;
             case CaptureController.PrintGlyph:
@@ -80,7 +77,7 @@ public partial class NoticeView : System.Windows.Controls.UserControl
             case CaptureController.RecordGlyph:
                 SetGlyph("NoticeIconRecord", "AccentOrangeBrush");
                 break;
-            case "task-error":
+            case NoticeGlyphs.TaskError:
                 SetGlyph("NoticeIconTaskError", "AccentOrangeBrush");
                 break;
             default:

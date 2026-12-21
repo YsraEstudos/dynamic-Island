@@ -46,7 +46,7 @@ public sealed class WindowMorph
     /// <summary>Plays the opening motion. <paramref name="cardRect"/> is where the card ends up on screen.</summary>
     public void Open(Rect cardRect, Rect? source, bool reduceMotion)
     {
-        if (reduceMotion)
+        if (MotionPreferences.EffectiveReduceMotion(reduceMotion))
         {
             Settle();
             return;
@@ -93,7 +93,7 @@ public sealed class WindowMorph
     /// <summary>Plays the closing motion and completes when the window can be closed.</summary>
     public Task CloseAsync(Rect cardRect, Rect? source, bool reduceMotion)
     {
-        if (reduceMotion) return Task.CompletedTask;
+        if (MotionPreferences.EffectiveReduceMotion(reduceMotion)) return Task.CompletedTask;
 
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var contentFade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(110));

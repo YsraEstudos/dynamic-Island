@@ -1,3 +1,5 @@
+using Island.Core.Application;
+
 namespace Island.Core.Notes;
 
 /// <summary>Owns quick-note rules and publishes a new snapshot only after storage confirms a write.</summary>
@@ -22,20 +24,25 @@ public sealed class QuickNotesService
     {
         if (Volatile.Read(ref _initialized)) return;
 
+        bool loaded = false;
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             if (_initialized) return;
 
-            var loaded = await _store.LoadAsync(cancellationToken).ConfigureAwait(false);
-            var snapshot = loaded.Select(CopyNote).ToArray();
+            var loadedNotes = await _store.LoadAsync(cancellationToken).ConfigureAwait(false);
+            var snapshot = loadedNotes.Select(CopyNote).ToArray();
             Volatile.Write(ref _notes, snapshot);
             Volatile.Write(ref _initialized, true);
+            loaded = true;
         }
         finally
         {
             _gate.Release();
         }
+
+        // The notes widget may have loaded before the file finished loading; publish the loaded snapshot to the UI.
+        if (loaded) SafeEvents.Raise(Changed, ex => System.Diagnostics.Trace.TraceWarning("Changed listener failed: {0}", ex));
     }
 
     public IReadOnlyList<QuickNote> GetNotes(
@@ -251,7 +258,7 @@ public sealed class QuickNotesService
             _gate.Release();
         }
 
-        if (changed) Changed?.Invoke();
+        if (changed) SafeEvents.Raise(Changed, ex => System.Diagnostics.Trace.TraceWarning("Changed listener failed: {0}", ex));
         return result;
     }
 

@@ -51,13 +51,13 @@ public sealed class TrayIconService : IDisposable
         _icon = icon;
         _iconHandle = iconHandle;
 
-        var settingsItem = new WinForms.ToolStripMenuItem("Settings…");
+        var settingsItem = new WinForms.ToolStripMenuItem("Configurações…");
         settingsItem.Click += (_, _) => _openSettings();
 
-        var resetItem = new WinForms.ToolStripMenuItem("Reset position");
+        var resetItem = new WinForms.ToolStripMenuItem("Restaurar posição");
         resetItem.Click += (_, _) => _resetPosition();
 
-        _pauseItem = new WinForms.ToolStripMenuItem("Pause island") { CheckOnClick = false };
+        _pauseItem = new WinForms.ToolStripMenuItem("Pausar ilha") { CheckOnClick = false };
         _pauseItem.Click += (_, _) => OnPauseClicked();
 
         // SysGuard side of the fusion: protection status/actions and Guardion Connect, in this same tray.

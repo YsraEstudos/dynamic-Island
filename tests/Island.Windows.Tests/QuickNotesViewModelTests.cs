@@ -56,10 +56,23 @@ public sealed class QuickNotesViewModelTests
     [Fact]
     public async Task Autosave_persists_after_the_quiet_period()
     {
-        var (viewModel, service, note) = await CreateViewModelWithNoteAsync(autosaveDelay: TimeSpan.FromMilliseconds(20));
+        var store = new MemoryQuickNotesStore();
+        var service = new QuickNotesService(store);
+        await service.InitializeAsync();
+        var note = Assert.IsType<QuickNote>(await service.SaveDraftAsync(null, Draft("texto")));
+        var time = new FakeTimeProvider();
+        var viewModel = new QuickNotesViewModel(service, time, autosaveDelay: TimeSpan.FromMilliseconds(20));
+        var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        service.Changed += () => changed.TrySetResult();
 
         viewModel.ContentDraft = "saved after pause";
-        await Task.Delay(100);
+
+        // Before the quiet period ends only the debounce timer is armed; nothing is written yet.
+        time.Advance(TimeSpan.FromMilliseconds(19));
+        Assert.Equal("texto", service.GetNotes().Single(item => item.Id == note.Id).Content);
+
+        time.Advance(TimeSpan.FromMilliseconds(1));
+        await changed.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.Equal("saved after pause", service.GetNotes().Single(item => item.Id == note.Id).Content);
     }
@@ -260,12 +273,13 @@ public sealed class QuickNotesViewModelTests
     private static async Task<(QuickNotesViewModel ViewModel, QuickNotesService Service, QuickNote Note)> CreateViewModelWithNoteAsync(
         string content = "texto",
         IReadOnlyList<string>? tags = null,
-        TimeSpan? autosaveDelay = null)
+        TimeSpan? autosaveDelay = null,
+        TimeProvider? timeProvider = null)
     {
         var service = new QuickNotesService(new MemoryQuickNotesStore());
         await service.InitializeAsync();
         var note = Assert.IsType<QuickNote>(await service.SaveDraftAsync(null, Draft(content, tags)));
-        return (new QuickNotesViewModel(service, autosaveDelay: autosaveDelay), service, note);
+        return (new QuickNotesViewModel(service, timeProvider, autosaveDelay), service, note);
     }
 
     private static QuickNoteDraft Draft(string content, IReadOnlyList<string>? tags = null) => new(
@@ -313,6 +327,118 @@ public sealed class QuickNotesViewModelTests
                 await ReleaseWrite.Task.WaitAsync(cancellationToken);
             }
             _notes = notes.ToArray();
+        }
+    }
+
+    private sealed class FakeTimeProvider : TimeProvider
+    {
+        private readonly object _gate = new();
+        private readonly List<FakeTimer> _timers = [];
+        private DateTimeOffset _now = new(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            lock (_gate) return _now;
+        }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = new FakeTimer(this, callback, state);
+            lock (_gate)
+            {
+                _timers.Add(timer);
+                SetDue(timer, dueTime, period);
+            }
+            return timer;
+        }
+
+        public void Advance(TimeSpan by)
+        {
+            DateTimeOffset target;
+            lock (_gate) target = _now + by;
+
+            while (true)
+            {
+                FakeTimer? next = null;
+                lock (_gate)
+                {
+                    foreach (var timer in _timers)
+                    {
+                        if (timer.DueAt is { } due && due <= target && (next is null || due < next.DueAt))
+                            next = timer;
+                    }
+
+                    if (next is null)
+                    {
+                        _now = target;
+                        return;
+                    }
+
+                    _now = next.DueAt!.Value;
+                    if (next.Period > TimeSpan.Zero)
+                    {
+                        next.DueAt = _now + next.Period;
+                    }
+                    else
+                    {
+                        next.DueAt = null;
+                        next.Disposed = true;
+                        _timers.Remove(next);
+                    }
+                }
+
+                next.Callback(next.State);
+            }
+        }
+
+        private bool Change(FakeTimer timer, TimeSpan dueTime, TimeSpan period)
+        {
+            lock (_gate)
+            {
+                if (timer.Disposed) return false;
+                if (!_timers.Contains(timer)) _timers.Add(timer);
+                SetDue(timer, dueTime, period);
+                return true;
+            }
+        }
+
+        private void DisposeTimer(FakeTimer timer)
+        {
+            lock (_gate)
+            {
+                timer.Disposed = true;
+                timer.DueAt = null;
+                _timers.Remove(timer);
+            }
+        }
+
+        private void SetDue(FakeTimer timer, TimeSpan dueTime, TimeSpan period)
+        {
+            timer.DueAt = dueTime == Timeout.InfiniteTimeSpan
+                ? null
+                : _now + (dueTime < TimeSpan.Zero ? TimeSpan.Zero : dueTime);
+            timer.Period = period == Timeout.InfiniteTimeSpan || period <= TimeSpan.Zero
+                ? TimeSpan.Zero
+                : period;
+        }
+
+        private sealed class FakeTimer(FakeTimeProvider owner, TimerCallback callback, object? state) : ITimer
+        {
+            public TimerCallback Callback { get; } = callback;
+            public object? State { get; } = state;
+            public DateTimeOffset? DueAt { get; set; }
+            public TimeSpan Period { get; set; }
+            public bool Disposed { get; set; }
+
+            public bool Change(TimeSpan dueTime, TimeSpan period) => owner.Change(this, dueTime, period);
+
+            public void Dispose() => owner.DisposeTimer(this);
+
+            public ValueTask DisposeAsync()
+            {
+                Dispose();
+                return ValueTask.CompletedTask;
+            }
         }
     }
 }

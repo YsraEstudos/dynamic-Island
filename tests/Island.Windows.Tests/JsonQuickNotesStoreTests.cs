@@ -1,3 +1,4 @@
+using System.Text;
 using Island.Core.Notes;
 using Island.Windows.Notes;
 
@@ -74,16 +75,73 @@ public sealed class JsonQuickNotesStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task Save_replaces_target_and_cleans_temporary_file()
+    public async Task Save_replaces_target_and_leaves_no_temporary_files()
     {
-        var (store, tempPath) = CreateEmptyStoreWithTempPath();
+        var store = CreateEmptyStore();
         var (first, second) = CreateTwoNotes();
 
         await store.SaveAsync([first]);
         await store.SaveAsync([second]);
-
         Assert.Equal(second.Id, Assert.Single(await store.LoadAsync()).Id);
-        Assert.False(File.Exists(tempPath));
+
+        // AtomicJsonFile creates notes.json.<guid>.tmp temporaries; none may be left behind after Save or Load.
+        Assert.Empty(Directory.GetFiles(_directory, "notes.json.*.tmp"));
+        Assert.False(File.Exists(NotesPath + ".tmp"));
+    }
+
+    [Fact]
+    public async Task Empty_file_loads_empty_without_throwing()
+    {
+        var (store, path) = CreateEmptyStoreWithPath();
+        Directory.CreateDirectory(_directory);
+        await File.WriteAllBytesAsync(path, []);
+
+        Assert.Empty(await store.LoadAsync());
+        Assert.False(File.Exists(path));
+    }
+
+    [Theory]
+    [InlineData("utf-8")]
+    [InlineData("utf-16le")]
+    [InlineData("utf-16be")]
+    public async Task Boms_are_accepted_and_notes_are_loaded(string encodingName)
+    {
+        var (store, note) = CreateStoreWithNote();
+        await store.SaveAsync([note]);
+        string json = await File.ReadAllTextAsync(NotesPath);
+        byte[] bom = encodingName switch
+        {
+            "utf-8" => [0xEF, 0xBB, 0xBF],
+            "utf-16le" => [0xFF, 0xFE],
+            _ => [0xFE, 0xFF],
+        };
+        byte[] payload = encodingName switch
+        {
+            "utf-8" => Encoding.UTF8.GetBytes(json),
+            "utf-16le" => Encoding.Unicode.GetBytes(json),
+            _ => Encoding.BigEndianUnicode.GetBytes(json),
+        };
+        byte[] withBom = [.. bom, .. payload];
+        await File.WriteAllBytesAsync(NotesPath, withBom);
+
+        var loaded = Assert.Single(await store.LoadAsync());
+
+        Assert.Equal(note.Id, loaded.Id);
+        Assert.Equal(note.Title, loaded.Title);
+        Assert.Equal(note.Content, loaded.Content);
+    }
+
+    [Fact]
+    public async Task Missing_schema_version_is_quarantined()
+    {
+        var (store, path) = CreateEmptyStoreWithPath();
+        Directory.CreateDirectory(_directory);
+        await File.WriteAllTextAsync(path, """{ "notes": [] }""");
+
+        Assert.Empty(await store.LoadAsync());
+
+        Assert.False(File.Exists(path));
+        Assert.True(File.Exists(path + ".bad"));
     }
 
     private string NotesPath => Path.Combine(_directory, "notes.json");
@@ -113,9 +171,6 @@ public sealed class JsonQuickNotesStoreTests : IDisposable
 
     private (JsonQuickNotesStore Store, string Path) CreateEmptyStoreWithPath() =>
         (new JsonQuickNotesStore(_directory), NotesPath);
-
-    private (JsonQuickNotesStore Store, string TempPath) CreateEmptyStoreWithTempPath() =>
-        (new JsonQuickNotesStore(_directory), NotesPath + ".tmp");
 
     private (QuickNote First, QuickNote Second) CreateTwoNotes()
     {

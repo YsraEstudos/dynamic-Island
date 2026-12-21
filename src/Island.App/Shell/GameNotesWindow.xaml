@@ -19,13 +19,13 @@
                          MaxLength="500" KeyDown="OnNoteKeyDown"
                          AutomationProperties.Name="Texto da nova nota do jogo"/>
                 <TextBlock x:Name="Placeholder" Text="Escreva uma nota e tecle Enter"
-                           Foreground="#6E6E73" FontSize="14" IsHitTestVisible="False"
+                           Foreground="#8E8E93" FontSize="14" IsHitTestVisible="False"
                            VerticalAlignment="Center" Margin="2,0,0,0"/>
             </Grid>
 
             <TextBlock x:Name="StatusText" Margin="0,6,0,0" FontSize="11" Foreground="#FFD4D7"
                        Visibility="Collapsed"/>
-            <TextBlock Margin="0,8,0,0" FontSize="10" Foreground="#6E6E73"
+            <TextBlock Margin="0,8,0,0" FontSize="10" Foreground="#8E8E93"
                        Text="Enter adiciona  ·  Esc fecha"/>
         </StackPanel>
     </Border>

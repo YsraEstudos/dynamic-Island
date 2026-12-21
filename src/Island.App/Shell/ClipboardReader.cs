@@ -22,10 +22,12 @@ internal sealed class ClipboardReader(ILogger<ClipboardReader> log) : IDisposabl
     private const byte Connect = 2;
     private const int MaxFrameBytes = 64 * 1024 * 1024;
     private static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(5);
+    private const long FailedSequenceCooldownMs = 1000;
 
     private readonly object _gate = new();
     private Process? _worker;
     private uint? _failedSequence;
+    private long _failedAtTick;
     private bool _disposed;
 
     public ClipboardItem? ReadHistory(uint sequence) => Read<ClipboardItem>(History, sequence);
@@ -36,8 +38,10 @@ internal sealed class ClipboardReader(ILogger<ClipboardReader> log) : IDisposabl
     {
         lock (_gate)
         {
-            if (_disposed || _failedSequence == sequence) return null;
-            _failedSequence = null;
+            if (_disposed) return null;
+            // A failure is remembered only briefly for the same sequence: a new copy (different sequence) or a
+            // retry after the cooldown must start a fresh worker instead of staying blocked forever.
+            if (ShouldSkipFailedSequence(_failedSequence, _failedAtTick, sequence, Environment.TickCount64)) return null;
 
             try
             {
@@ -48,12 +52,15 @@ internal sealed class ClipboardReader(ILogger<ClipboardReader> log) : IDisposabl
                 }
 
                 _worker ??= StartWorker();
-                return ExchangeAsync<T>(_worker, request, sequence).WaitAsync(ReadTimeout).GetAwaiter().GetResult();
+                T? result = ExchangeAsync<T>(_worker, request, sequence).WaitAsync(ReadTimeout).GetAwaiter().GetResult();
+                _failedSequence = null;
+                return result;
             }
             catch (Exception ex) when (ex is IOException or JsonException or TimeoutException
                                             or Win32Exception or InvalidOperationException)
             {
                 _failedSequence = sequence;
+                _failedAtTick = Environment.TickCount64;
                 int? exitCode = _worker is { HasExited: true } ended ? ended.ExitCode : null;
                 log.LogWarning(ex, "Clipboard reader failed (exit code {ExitCode}); skipping this copy.", exitCode);
                 StopWorker();
@@ -61,6 +68,9 @@ internal sealed class ClipboardReader(ILogger<ClipboardReader> log) : IDisposabl
             }
         }
     }
+
+    internal static bool ShouldSkipFailedSequence(uint? failedSequence, long failedAtTick, uint sequence, long nowTick) =>
+        failedSequence == sequence && nowTick - failedAtTick < FailedSequenceCooldownMs;
 
     private static Process StartWorker()
     {

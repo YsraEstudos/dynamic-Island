@@ -6,10 +6,17 @@ namespace Island.Core.Abstractions;
 public interface IAudioMixerService : IDisposable
 {
     /// <summary>
-    /// Raised when the session list, a volume, a mute, an activity flag or a peak changes. Raised from a background thread;
-    /// subscribers marshal to their own thread and must not block.
+    /// Raised when the session list, a volume, a mute, an activity flag or a name changes. Peaks do not raise this
+    /// event; see <see cref="PeaksChanged"/>. Raised from a background thread; subscribers marshal to their own thread
+    /// and must not block.
     /// </summary>
     event EventHandler? Changed;
+
+    /// <summary>
+    /// Raised when only the smoothed peak meters changed (about 25 Hz while metering). Raised from a background
+    /// thread; subscribers marshal to their own thread and must not block.
+    /// </summary>
+    event EventHandler? PeaksChanged;
 
     /// <summary>Latest published sessions, in no particular order (see <see cref="AudioSessionOrdering"/>). Safe from any thread.</summary>
     IReadOnlyList<AppAudioSession> Sessions { get; }

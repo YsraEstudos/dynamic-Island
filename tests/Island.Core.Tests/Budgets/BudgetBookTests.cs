@@ -100,6 +100,37 @@ public sealed class BudgetBookTests
     }
 
     [Fact]
+    public void Budgets_is_a_snapshot_and_casting_it_cannot_mutate_the_book()
+    {
+        var book = NewBook(new MemoryStore());
+        Budget original = book.Budgets[0];
+        var snapshot = book.Budgets;
+
+        var copy = Assert.IsType<Budget[]>(snapshot);
+        copy[0] = original with { Name = "Mutado" };
+        Assert.Throws<InvalidCastException>(() => (List<Budget>)snapshot);
+
+        Assert.Equal(original.Name, Assert.Single(book.Budgets).Name);
+        Assert.Equal(original.Id, book.Selected!.Id);
+    }
+
+    [Fact]
+    public void TimeProvider_clock_keeps_the_local_four_hour_reset_day()
+    {
+        var zone = TimeZoneInfo.CreateCustomTimeZone("test-0300", TimeSpan.FromHours(-3), "Test -03", "Test -03");
+        // 05:30 UTC is 02:30 local: before the 4h reset, so the active day is still the previous date.
+        var clock = new FixedTimeProvider(new DateTimeOffset(2026, 10, 9, 5, 30, 0, TimeSpan.Zero), zone);
+        var book = new BudgetBook(new MemoryStore(), clock);
+
+        Assert.Equal(new DateTime(2026, 10, 9, 2, 30, 0), book.Now);
+        Assert.Equal(new DateOnly(2026, 10, 8), book.Selected!.StartDate);
+
+        clock.Advance(TimeSpan.FromHours(3)); // 05:30 local, after the 4h reset
+        Assert.Equal(new DateTime(2026, 10, 9, 5, 30, 0), book.Now);
+        Assert.Equal(new DateOnly(2026, 10, 9), book.PlanOf(book.Selected!).Today);
+    }
+
+    [Fact]
     public void AddUsage_in_Remaining_mode_lowers_the_entered_value_and_clamps_at_zero()
     {
         var book = NewBook(new MemoryStore());

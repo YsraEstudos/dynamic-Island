@@ -34,8 +34,11 @@ public sealed partial class SysGuardHost : IDisposable
     private ConnectAgent? _agent;
     private WinForms.Form? _devicesForm;
     private Thread? _devicesThread;
+    private bool _devicesOpening;
+    private List<string>? _pendingDeviceSendPaths;
     private WinForms.Form? _previewForm;
     private Thread? _previewThread;
+    private bool _previewOpening;
     private int _refreshing;
     private int _protectionOperationRunning;
     private bool _degradedNotified;
@@ -176,32 +179,62 @@ public sealed partial class SysGuardHost : IDisposable
                     }));
                     return;
                 }
+
+                if (_devicesOpening)
+                {
+                    // Outra chamada já está criando a janela: guarda os caminhos para a janela em abertura em vez
+                    // de abrir uma segunda instância disputando o mesmo PeerStore.
+                    if (initialSendPaths is { Count: > 0 })
+                        (_pendingDeviceSendPaths ??= new List<string>()).AddRange(initialSendPaths);
+                    return;
+                }
+
+                if (_disposed) return;
+                _devicesOpening = true;
             }
 
-            _settings ??= new ConnectSettings();
-            if (!LoadIdentity(out string? identityError))
+            try
             {
-                WpfMessageBox.Show("Não foi possível obter a identidade do Guardion Connect.\n\n" + identityError,
-                    "Dynamic Island", MessageBoxButton.OK, MessageBoxImage.Error);
-                return;
-            }
+                _settings ??= new ConnectSettings();
+                if (!LoadIdentity(out string? identityError))
+                {
+                    lock (_formsLock) _devicesOpening = false;
+                    WpfMessageBox.Show("Não foi possível obter a identidade do Guardion Connect.\n\n" + identityError,
+                        "Dynamic Island", MessageBoxButton.OK, MessageBoxImage.Error);
+                    return;
+                }
 
-            _peers ??= new PeerStore();
-            var settings = _settings;
-            var identity = _identity!;
-            var peers = _peers;
-            var agent = _agent;
-            var thread = new Thread(() => RunDevicesForm(settings, identity, peers, agent, initialSendPaths))
+                _peers ??= new PeerStore();
+                var settings = _settings;
+                var identity = _identity!;
+                var peers = _peers;
+                var agent = _agent;
+                var thread = new Thread(() => RunDevicesForm(settings, identity, peers, agent, initialSendPaths))
+                {
+                    IsBackground = true,
+                    Name = "SysGuard.Devices",
+                };
+                thread.SetApartmentState(ApartmentState.STA);
+                lock (_formsLock)
+                {
+                    if (_disposed)
+                    {
+                        _devicesOpening = false;
+                        return;
+                    }
+                    _devicesThread = thread;
+                }
+                thread.Start();
+            }
+            catch
             {
-                IsBackground = true,
-                Name = "SysGuard.Devices",
-            };
-            thread.SetApartmentState(ApartmentState.STA);
-            lock (_formsLock) _devicesThread = thread;
-            thread.Start();
+                lock (_formsLock) _devicesOpening = false;
+                throw;
+            }
         }
         catch (Exception ex)
         {
+            lock (_formsLock) _devicesOpening = false;
             Serilog.Log.Error(ex, "Opening Guardion Connect devices window failed");
             WpfMessageBox.Show("Não foi possível abrir a janela de Dispositivos.\n\n" + ex.Message,
                 "Dynamic Island", MessageBoxButton.OK, MessageBoxImage.Error);
@@ -211,15 +244,33 @@ public sealed partial class SysGuardHost : IDisposable
     private void RunDevicesForm(ConnectSettings settings, ConnectIdentity identity, PeerStore peers, ConnectAgent? agent,
         IReadOnlyList<string>? initialSendPaths = null)
     {
+        WinForms.Form? form = null;
         try
         {
-            var form = new DevicesForm(settings, identity, peers, null, agent, initialSendPaths);
-            lock (_formsLock) _devicesForm = form;
+            IReadOnlyList<string>? pendingPaths;
+            lock (_formsLock)
+            {
+                pendingPaths = _pendingDeviceSendPaths;
+                _pendingDeviceSendPaths = null;
+            }
+            form = new DevicesForm(settings, identity, peers, null, agent, CombinePaths(initialSendPaths, pendingPaths));
+            bool disposedNow;
+            lock (_formsLock)
+            {
+                disposedNow = _disposed;
+                _devicesOpening = false;
+                if (!disposedNow) _devicesForm = form;
+            }
+            if (disposedNow)
+            {
+                form.Dispose();
+                return;
+            }
             form.FormClosed += (_, _) =>
             {
                 lock (_formsLock)
                 {
-                    _devicesForm = null;
+                    if (ReferenceEquals(_devicesForm, form)) _devicesForm = null;
                     _devicesThread = null;
                 }
             };
@@ -227,7 +278,20 @@ public sealed partial class SysGuardHost : IDisposable
         }
         catch (Exception ex)
         {
+            lock (_formsLock)
+            {
+                if (ReferenceEquals(_devicesForm, form)) _devicesForm = null;
+                if (_devicesForm is null) _devicesOpening = false;
+                _devicesThread = null;
+            }
             ConnectLog.Error("Connect: falha ao abrir Dispositivos hospedado.", ex);
+        }
+        finally
+        {
+            lock (_formsLock)
+            {
+                if (form is not null && ReferenceEquals(_devicesForm, form)) _devicesForm = null;
+            }
         }
     }
 
@@ -246,21 +310,41 @@ public sealed partial class SysGuardHost : IDisposable
                     existing.BeginInvoke(new Action(existing.Activate));
                     return;
                 }
+                if (_previewOpening) return;
+                if (_disposed) return;
+                _previewOpening = true;
             }
 
-            _settings ??= new ConnectSettings();
-            var settings = _settings;
-            var thread = new Thread(() => RunPreviewForm(settings))
+            try
             {
-                IsBackground = true,
-                Name = "SysGuard.Preview",
-            };
-            thread.SetApartmentState(ApartmentState.STA);
-            lock (_formsLock) _previewThread = thread;
-            thread.Start();
+                _settings ??= new ConnectSettings();
+                var settings = _settings;
+                var thread = new Thread(() => RunPreviewForm(settings))
+                {
+                    IsBackground = true,
+                    Name = "SysGuard.Preview",
+                };
+                thread.SetApartmentState(ApartmentState.STA);
+                lock (_formsLock)
+                {
+                    if (_disposed)
+                    {
+                        _previewOpening = false;
+                        return;
+                    }
+                    _previewThread = thread;
+                }
+                thread.Start();
+            }
+            catch
+            {
+                lock (_formsLock) _previewOpening = false;
+                throw;
+            }
         }
         catch (Exception ex)
         {
+            lock (_formsLock) _previewOpening = false;
             Serilog.Log.Error(ex, "Opening Guardion Connect preview failed");
             WpfMessageBox.Show("Não foi possível abrir a prévia do Guardion Connect.\n\n" + ex.Message,
                 "Dynamic Island", MessageBoxButton.OK, MessageBoxImage.Error);
@@ -269,15 +353,27 @@ public sealed partial class SysGuardHost : IDisposable
 
     private void RunPreviewForm(ConnectSettings settings)
     {
+        WinForms.Form? form = null;
         try
         {
-            var form = new DiscoveryPreviewForm(settings);
-            lock (_formsLock) _previewForm = form;
+            form = new DiscoveryPreviewForm(settings);
+            bool disposedNow;
+            lock (_formsLock)
+            {
+                disposedNow = _disposed;
+                _previewOpening = false;
+                if (!disposedNow) _previewForm = form;
+            }
+            if (disposedNow)
+            {
+                form.Dispose();
+                return;
+            }
             form.FormClosed += (_, _) =>
             {
                 lock (_formsLock)
                 {
-                    _previewForm = null;
+                    if (ReferenceEquals(_previewForm, form)) _previewForm = null;
                     _previewThread = null;
                 }
             };
@@ -285,8 +381,31 @@ public sealed partial class SysGuardHost : IDisposable
         }
         catch (Exception ex)
         {
+            lock (_formsLock)
+            {
+                if (ReferenceEquals(_previewForm, form)) _previewForm = null;
+                if (_previewForm is null) _previewOpening = false;
+                _previewThread = null;
+            }
             ConnectLog.Error("Connect: falha ao abrir a prévia hospedada.", ex);
         }
+        finally
+        {
+            lock (_formsLock)
+            {
+                if (form is not null && ReferenceEquals(_previewForm, form)) _previewForm = null;
+            }
+        }
+    }
+
+    private static IReadOnlyList<string>? CombinePaths(IReadOnlyList<string>? first, IReadOnlyList<string>? second)
+    {
+        if (second is not { Count: > 0 }) return first;
+        if (first is not { Count: > 0 }) return second;
+        var combined = new List<string>(first.Count + second.Count);
+        combined.AddRange(first);
+        combined.AddRange(second);
+        return combined;
     }
 
     /// <summary>Runs the Connect doctor off the UI thread (writes/opens its report like the standalone mode).</summary>
@@ -554,7 +673,7 @@ public sealed partial class SysGuardHost : IDisposable
     private void Notify(string title, string subtitle)
     {
         if (_disposed) return;
-        try { _coordinator.Post(new IslandEvent.NoticeRaised(new Notice(title, subtitle, "timer"))); }
+        try { _coordinator.Post(new IslandEvent.NoticeRaised(new Notice(title, subtitle, NoticeGlyphs.Timer))); }
         catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException) { /* coordenador indo embora */ }
     }
 

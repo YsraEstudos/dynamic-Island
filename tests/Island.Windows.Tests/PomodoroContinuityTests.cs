@@ -88,11 +88,13 @@ public class PomodoroContinuityTests
                 timer.StartPlan(2);
                 timer.Pause();
                 tick.Invoke(continuity, [null, EventArgs.Empty]);
+                WaitForSaves(continuity);
                 Assert.True(File.Exists(path));
 
                 DateTime stamp = new(2021, 1, 1, 0, 0, 0, DateTimeKind.Utc);
                 File.SetLastWriteTimeUtc(path, stamp);
                 tick.Invoke(continuity, [null, EventArgs.Empty]);
+                WaitForSaves(continuity);
                 Assert.Equal(stamp, File.GetLastWriteTimeUtc(path));
             }
             finally { File.Delete(path); }
@@ -122,11 +124,13 @@ public class PomodoroContinuityTests
                     type.GetMethod("Start")!.Invoke(continuity, [owner]);
                     timer.StartPlan(2);
                     poll.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    WaitForSaves(continuity);
                     Assert.True(poll.IsEnabled);
                     Assert.True(store.Load()!.Running);
 
                     timer.Pause();
                     poll.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    WaitForSaves(continuity);
                     Assert.False(poll.IsEnabled);
                     Assert.False(store.Load()!.Running);
                 }
@@ -163,5 +167,12 @@ public class PomodoroContinuityTests
             }
             finally { File.Delete(path); }
         });
+    }
+
+    private static void WaitForSaves(object continuity)
+    {
+        var method = continuity.GetType().GetMethod("WaitForPendingSaves",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public)!;
+        Assert.True((bool)method.Invoke(continuity, [TimeSpan.FromSeconds(5)])!);
     }
 }

@@ -46,6 +46,12 @@ public class GuardExtensionWatchdogServiceTests
             Service.Cleared += () => ClearedCount++;
         }
 
+        public void StartAndRunFirstCheck()
+        {
+            Service.Start();
+            Scheduler.Advance(TimeSpan.Zero);
+        }
+
         public void Tick() => Scheduler.Advance(GuardExtensionWatchdogService.Interval);
     }
 
@@ -56,11 +62,14 @@ public class GuardExtensionWatchdogServiceTests
     private static GuardExtensionFinding Missing(string browser, string dir) => new(browser, dir, dir, GuardExtensionState.Missing);
 
     [Fact]
-    public void Everything_active_changes_nothing_but_keeps_checking_and_repairing()
+    public void Everything_active_changes_nothing_and_repairs_only_on_the_first_check()
     {
         var h = new Harness();
         using var service = h.Service;
         service.Start();
+        Assert.Equal(0, h.Repairs);   // the first check is scheduled off the caller's thread
+
+        h.Scheduler.Advance(TimeSpan.Zero);
         h.Tick();
         h.Tick();
 
@@ -68,7 +77,7 @@ public class GuardExtensionWatchdogServiceTests
         Assert.False(h.Volume.Current.IsMuted);
         Assert.Equal(0, h.Colors.ApplyInvertedCount);
         Assert.Empty(h.Violations);
-        Assert.Equal(3, h.Repairs);
+        Assert.Equal(1, h.Repairs);
         Assert.Equal(1, h.Scheduler.PendingCount);
     }
 
@@ -77,7 +86,7 @@ public class GuardExtensionWatchdogServiceTests
     {
         var h = new Harness();
         using var service = h.Service;
-        service.Start();
+        h.StartAndRunFirstCheck();
 
         h.Findings = [Active("Default"), Disabled("Profile 2")];
         h.Tick();
@@ -97,7 +106,7 @@ public class GuardExtensionWatchdogServiceTests
         var h = new Harness();
         using var service = h.Service;
         h.Findings = [Missing("Chrome", "Default")];
-        service.Start();
+        h.StartAndRunFirstCheck();
 
         h.Volume.SetMuted(false);
         h.Colors.Restore(NormalColors);
@@ -114,7 +123,7 @@ public class GuardExtensionWatchdogServiceTests
         var h = new Harness();
         using var service = h.Service;
         h.Volume.SetMuted(true); // already muted before: stays muted afterwards
-        service.Start();
+        h.StartAndRunFirstCheck();
 
         h.Findings = [Disabled("Default")];
         h.Tick();
@@ -133,7 +142,7 @@ public class GuardExtensionWatchdogServiceTests
     {
         var h = new Harness();
         using var service = h.Service;
-        service.Start();
+        h.StartAndRunFirstCheck();
 
         h.Findings = [Disabled("Default")];
         h.Tick();
@@ -153,7 +162,7 @@ public class GuardExtensionWatchdogServiceTests
         using var service = h.Service;
         h.Volume.SetMuted(true);
 
-        service.Start(); // everything is active now
+        h.StartAndRunFirstCheck(); // everything is active now
 
         Assert.False(h.Volume.Current.IsMuted);
         Assert.Equal(NormalColors, h.Colors.GetState());
@@ -166,7 +175,7 @@ public class GuardExtensionWatchdogServiceTests
         var h = new Harness();
         using var service = h.Service;
         h.InspectThrows = true;
-        service.Start();
+        h.StartAndRunFirstCheck();
         Assert.False(service.IsPunishing);
 
         h.InspectThrows = false;
@@ -186,7 +195,7 @@ public class GuardExtensionWatchdogServiceTests
     {
         var h = new Harness { Findings = [] };
         using var service = h.Service;
-        service.Start();
+        h.StartAndRunFirstCheck();
         Assert.False(service.IsPunishing);
     }
 
@@ -197,8 +206,104 @@ public class GuardExtensionWatchdogServiceTests
         h.Service.Start();
         h.Service.Dispose();
         h.Tick();
-        Assert.Equal(1, h.Repairs);
+        Assert.Equal(0, h.Repairs);
         Assert.Equal(0, h.Scheduler.PendingCount);
+    }
+
+    [Fact]
+    public void A_diverged_folder_is_repaired_once_per_problem_set()
+    {
+        var h = new Harness();
+        using var service = h.Service;
+        h.StartAndRunFirstCheck();
+        Assert.Equal(1, h.Repairs);
+
+        h.Findings = [Disabled("Default")];
+        h.Tick();
+        Assert.Equal(2, h.Repairs);
+        Assert.True(service.IsPunishing);
+
+        h.Tick();
+        Assert.Equal(2, h.Repairs);   // same problem set: no IO every 10 s
+    }
+
+    [Fact]
+    public void Cached_inspector_reads_and_parses_only_required_files_that_changed()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "island-watchdog-" + Guid.NewGuid().ToString("N"));
+        string userData = Path.Combine(root, "Edge", "User Data");
+        string defaultDir = Path.Combine(userData, "Default");
+        string otherDir = Path.Combine(userData, "Profile 2");
+        string chromeData = Path.Combine(root, "Chrome", "User Data");
+        Directory.CreateDirectory(defaultDir);
+        Directory.CreateDirectory(otherDir);
+        Directory.CreateDirectory(chromeData);
+        try
+        {
+            string localState = Path.Combine(userData, "Local State");
+            string secure = Path.Combine(defaultDir, "Secure Preferences");
+            string prefs = Path.Combine(defaultDir, "Preferences");
+            string otherSecure = Path.Combine(otherDir, "Secure Preferences");
+            string enabled = """{"extensions":{"settings":{"mpkdmogfcfmmgdnlcpokpifapanjnahg":{"path":"C:\\guard"}}}}""";
+            string empty = """{"extensions":{"settings":{}}}""";
+            File.WriteAllText(localState, """{"profile":{"info_cache":{"Default":{"name":"Pessoal"},"Profile 2":{"name":"Outro"}}}}""");
+            File.WriteAllText(secure, enabled);
+            File.WriteAllText(prefs, empty);
+            File.WriteAllText(otherSecure, empty);
+
+            var stamps = new Dictionary<string, FileStamp>(StringComparer.OrdinalIgnoreCase)
+            {
+                [localState] = new(1, 1),
+                [secure] = new(enabled.Length, 1),
+                [prefs] = new(empty.Length, 1),
+                [otherSecure] = new(empty.Length, 1),
+            };
+            var readCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var statCalls = new List<string>();
+            FileStamp? Stat(string path)
+            {
+                statCalls.Add(path);
+                return stamps.TryGetValue(path, out FileStamp stamp) ? stamp : null;
+            }
+            string? Read(string path)
+            {
+                readCounts[path] = readCounts.GetValueOrDefault(path) + 1;
+                return File.ReadAllText(path);
+            }
+
+            var files = new GuardExtensionFiles(@"C:\guard");
+            var inspect = GuardExtensionWatchdogService.RealInspector(
+                files,
+                [("Edge", "Default")],
+                [("Edge", userData), ("Chrome", chromeData)],
+                Stat,
+                Read);
+
+            GuardExtensionFinding first = Assert.Single(inspect());
+            Assert.Equal(GuardExtensionState.Active, first.State);
+            Assert.Equal(1, readCounts[localState]);
+            Assert.Equal(1, readCounts[secure]);
+            Assert.Equal(1, readCounts[prefs]);
+            Assert.False(readCounts.ContainsKey(otherSecure));
+            Assert.DoesNotContain(statCalls, p => p.StartsWith(chromeData, StringComparison.OrdinalIgnoreCase));
+
+            // Content changed but the stat stamp did not: the cached read and parse are reused.
+            File.WriteAllText(secure, empty);
+            Assert.Equal(GuardExtensionState.Active, Assert.Single(inspect()).State);
+            Assert.Equal(1, readCounts[secure]);
+
+            // Stamp changed for Secure Preferences only: only that file is reread and reparsed.
+            stamps[secure] = new(empty.Length, 2);
+            File.WriteAllText(secure, empty);
+            Assert.Equal(GuardExtensionState.Missing, Assert.Single(inspect()).State);
+            Assert.Equal(2, readCounts[secure]);
+            Assert.Equal(1, readCounts[localState]);
+            Assert.Equal(1, readCounts[prefs]);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
     }
 
     [Fact]

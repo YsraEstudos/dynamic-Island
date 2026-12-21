@@ -29,7 +29,7 @@ O app se atualiza sozinho pelas Releases do GitHub (`YsraEstudos/dynamic-Island`
 
 **Como o app se atualiza:**
 1. Ao iniciar (30 s depois) e a cada 6 h, ele consulta `https://api.github.com/repos/YsraEstudos/dynamic-Island/releases/latest`.
-2. Se a tag (ex.: `v0.4.2`) for maior que a versão em execução e a Release tiver um asset `.zip`, o clique direito da ilha mostra **Install update (vX.Y.Z)**. **Check for updates** (no menu e em Settings → UPDATES) consulta na hora.
+2. Se a tag (ex.: `v0.4.2`) for maior que a versão em execução e a Release tiver um asset `.zip`, o clique direito da ilha mostra **Instalar atualização (vX.Y.Z)**. **Verificar atualizações** (no menu e em Settings → UPDATES) consulta na hora.
 3. Install baixa o zip para `%LocalAppData%\DynamicIsland\updates` (só de HTTPS em github.com ou githubusercontent.com), descompacta e fecha o app. Um PowerShell oculto espera o app sair, copia os arquivos sobre a pasta de instalação e abre o app de novo. O resultado fica em `%LocalAppData%\DynamicIsland\logs\update-install.log`; as sobras do download são apagadas na próxima abertura.
 4. Com o Pomodoro raivoso travado, Install pede a frase de desbloqueio.
 O repositório pode ser trocado pela chave `updateRepository` do `settings.json`. A versão em execução vem de `<Version>` em `Directory.Build.props`.
@@ -43,13 +43,13 @@ O script sobe `<Version>`, roda `dotnet publish` (win-x64, dependente de framewo
 
 **Se algo falhar:** veja `%LocalAppData%\DynamicIsland\logs\update-install.log` (instalação) e `island-AAAAMMDD.log` (verificação/download). Causas comuns: o app instalado numa pasta sem permissão de escrita; a Release sem `.zip`, marcada como rascunho ou pré-release (`releases/latest` ignora esses); tag que não é `vX.Y.Z`.
 
-**Armadilhas do auto-update (não repetir):** em v0.4.8 e v0.4.9 a ilha ficou fechada depois de "Install update". A causa estava no próprio app, não no processo de publicação: uma instância travava ao fechar e segurava os arquivos, a cópia falhava e o script não reabria o app. Regras para quem mexer nisso:
+**Armadilhas do auto-update (não repetir):** em v0.4.8 e v0.4.9 a ilha ficou fechada depois de "Instalar atualização". A causa estava no próprio app, não no processo de publicação: uma instância travava ao fechar e segurava os arquivos, a cópia falhava e o script não reabria o app. Regras para quem mexer nisso:
 - Ao fechar, o app solta a captura do mouse antes de destruir janelas, e `OnExit` tem um watchdog que força a saída após 5 s (`src/Island.App/App.xaml.cs`). Não remova nenhum dos dois.
 - O script de update (`UpdateRules.BuildUpdateScript`) precisa parar toda instância ainda aberta na pasta de instalação antes de copiar, e reabrir o app mesmo se a cópia falhar. Os testes em `UpdateRulesTests` cobrem essa ordem.
 - A instalação é uma transação: o script espelha a pasta instalada em `DynamicIsland.previous`, copia a versão nova, abre o app e espera até 120 s pela confirmação da nova versão (`%LocalAppData%\DynamicIsland\update-state\confirmed.txt`, escrito por `UpdateHandshake.ConfirmStartup` no fim de `StartAsync`). Se a cópia falhar, se o app novo fechar ou não confirmar, o script restaura o backup, reabre a versão anterior e grava `result.txt`; a abertura seguinte mostra "Atualização desfeita". Se nem o backup der certo, nada é tocado. **Toda versão nova precisa continuar chamando `ConfirmStartup`**: sem isso o script da versão anterior a desfaz.
 - O script que roda é o da versão **instalada**. Uma correção no script só vale para a atualização seguinte à versão que a contém; a passagem para ela ainda usa o script antigo.
 - Antes de culpar o update, leia `update-install.log`. `robocopy failed with code 8` ou `9` significa arquivos em uso, e quase sempre há uma instância antiga aberta.
-- Não publique sem testar a atualização de verdade: instale a versão anterior, rode "Install update" e confirme que o app volta na nova.
+- Não publique sem testar a atualização de verdade: instale a versão anterior, rode "Instalar atualização" e confirme que o app volta na nova.
 - **v0.4.12 foi publicada com o app que não abre.** `QuickNotesWindowManager` pedia um `Func<bool>` que ninguém registrou na injeção de dependência (`ServiceRegistration`). Compila, os testes passavam, e o app fechava no `OnStartup`: o `DispatcherUnhandledException` engole o erro, então nem aparece janela de falha, só `Unable to resolve service for type ...` no `island-AAAAMMDD.log`. Quem foi o culpado não foi o auto-update: o build já estava quebrado. Regras para não repetir:
   - Ao mexer em construtor de classe registrada em `ServiceRegistration.Configure`, registre também cada dependência (use `s.AddSingleton(sp => new X(...))` quando o construtor pede delegates, `Func<>` ou valores simples). `ServiceRegistrationTests` valida o grafo inteiro (`ValidateOnBuild`) em modo demo e real: se ele falhar, o app não abre.
   - `release.ps1` agora abre o build **publicado** com `DynamicIsland.exe --smoke-test` (startup real com serviços falsos, ao lado da instância aberta, sai com 0 após ~3 s ou com 1 na primeira exceção) e **aborta antes do commit, tag e Release** se não abrir. Não remova esse passo nem publique zip gerado por outro caminho.
@@ -67,7 +67,7 @@ O atualizador verifica que o pacote pertence ao repositório configurado e confe
 ## Progresso da Suite (SuperPrograma)
 Tarefas longas da Suite (corte de vídeo, extração de quadros, junção de imagens, conversão) mostram o progresso na ilha. A Suite faz o trabalho; a ilha só mostra.
 - **Barra na cápsula**: uma linha fina na borda, com o percentual à esquerda quando não há pomodoro nem clima. Some sozinha quando não há tarefa ativa.
-- **Widget Tarefas** (Customize Shelf): até três tarefas, com barra, percentual e tempo restante. Tarefa concluída fica 4 s na lista.
+- **Widget Tarefas** (Personalizar estante): até três tarefas, com barra, percentual e tempo restante. Tarefa concluída fica 4 s na lista.
 - **Aviso**: a ilha só expande quando a tarefa termina (check) ou falha (ícone laranja).
 
 Protocolo, pipe e limites: `docs/progress-link.md`.
@@ -79,12 +79,12 @@ Protocolo, pipe e limites: `docs/progress-link.md`.
 Ver `docs/architecture.md`.
 
 ## Estante (shelf)
-Clique na ilha para abrir. Widgets: Now Playing, Pomodoro, Calendar, Notas, Orçamento IA, File Tray, Tarefas do foco e os widgets para jogo (Captura, Desempenho, Mixer, Notas do Jogo; veja "Widgets para jogo"). Clique direito: Customize Shelf, Open Clipboard
-(atalho global Ctrl+Alt+V), Tarefas do foco, Check for updates / Install update (este só aparece quando há uma Release mais nova com `.zip` no GitHub), Open Settings. A ilha não é fechável: não há Quit no menu nem na bandeja, e tentativas de fechar a janela (Alt+F4, `WM_CLOSE` ou `Close()`) são ignoradas. Só o Install update, o reinício elevado e o desligamento/saída do Windows a encerram; o Gerenciador de Tarefas ainda pode finalizar o processo à força. Histórico do clipboard fica só na memória (itens de gerenciadores de senha são ignorados).
+Clique na ilha para abrir. Widgets: Now Playing, Pomodoro, Calendar, Notas, Orçamento IA, File Tray, Tarefas do foco e os widgets para jogo (Captura, Desempenho, Mixer, Notas do Jogo; veja "Widgets para jogo"). Clique direito: Personalizar estante, Abrir área de transferência
+(atalho global Ctrl+Alt+V), Tarefas do foco, Verificar atualizações / Instalar atualização (este só aparece quando há uma Release mais nova com `.zip` no GitHub), Abrir configurações. A ilha não é fechável: não há Quit no menu nem na bandeja, e tentativas de fechar a janela (Alt+F4, `WM_CLOSE` ou `Close()`) são ignoradas. Só o Instalar atualização, o reinício elevado e o desligamento/saída do Windows a encerram; o Gerenciador de Tarefas ainda pode finalizar o processo à força. Histórico do clipboard fica só na memória (itens de gerenciadores de senha são ignorados).
 Não implementado: conversão de arquivos. O clima existe no modo ocioso (veja "Modo ocioso").
 
 ## Widgets para jogo
-Quatro widgets da estante pensados para quem joga com a ilha em outra tela ou num canto. Adicione-os em Customize Shelf. Nenhum lê a memória nem injeta código em outro processo (nada que um anticheat deva marcar). Em `--demo` todos usam serviços falsos. A ilha só amostra dados enquanto o widget está visível (ou, no Desempenho, enquanto o alerta está ligado): em repouso não há timer ligado.
+Quatro widgets da estante pensados para quem joga com a ilha em outra tela ou num canto. Adicione-os em Personalizar estante. Nenhum lê a memória nem injeta código em outro processo (nada que um anticheat deva marcar). Em `--demo` todos usam serviços falsos. A ilha só amostra dados enquanto o widget está visível (ou, no Desempenho, enquanto o alerta está ligado): em repouso não há timer ligado.
 
 ### Captura (`capture`)
 - **Print** (Ctrl+Alt+P ou botão): PNG do monitor em primeiro plano em `%UserProfile%\Pictures\DynamicIsland\Capturas`. A miniatura do último print aparece no widget; clicar abre o arquivo, e há botão para copiar a imagem.
@@ -117,7 +117,7 @@ otes.json`.
 - Dados em `%LocalAppData%\DynamicIsland\gamenotes.json` (escrita atômica; arquivo corrompido vai para `.bad`). Limites: 200 notas por jogo, 500 caracteres por nota. Apagar é definitivo.
 
 ## Orçamento IA
-Widget da estante (adicione em Customize Shelf) que divide a porcentagem restante de cada IA pelos dias úteis até o reinício e mostra "Pode usar hoje" (sempre arredondado para baixo) e "Sobra no fim do dia". Botões **+1%** / **+5%** registram uso, ‹ › trocam de IA e **Abrir** abre a janela de edição (período, hora de reinício, dias sem uso, total, modo Consumido/Restante). Dados em `%LocalAppData%\DynamicIslandudgets.json`. Código: `Island.Core/Budgets` (cálculo e `BudgetBook`), `Island.Windows/Budgets` (JSON), `Island.App/Budgets` (janela) e `Views/Widgets/BudgetWidget`.
+Widget da estante (adicione em Personalizar estante) que divide a porcentagem restante de cada IA pelos dias úteis até o reinício e mostra "Pode usar hoje" (sempre arredondado para baixo) e "Sobra no fim do dia". Botões **+1%** / **+5%** registram uso, ‹ › trocam de IA e **Abrir** abre a janela de edição (período, hora de reinício, dias sem uso, total, modo Consumido/Restante). Dados em `%LocalAppData%\DynamicIslandudgets.json`. Código: `Island.Core/Budgets` (cálculo e `BudgetBook`), `Island.Windows/Budgets` (JSON), `Island.App/Budgets` (janela) e `Views/Widgets/BudgetWidget`.
 
 ## Pomodoro com ciclos
 No widget Pomodoro, ajuste a quantidade de pomodoros com **− / +** (1 a 24). **Play** com o foco intacto inicia o plano: foco → descanso → foco … → descanso. Pause mantém o plano e Reset o cancela. Os pomodoros e descansos são contados com o relógio do sistema, sem deriva.

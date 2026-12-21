@@ -77,6 +77,7 @@ public partial class ClipboardView : UserControl
     private bool _pressing;
     private bool _dragging;
     private bool _suppressClick;
+    private bool _copying;
     private System.Windows.Point _dragOrigin;
     private double _dragStartOffset;
 
@@ -168,13 +169,31 @@ public partial class ClipboardView : UserControl
         byte[]? bytes = item.ImageBytes;
         Guid id = item.Id;
 
-        Action copy = () =>
+        Action copy = async () =>
         {
-            if (_suppressClick) return;
+            if (_suppressClick || _copying) return;
 
             if (kind == ClipboardKind.Image)
             {
-                if (bytes is not null) shelf.ClipboardService.SetImage(ClipboardImageCodec.ToBmp(bytes));
+                if (bytes is null) return;
+                _copying = true;
+                bool wasEnabled = IsEnabled;
+                IsEnabled = false;
+                try
+                {
+                    // Decoding PNG and encoding BMP are CPU-heavy: run off the UI thread while the panel ignores input.
+                    byte[] bmp = await Task.Run(() => ClipboardImageCodec.ToBmp(bytes));
+                    shelf.ClipboardService.SetImage(bmp);
+                }
+                catch (Exception)
+                {
+                    // Preserve the previous behavior: a failed conversion/copy puts nothing on the clipboard.
+                }
+                finally
+                {
+                    _copying = false;
+                    IsEnabled = wasEnabled;
+                }
             }
             else
             {

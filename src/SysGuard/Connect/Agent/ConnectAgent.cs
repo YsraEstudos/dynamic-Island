@@ -144,7 +144,7 @@ internal sealed class ConnectAgent : IDisposable
             try
             {
                 _pauseMonitor = new GamePauseMonitor(new Win32ForegroundWindowSource(), DisplayLayout.Enumerate());
-                _pauseMonitor.Changed += _ => Changed?.Invoke();
+                _pauseMonitor.Changed += _ => RaiseChanged();
             }
             catch (Exception ex) when (ex is InvalidOperationException or PlatformNotSupportedException)
             {
@@ -230,14 +230,14 @@ internal sealed class ConnectAgent : IDisposable
 
         Interlocked.Exchange(ref _pairingUntilTicks, DateTimeOffset.UtcNow.Add(span).UtcTicks);
         ConnectLog.Info("Connect: janela de pareamento aberta por " + Math.Round(span.TotalSeconds) + " s.");
-        Changed?.Invoke();
+        RaiseChanged();
     }
 
     public void ClosePairingWindow()
     {
         Interlocked.Exchange(ref _pairingUntilTicks, 0);
         ConnectLog.Info("Connect: janela de pareamento fechada.");
-        Changed?.Invoke();
+        RaiseChanged();
     }
 
     public bool Start(out string? error)
@@ -272,7 +272,7 @@ internal sealed class ConnectAgent : IDisposable
 
         RefreshClipboardWatcher();
         RefreshDiscovery(out _);
-        Changed?.Invoke();
+        RaiseChanged();
         return true;
     }
 
@@ -401,7 +401,7 @@ internal sealed class ConnectAgent : IDisposable
         }
 
         ConnectLog.Info("Connect: agente parado.");
-        Changed?.Invoke();
+        RaiseChanged();
     }
 
     public IReadOnlyList<(string Name, string Fingerprint, string Address)> SessionSnapshot()
@@ -439,7 +439,7 @@ internal sealed class ConnectAgent : IDisposable
             catch (ObjectDisposedException) { /* sessão já terminou */ }
         }
         _clipImages.Revoke(peerId);
-        if (closing.Count > 0) Changed?.Invoke();
+        if (closing.Count > 0) RaiseChanged();
         return closing.Count;
     }
 
@@ -536,8 +536,8 @@ internal sealed class ConnectAgent : IDisposable
                 return;
             }
 
-            handler(new PairingAttempt(channel));
-            Changed?.Invoke();
+            SafeRaise(PairingRequested, new PairingAttempt(channel));
+            RaiseChanged();
             return;
         }
 
@@ -563,7 +563,7 @@ internal sealed class ConnectAgent : IDisposable
         }
 
         ConnectLog.Info("Connect: sessão com '" + channel.RemoteName + "' em " + channel.RemoteAddress + ".");
-        Changed?.Invoke();
+        RaiseChanged();
         var pulse = heartbeat is null ? Task.CompletedTask
             : SendHeartbeatsAsync(channel, heartbeat.HeartbeatInterval, lifetime);
         int lastInputEpoch = -1;
@@ -638,7 +638,7 @@ internal sealed class ConnectAgent : IDisposable
             }
             await pulse.ConfigureAwait(false);
             ConnectLog.Info("Connect: sessão encerrada com '" + channel.RemoteName + "'.");
-            Changed?.Invoke();
+            RaiseChanged();
         }
     }
 
@@ -1033,7 +1033,7 @@ internal sealed class ConnectAgent : IDisposable
 
                 try
                 {
-                    TransferCompleted?.Invoke(result);
+                    SafeRaise(TransferCompleted, result);
                 }
                 catch (Exception ex)
                 {
@@ -1057,6 +1057,28 @@ internal sealed class ConnectAgent : IDisposable
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or OperationCanceledException)
         {
             // O fechamento do canal já comunica a recusa.
+        }
+    }
+
+    private void RaiseChanged() => SafeRaise(Changed);
+
+    private static void SafeRaise(Action? handler)
+    {
+        if (handler is null) return;
+        foreach (Action subscriber in handler.GetInvocationList().Cast<Action>())
+        {
+            try { subscriber(); }
+            catch (Exception ex) { ConnectLog.Error("Connect event handler failed.", ex); }
+        }
+    }
+
+    private static void SafeRaise<T>(Action<T>? handler, T argument)
+    {
+        if (handler is null) return;
+        foreach (Action<T> subscriber in handler.GetInvocationList().Cast<Action<T>>())
+        {
+            try { subscriber(argument); }
+            catch (Exception ex) { ConnectLog.Error("Connect event handler failed.", ex); }
         }
     }
 

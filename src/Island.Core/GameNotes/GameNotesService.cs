@@ -1,4 +1,5 @@
 using Island.Core.Abstractions;
+using Island.Core.Application;
 
 namespace Island.Core.GameNotes;
 
@@ -106,7 +107,7 @@ public sealed class GameNotesService : IDisposable
         {
             _gate.Release();
         }
-        Changed?.Invoke();
+        SafeEvents.Raise(Changed, ex => System.Diagnostics.Trace.TraceWarning("Changed listener failed: {0}", ex));
     }
 
     /// <summary>Moves the widget to the next or previous game that has notes (wrapping).</summary>
@@ -119,14 +120,14 @@ public sealed class GameNotesService : IDisposable
             if (current is not null && !keys.Contains(current)) keys.Insert(0, current);
             _selection.Step(keys, delta);
         }
-        Changed?.Invoke();
+        SafeEvents.Raise(Changed, ex => System.Diagnostics.Trace.TraceWarning("Changed listener failed: {0}", ex));
     }
 
     /// <summary>Pins the game on screen, or unpins it when it is already pinned.</summary>
     public void TogglePinnedGame()
     {
         lock (_selection) _selection.TogglePinned(_selection.ResolvedKey);
-        Changed?.Invoke();
+        SafeEvents.Raise(Changed, ex => System.Diagnostics.Trace.TraceWarning("Changed listener failed: {0}", ex));
     }
 
     public Task<bool> AddNoteAsync(string key, string text, CancellationToken cancellationToken = default)
@@ -163,7 +164,7 @@ public sealed class GameNotesService : IDisposable
         bool keyChanged;
         lock (_selection) keyChanged = _selection.ObserveGame(game);
 
-        if (keyChanged) Changed?.Invoke();
+        if (keyChanged) SafeEvents.Raise(Changed, ex => System.Diagnostics.Trace.TraceWarning("Changed listener failed: {0}", ex));
         // Keeps the display name and executable path of a game that has notes up to date. Writes only when they differ.
         _ = MutateAsync(book => book.WithGameInfo(game), CancellationToken.None);
     }
@@ -207,7 +208,7 @@ public sealed class GameNotesService : IDisposable
             _gate.Release();
         }
 
-        if (notify) Changed?.Invoke();
+        if (notify) SafeEvents.Raise(Changed, ex => System.Diagnostics.Trace.TraceWarning("Changed listener failed: {0}", ex));
         return published;
     }
 

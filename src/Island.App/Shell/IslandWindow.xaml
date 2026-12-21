@@ -13,7 +13,8 @@
         ResizeMode="NoResize"
         ShowActivated="False"
         Focusable="False"
-        WindowStartupLocation="Manual">
+        WindowStartupLocation="Manual"
+        UseLayoutRounding="True">
     <!-- Root has no background: transparent pixels never catch the pointer. -->
     <Grid x:Name="RootGrid">
         <!-- The one shape that morphs between modes; it is anchored top-centre and grows downward. -->

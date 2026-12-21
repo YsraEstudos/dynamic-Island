@@ -13,7 +13,7 @@
     <!-- Neutrals. -->
     <SolidColorBrush x:Key="TextPrimaryBrush" Color="#FFFFFF" />
     <SolidColorBrush x:Key="TextSecondaryBrush" Color="#A1A1A6" />
-    <SolidColorBrush x:Key="TextTertiaryBrush" Color="#6E6E73" />
+    <SolidColorBrush x:Key="TextTertiaryBrush" Color="#8E8E93" />
     <SolidColorBrush x:Key="ProgressTrackBrush" Color="#3A3A3C" />
     <SolidColorBrush x:Key="ArtPlaceholderBrush" Color="#1C1C1E" />
 

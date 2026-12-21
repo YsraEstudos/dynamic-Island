@@ -20,6 +20,7 @@ namespace Island.App.Shell;
 public partial class QuickNotesWindow : Window
 {
     private const double ShadowMargin = 16;
+    private static readonly TimeSpan CloseFlushDeadline = TimeSpan.FromSeconds(5);
     private static readonly Color WidgetColor = Color.FromRgb(0x16, 0x16, 0x16);
     private static readonly Color CardColor = Color.FromRgb(0x10, 0x13, 0x18);
 
@@ -45,7 +46,7 @@ public partial class QuickNotesWindow : Window
 
     public void FocusTitle()
     {
-        Activate();
+        WindowActivation.BringToFront(this);
         UpdateLayout();
         TitleBox.Focus();
         Keyboard.Focus(TitleBox);
@@ -58,15 +59,14 @@ public partial class QuickNotesWindow : Window
         if (IsVisible)
         {
             if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
-            Activate();
-            Focus();
+            WindowActivation.BringToFront(this);
             return;
         }
 
         _closeSource = closeTo ?? source;
         Rect? from = source?.Invoke();
 
-        Rect area = WindowPlacement.WorkArea;
+        Rect area = WindowPlacement.WorkAreaFor(this);
         double width = Math.Min(Width, area.Width);
         double height = Math.Min(Height, area.Height);
         Width = width;
@@ -77,7 +77,7 @@ public partial class QuickNotesWindow : Window
         Show();
         var card = new Rect(Left + ShadowMargin, Top + ShadowMargin, width - ShadowMargin * 2, height - ShadowMargin * 2);
         _morph.Open(card, from, _reduceAnimations());
-        Activate();
+        WindowActivation.BringToFront(this);
     }
 
     public async Task ShowNoteAsync(Guid id, Func<Rect?>? source)
@@ -292,12 +292,25 @@ public partial class QuickNotesWindow : Window
 
         _closeAttemptInProgress = true;
         Surface.IsEnabled = false;
+        bool closed = false;
         try
         {
-            await _viewModel.FlushPendingSaveAsync();
+            // The window-level flush drains commands already in flight and waits for BeginNew, with a deadline so a stuck
+            // command or store cannot keep the window disabled forever.
+            Task flush = FlushPendingSaveAsync();
+            if (await Task.WhenAny(flush, Task.Delay(CloseFlushDeadline)) != flush)
+            {
+                Serilog.Log.Warning("Quick notes close flush timed out after {Seconds:0.#}s; keeping the window open",
+                    CloseFlushDeadline.TotalSeconds);
+                _ = flush.ContinueWith(t => Serilog.Log.Error(t.Exception, "Quick notes flush failed after close timeout"),
+                    CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+                return;
+            }
+
+            await flush;
             if (_viewModel.SaveState == QuickNotesSaveState.Error)
             {
-                Surface.IsEnabled = true;
                 return;
             }
 
@@ -307,10 +320,16 @@ public partial class QuickNotesWindow : Window
             await _morph.CloseAsync(card, SafeSource(), _reduceAnimations());
             _allowClose = true;
             Close();
+            closed = true;
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Error(ex, "Closing the quick notes window failed; keeping the window open");
         }
         finally
         {
             _closeAttemptInProgress = false;
+            if (!closed) Surface.IsEnabled = true;
         }
     }
 

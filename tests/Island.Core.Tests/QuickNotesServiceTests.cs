@@ -157,6 +157,22 @@ public sealed class QuickNotesServiceTests
     }
 
     [Fact]
+    public async Task Throwing_changed_subscriber_does_not_fail_a_successful_save()
+    {
+        var (service, store) = await CreateServiceAsyncWithStore();
+        int otherSubscribers = 0;
+        service.Changed += () => throw new InvalidOperationException("broken widget");
+        service.Changed += () => otherSubscribers++;
+
+        QuickNote? saved = await service.SaveDraftAsync(null, DraftWithContent);
+
+        Assert.NotNull(saved);
+        Assert.Equal(1, otherSubscribers);
+        Assert.Equal(saved!.Id, Assert.Single(store.Notes).Id);
+        Assert.Equal(saved.Id, Assert.Single(service.GetNotes()).Id);
+    }
+
+    [Fact]
     public async Task Failed_store_write_does_not_publish_the_mutation()
     {
         var (service, store) = await CreateServiceAsyncWithStore();

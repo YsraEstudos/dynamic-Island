@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text.Json;
 using Island.Core.Models;
 
@@ -67,14 +68,19 @@ internal static class UpdateRules
         {
             if (asset.ValueKind != JsonValueKind.Object || ReadString(asset, "browser_download_url") != download.OriginalString) continue;
             string? raw = ReadString(asset, "digest");
-            if (raw is null) break; // Older releases have no GitHub digest.
-            if (!raw.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) || raw.Length != 71 ||
+            // Fail closed: an update without a GitHub SHA-256 digest is not offered for install.
+            if (raw is null || !raw.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) || raw.Length != 71 ||
                 !raw[7..].All(Uri.IsHexDigit)) return null;
             digest = raw[7..];
             break;
         }
+        if (digest is null) return null;
         return new UpdateInfo(version, tag!.Trim(), download, digest);
     }
+
+    /// <summary>True for a 64-character hexadecimal SHA-256 digest.</summary>
+    public static bool IsValidSha256(string? value) =>
+        value is { Length: 64 } && value.All(Uri.IsHexDigit);
 
     /// <summary>The first asset whose name ends in .zip. Null when there is none, or when its address is not trusted.</summary>
     public static Uri? FindPackageAsset(JsonElement release)
@@ -106,6 +112,134 @@ internal static class UpdateRules
 
     /// <summary>A PowerShell single-quoted literal: the only character needing an escape is the quote itself, doubled.</summary>
     public static string Quote(string value) => "'" + value.Replace("'", "''") + "'";
+
+    /// <summary>Maximum number of entries accepted in an update package (zip-bomb guard).</summary>
+    internal const int MaxZipEntries = 4096;
+
+    /// <summary>Maximum total uncompressed bytes accepted when extracting an update package (zip-bomb guard).</summary>
+    internal const long MaxExtractedBytes = 1L * 1024 * 1024 * 1024;
+
+    /// <summary>
+    /// Unpacks an update package into <paramref name="folder"/> with bounds: at most <paramref name="maxEntries"/>
+    /// entries and <paramref name="maxUncompressedBytes"/> total uncompressed bytes. Entries with absolute paths,
+    /// drive/stream separators, ".." segments or any path crossing an existing reparse point (junction/symlink) are
+    /// rejected before anything is written; the uncompressed byte count is enforced while copying, not just from the
+    /// archive's declared sizes.
+    /// </summary>
+    public static void ExtractPackage(string package, string folder, int maxEntries = MaxZipEntries,
+        long maxUncompressedBytes = MaxExtractedBytes)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxEntries, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxUncompressedBytes, 1L);
+
+        string root = Path.GetFullPath(folder);
+        if (IsReparsePoint(root)) throw new InvalidDataException("The update folder is a reparse point.");
+        Directory.CreateDirectory(root);
+
+        using ZipArchive archive = ZipFile.OpenRead(package);
+        IReadOnlyList<ZipArchiveEntry> entries = archive.Entries;
+        if (entries.Count > maxEntries)
+            throw new InvalidDataException($"The update package has more than {maxEntries} entries.");
+
+        // Validate every entry before writing the first file, so a malicious entry cannot leave a partial install.
+        long declaredBytes = 0;
+        foreach (ZipArchiveEntry entry in entries)
+        {
+            if (!TryGetSafeTarget(root, entry.FullName, out string target))
+                throw new InvalidDataException($"The update package contains an unsafe path: '{entry.FullName}'.");
+            if (TraversesReparsePoint(root, target))
+                throw new InvalidDataException($"The update package path crosses a reparse point: '{entry.FullName}'.");
+            if (entry.Length < 0 || entry.Length > maxUncompressedBytes - declaredBytes)
+                throw new InvalidDataException($"The update package expands past {maxUncompressedBytes} bytes.");
+            declaredBytes += entry.Length;
+        }
+
+        long totalBytes = 0;
+        byte[] buffer = new byte[81920];
+        foreach (ZipArchiveEntry entry in entries)
+        {
+            TryGetSafeTarget(root, entry.FullName, out string target);
+            if (entry.FullName.EndsWith('/') || entry.FullName.EndsWith('\\'))
+            {
+                Directory.CreateDirectory(target);
+                continue;
+            }
+
+            string? parent = Path.GetDirectoryName(target);
+            if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+
+            using Stream input = entry.Open();
+            using var output = new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None);
+            int read;
+            while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                totalBytes += read;
+                if (totalBytes > maxUncompressedBytes)
+                    throw new InvalidDataException($"The update package expands past {maxUncompressedBytes} bytes.");
+                output.Write(buffer, 0, read);
+            }
+        }
+    }
+
+    /// <summary>Maps an entry name to a path strictly inside <paramref name="root"/>, rejecting traversal and absolute names.</summary>
+    internal static bool TryGetSafeTarget(string root, string entryName, out string target)
+    {
+        target = string.Empty;
+        if (string.IsNullOrEmpty(entryName) || entryName.Contains('\0')) return false;
+
+        string normalized = entryName.Replace('\\', '/');
+        if (normalized.StartsWith('/') || Path.IsPathRooted(entryName) || normalized.Contains(':')) return false;
+
+        string[] segments = normalized.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length == 0) return false;
+        foreach (string segment in segments)
+        {
+            if (segment is "." or "..") return false;
+        }
+
+        string fullRoot = Path.GetFullPath(root);
+        string full = fullRoot;
+        foreach (string segment in segments) full = Path.Combine(full, segment);
+        full = Path.GetFullPath(full);
+
+        string prefix = Path.TrimEndingDirectorySeparator(fullRoot) + Path.DirectorySeparatorChar;
+        if (!full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
+        target = full;
+        return true;
+    }
+
+    private static bool TraversesReparsePoint(string root, string target)
+    {
+        string fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        string relative = Path.GetRelativePath(fullRoot, Path.GetFullPath(target));
+        if (relative is "." or "") return IsReparsePoint(fullRoot);
+        if (relative.StartsWith("..", StringComparison.Ordinal)) return true;
+        if (IsReparsePoint(fullRoot)) return true;
+
+        string current = fullRoot;
+        foreach (string segment in relative.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, segment);
+            if (IsReparsePoint(current)) return true;
+        }
+        return false;
+    }
+
+    private static bool IsReparsePoint(string path)
+    {
+        try
+        {
+            return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return false;   // The path does not exist yet: nothing to traverse.
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return true;    // Cannot prove it is safe.
+        }
+    }
 
     /// <summary>Seconds the script waits for the new version to confirm its startup before restoring the previous one.</summary>
     public const int ConfirmTimeoutSeconds = 120;

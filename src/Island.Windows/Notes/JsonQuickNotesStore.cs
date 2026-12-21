@@ -1,4 +1,4 @@
-using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using Island.Windows.Storage;
 using Island.Core.Notes;
@@ -40,28 +40,33 @@ public sealed class JsonQuickNotesStore : IQuickNotesStore
 
             try
             {
-                await using var stream = new FileStream(
+                // Read once, letting StreamReader strip a UTF-8/UTF-16 BOM before JSON parsing, then deserialize
+                // the file a single time (NotesFile carries the schema version; no second parse just to read it).
+                string json;
+                await using (var stream = new FileStream(
                     _path,
                     FileMode.Open,
                     FileAccess.Read,
                     FileShare.Read,
                     bufferSize: 4096,
-                    FileOptions.Asynchronous | FileOptions.SequentialScan);
+                    FileOptions.Asynchronous | FileOptions.SequentialScan))
+                using (var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true))
+                {
+                    json = await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+                }
 
-                using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken)
-                    .ConfigureAwait(false);
-                var schemaVersion = ReadSchemaVersion(document.RootElement);
+                var file = JsonSerializer.Deserialize<NotesEnvelope>(json, JsonOptions);
+                if (file?.SchemaVersion is not int schemaVersion)
+                    throw new JsonException("The notes schema version is missing or invalid.");
                 if (schemaVersion > CurrentSchemaVersion || schemaVersion < CurrentSchemaVersion)
                     throw new UnsupportedNotesSchemaException(schemaVersion);
-
-                stream.Position = 0;
-                var notesFile = await JsonSerializer.DeserializeAsync<NotesFile>(stream, JsonOptions, cancellationToken)
-                    .ConfigureAwait(false);
-                if (notesFile?.Notes is null)
+                if (file.Notes.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
                     throw new JsonException("The notes collection is missing.");
 
-                ValidateNotes(notesFile.Notes);
-                return Array.AsReadOnly(notesFile.Notes.ToArray());
+                var notes = file.Notes.Deserialize<List<QuickNote>>(JsonOptions)
+                    ?? throw new JsonException("The notes collection is missing.");
+                ValidateNotes(notes);
+                return Array.AsReadOnly(notes.ToArray());
             }
             catch (UnsupportedNotesSchemaException)
             {
@@ -104,27 +109,12 @@ public sealed class JsonQuickNotesStore : IQuickNotesStore
 
     private string Quarantine()
     {
-        var defaultRecoveryPath = _path + ".bad";
-        var recoveryPath = File.Exists(defaultRecoveryPath)
-            ? _path + ".bad-" + DateTimeOffset.UtcNow.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture)
-                + "-" + Guid.NewGuid().ToString("N")
-            : defaultRecoveryPath;
-
-        File.Move(_path, recoveryPath);
-        return recoveryPath;
-    }
-
-    private static int ReadSchemaVersion(JsonElement root)
-    {
-        if (root.ValueKind != JsonValueKind.Object
-            || !root.TryGetProperty("schemaVersion", out var version)
-            || version.ValueKind != JsonValueKind.Number
-            || !version.TryGetInt32(out var schemaVersion))
+        try { return AtomicJsonFile.Quarantine(_path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            throw new JsonException("The notes schema version is missing or invalid.");
+            // Could not move the invalid file aside; still return the empty collection instead of throwing.
+            return _path;
         }
-
-        return schemaVersion;
     }
 
     private static void ValidateNotes(IEnumerable<QuickNote?> notes)
@@ -150,6 +140,14 @@ public sealed class JsonQuickNotesStore : IQuickNotesStore
     }
 
 
+
+    /// <summary>Read shape: the schema version is checked before the notes payload is materialized, so an
+    /// unsupported schema with a different notes layout is rejected untouched instead of being quarantined.</summary>
+    private sealed class NotesEnvelope
+    {
+        public int? SchemaVersion { get; set; }
+        public JsonElement Notes { get; set; }
+    }
 
     private sealed class NotesFile
     {

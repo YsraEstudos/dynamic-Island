@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using Island.App.Localization;
 using Island.App.ViewModels;
 
 namespace Island.App.Shell;
@@ -71,7 +72,7 @@ public partial class IslandContextMenu : System.Windows.Controls.ContextMenu
     /// <summary>"Install update" is always shown: when a newer release is already known the label names it; otherwise clicking it checks on the spot and installs whatever is newer (see the window's install handler), so the item never dead-ends. "Check for updates" stays as the check-only option. <paramref name="version"/> e.g. "v0.2.0".</summary>
     public void SetUpdateAvailable(string? version)
     {
-        UpdateItem.Header = version is null ? "Install update" : $"Install update ({version})";
+        UpdateItem.Header = AppStrings.FormatInstallUpdate(version);
         UpdateItem.Visibility = System.Windows.Visibility.Visible;
         CheckUpdateItem.Visibility = System.Windows.Visibility.Visible;
     }

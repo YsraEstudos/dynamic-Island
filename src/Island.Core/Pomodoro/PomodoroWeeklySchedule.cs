@@ -1,4 +1,5 @@
 using Island.Core.Abstractions;
+using Island.Core.Application;
 
 namespace Island.Core.Pomodoro;
 
@@ -44,7 +45,7 @@ public sealed class PomodoroWeeklySchedule : IDisposable
     private readonly PomodoroTimer _timer;
     private readonly AngryPomodoro _angry;
     private readonly IIslandScheduler _scheduler;
-    private readonly Func<DateTime> _clock;
+    private readonly TimeProvider _timeProvider;
     private readonly IPomodoroWeeklyScheduleStore? _store;
     private readonly object _gate = new();
     private readonly List<PomodoroWeeklyBlock> _blocks = [];
@@ -62,11 +63,18 @@ public sealed class PomodoroWeeklySchedule : IDisposable
 
     public PomodoroWeeklySchedule(PomodoroTimer timer, AngryPomodoro angry, IIslandScheduler scheduler,
         Func<DateTime>? clock = null, IPomodoroWeeklyScheduleStore? store = null, bool reconcileOnCreate = true)
+        : this(timer, angry, scheduler, clock is null ? TimeProvider.System : DelegateTimeProvider.FromLocalClock(clock),
+            store, reconcileOnCreate)
+    {
+    }
+
+    public PomodoroWeeklySchedule(PomodoroTimer timer, AngryPomodoro angry, IIslandScheduler scheduler,
+        TimeProvider timeProvider, IPomodoroWeeklyScheduleStore? store = null, bool reconcileOnCreate = true)
     {
         _timer = timer ?? throw new ArgumentNullException(nameof(timer));
         _angry = angry ?? throw new ArgumentNullException(nameof(angry));
         _scheduler = scheduler ?? throw new ArgumentNullException(nameof(scheduler));
-        _clock = clock ?? (() => DateTime.Now);
+        _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _store = store;
 
         PomodoroWeeklyScheduleState saved = _store?.Load()
@@ -81,6 +89,9 @@ public sealed class PomodoroWeeklySchedule : IDisposable
 
     public event Action? Changed;
     public event Action? ResumeConfirmationRequested;
+
+    /// <summary>Raised when a subscriber throws; the throw is contained so transitions still run. Reported to Trace when null.</summary>
+    public event Action<Exception>? ListenerFailed;
 
     public IReadOnlyList<PomodoroWeeklyBlock> Blocks
     {
@@ -140,7 +151,7 @@ public sealed class PomodoroWeeklySchedule : IDisposable
         }
 
         Reconcile();
-        Changed?.Invoke();
+        SafeEvents.Raise(Changed, ReportListenerFailure);
         return true;
     }
 
@@ -181,7 +192,7 @@ public sealed class PomodoroWeeklySchedule : IDisposable
         }
 
         Reconcile();
-        Changed?.Invoke();
+        SafeEvents.Raise(Changed, ReportListenerFailure);
         return true;
     }
 
@@ -196,7 +207,7 @@ public sealed class PomodoroWeeklySchedule : IDisposable
             SaveLocked();
         }
         Reconcile();
-        Changed?.Invoke();
+        SafeEvents.Raise(Changed, ReportListenerFailure);
         return true;
     }
 
@@ -212,7 +223,7 @@ public sealed class PomodoroWeeklySchedule : IDisposable
             SaveLocked();
         }
         Reconcile();
-        Changed?.Invoke();
+        SafeEvents.Raise(Changed, ReportListenerFailure);
     }
 
     /// <summary>Skips tomorrow only. At the start of the following day the user is asked whether to resume.</summary>
@@ -221,12 +232,12 @@ public sealed class PomodoroWeeklySchedule : IDisposable
         lock (_gate)
         {
             if (_disposed || !_enabled) return;
-            _skippedDate = DateOnly.FromDateTime(_clock()).AddDays(1);
+            _skippedDate = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime).AddDays(1);
             _resumePromptPending = false;
             SaveLocked();
         }
         Reconcile();
-        Changed?.Invoke();
+        SafeEvents.Raise(Changed, ReportListenerFailure);
     }
 
     /// <summary>Answers the one-time resume question. No keeps the whole routine disabled.</summary>
@@ -241,7 +252,7 @@ public sealed class PomodoroWeeklySchedule : IDisposable
             SaveLocked();
         }
         Reconcile();
-        Changed?.Invoke();
+        SafeEvents.Raise(Changed, ReportListenerFailure);
     }
 
     public void Dispose()
@@ -256,6 +267,17 @@ public sealed class PomodoroWeeklySchedule : IDisposable
         _timer.Transitioned -= OnTimerTransitioned;
     }
 
+    private void ReportListenerFailure(Exception ex)
+    {
+        Action<Exception>? sink = ListenerFailed;
+        if (sink is null) { System.Diagnostics.Trace.TraceWarning("PomodoroWeeklySchedule listener failed: {0}", ex); return; }
+        foreach (Action<Exception> subscriber in sink.GetInvocationList().Cast<Action<Exception>>())
+        {
+            try { subscriber(ex); }
+            catch (Exception) { /* A failing error sink must not break the schedule either. */ }
+        }
+    }
+
     private void Reconcile()
     {
         PomodoroWeeklyBlock? start = null;
@@ -266,7 +288,7 @@ public sealed class PomodoroWeeklySchedule : IDisposable
         lock (_gate)
         {
             if (_disposed) return;
-            DateTime now = _clock();
+            DateTime now = _timeProvider.GetLocalNow().DateTime;
             DateOnly today = DateOnly.FromDateTime(now);
             if (_enabled && _skippedDate is { } skipped && today > skipped && !_resumePromptPending)
             {
@@ -302,8 +324,8 @@ public sealed class PomodoroWeeklySchedule : IDisposable
 
         if (stop) StopManagedSession();
         if (start is not null) StartManagedSession(start);
-        if (prompt) ResumeConfirmationRequested?.Invoke();
-        if (changed || prompt) Changed?.Invoke();
+        if (prompt) SafeEvents.Raise(ResumeConfirmationRequested, ReportListenerFailure);
+        if (changed || prompt) SafeEvents.Raise(Changed, ReportListenerFailure);
     }
 
     private PomodoroWeeklyBlock? FindActiveLocked(DateOnly day, TimeOnly time) =>
@@ -317,7 +339,7 @@ public sealed class PomodoroWeeklySchedule : IDisposable
         {
             if (_disposed) return;
             active = _active;
-            DateTime now = _clock();
+            DateTime now = _timeProvider.GetLocalNow().DateTime;
             if (!_enabled || _resumePromptPending || _skippedDate == DateOnly.FromDateTime(now)
                 || active is null || active.Day != now.DayOfWeek
                 || TimeOnly.FromDateTime(now) < active.Start || TimeOnly.FromDateTime(now) >= active.End) return;
@@ -368,8 +390,8 @@ public sealed class PomodoroWeeklySchedule : IDisposable
         lock (_gate)
         {
             if (_disposed || _active?.Id != block.Id || !_enabled || _resumePromptPending
-                || _skippedDate == DateOnly.FromDateTime(_clock())) return;
-            DateTime now = _clock();
+                || _skippedDate == DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime)) return;
+            DateTime now = _timeProvider.GetLocalNow().DateTime;
             TimeOnly time = TimeOnly.FromDateTime(now);
             if (block.Day != now.DayOfWeek || time < block.Start || time >= block.End) return;
 

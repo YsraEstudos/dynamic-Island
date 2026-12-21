@@ -91,7 +91,7 @@ public partial class ShelfView : System.Windows.Controls.UserControl, IFrameClie
     /// <summary>Raised when a drag starts (true) or ends (false). The island holds itself open meanwhile.</summary>
     public event Action<bool>? DragActiveChanged;
 
-    private bool Reduce => _vm?.Settings.ReduceAnimations ?? false;
+    private bool Reduce => MotionPreferences.EffectiveReduceMotion(_vm?.Settings.ReduceAnimations ?? false);
 
     /// <summary>Index of the row on screen.</summary>
     public int Page => _page;

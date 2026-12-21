@@ -301,7 +301,7 @@ Ordem sugerida, cada item independente e atrás de fixtures:
 - **App/Pomodoro:** update com Angry ativo, handoff elevado (UAC cancelado), logoff, pausa lock/suspensão, rotina semanal inicia/encerra, prompt de retomada, Angry manual×agendado, frase de desbloqueio.
 - **Notas/Clipboard:** criar/editar/flush/fechar nota, falha de save, retry, burst de clipboard, imagem/texto, gerenciador de senha ignorado, hotkeys.
 - **SysGuard/Connect (quando aplicável):** VM limpa instalar/reparar/reparar versão nova/falha em cada etapa/desinstalar forçado/reboot pendente; Connect loopback+real entre dois PCs: clipboard texto/imagem, arquivo, input, revogação em voo, queda de rede.
-- **Release:** `dotnet test` + smoke + zip; `gh release list`; instalar versão anterior → `Install update` → confirmar nova versão.
+- **Release:** `dotnet test` + smoke + zip; `gh release list`; instalar versão anterior → `Instalar atualização` → confirmar nova versão.
 
 ---
 

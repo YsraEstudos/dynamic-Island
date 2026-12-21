@@ -530,8 +530,7 @@ public partial class PomodoroWidget : UserControl
         menu.IsOpen = true;
     }
 
-    private static Island.Windows.Pomodoro.PomodoroFreeFocusStore FreeFocusStore() => new(System.IO.Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DynamicIsland", "pomodoro-free-focus.json"));
+    private static Island.Windows.Pomodoro.PomodoroFreeFocusStore FreeFocusStore() => new(Island.Windows.Shell.AppPaths.DataFile("pomodoro-free-focus.json"));
 
     private void FinishFreeFocus()
     {

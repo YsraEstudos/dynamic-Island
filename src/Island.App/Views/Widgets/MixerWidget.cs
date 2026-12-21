@@ -24,6 +24,7 @@ public partial class MixerWidget : UserControl, IFrameClient
     private readonly IAudioMixerService _mixer;
     private readonly ShelfContext _context;
     private readonly UiSignal _signal;
+    private readonly UiSignal _peakSignal;
     private readonly Dictionary<string, MixerRow> _rows = new(StringComparer.Ordinal);
     private readonly SpringValue _scroll = new(SpringValue.OmegaForSettleTime(ScrollSettleSeconds, 1.0), 1.0, 0.0);
     private readonly Geometry _speaker;
@@ -40,6 +41,7 @@ public partial class MixerWidget : UserControl, IFrameClient
         _context = context;
         _mixer = context.Mixer ?? throw new InvalidOperationException("Audio mixer is not available.");
         _signal = new UiSignal(Dispatcher, Refresh);
+        _peakSignal = new UiSignal(Dispatcher, RefreshPeaks);
         _speaker = (Geometry)FindResource("WidgetIcon.Speaker");
         _speakerMuted = (Geometry)FindResource("WidgetIcon.SpeakerMuted");
 
@@ -69,6 +71,7 @@ public partial class MixerWidget : UserControl, IFrameClient
 
         _subscribed = true;
         _mixer.Changed += OnMixerChanged;
+        _mixer.PeaksChanged += OnMixerPeaksChanged;
         _mixer.Start();
         Refresh();
         SyncMetering();
@@ -80,10 +83,13 @@ public partial class MixerWidget : UserControl, IFrameClient
 
         _subscribed = false;
         _mixer.Changed -= OnMixerChanged;
+        _mixer.PeaksChanged -= OnMixerPeaksChanged;
         ReleaseMetering();
     }
 
     private void OnMixerChanged(object? sender, EventArgs e) => _signal.Signal();
+
+    private void OnMixerPeaksChanged(object? sender, EventArgs e) => _peakSignal.Signal();
 
     /// <summary>Peaks are read only while the card is on screen; the scope is released as soon as it is not.</summary>
     private void SyncMetering()
@@ -111,6 +117,18 @@ public partial class MixerWidget : UserControl, IFrameClient
         if (offsetChanged) MoveToOffset(animated: false);
         UpdateFooter();
         UpdateDiscord();
+    }
+
+    /// <summary>
+    /// Meter tick path: only moves the peak bars of the rows already on screen. No ordering, no row sync, no text
+    /// formatting or allocation.
+    /// </summary>
+    private void RefreshPeaks()
+    {
+        foreach (AppAudioSession session in _mixer.Sessions)
+        {
+            if (_rows.TryGetValue(session.Id, out MixerRow? row)) row.UpdatePeak(session.Peak);
+        }
     }
 
     /// <summary>Makes the rows match the ordered sessions: creates new rows, removes gone ones, and reorders the panel when needed.</summary>

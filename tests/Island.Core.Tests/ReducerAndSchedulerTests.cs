@@ -1,3 +1,4 @@
+using System.Reflection;
 using Island.Core.Application;
 using Island.Core.Configuration;
 using Island.Core.Fakes;
@@ -173,7 +174,11 @@ public class SystemIslandSchedulerTests
         });
 
         Assert.True(fired.Wait(TimeSpan.FromSeconds(5)));
-        Thread.Sleep(100);
+        handle.Dispose();
+        // The one-shot clears its callback and timer before invoking it; after it runs there is nothing left
+        // that could fire again, so asserting the cleared state is deterministic (no real-time sleep).
+        Assert.Null(GetPrivateField(handle, "_callback"));
+        Assert.Null(GetPrivateField(handle, "_timer"));
         Assert.Equal(1, Volatile.Read(ref count));
     }
 
@@ -182,11 +187,27 @@ public class SystemIslandSchedulerTests
     {
         var scheduler = new SystemIslandScheduler();
         var count = 0;
+        using var fired = new ManualResetEventSlim(false);
 
-        var handle = scheduler.Schedule(TimeSpan.FromMilliseconds(100), () => Interlocked.Increment(ref count));
+        var handle = scheduler.Schedule(TimeSpan.FromSeconds(10), () =>
+        {
+            Interlocked.Increment(ref count);
+            fired.Set();
+        });
         handle.Dispose();
 
-        Thread.Sleep(300);
+        // Dispose drops the callback and disposes the timer under the scheduler's lock, so no work remains
+        // pending and no real-time sleep is needed to prove the callback cannot run.
+        Assert.Null(GetPrivateField(handle, "_timer"));
+        Assert.Null(GetPrivateField(handle, "_callback"));
+        Assert.False(fired.IsSet);
         Assert.Equal(0, Volatile.Read(ref count));
+    }
+
+    private static object? GetPrivateField(object instance, string name)
+    {
+        FieldInfo field = instance.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException($"Expected private field '{name}' on {instance.GetType().Name}.");
+        return field.GetValue(instance);
     }
 }

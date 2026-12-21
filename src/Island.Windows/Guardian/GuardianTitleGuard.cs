@@ -20,21 +20,35 @@ public sealed class GuardianTitleGuard : IDisposable
 {
     private readonly ILogger? _log;
     private readonly MessageWindowThread _thread;
+    private readonly Func<uint, IntPtr> _attachHook;
+    private readonly Action<IntPtr> _detachHook;
     // Rooted here for the lifetime of the instance; the OS keeps only a raw function pointer.
     private readonly NativeMethods.WinEventDelegate _winEventProc;
     private readonly object _gate = new();
     private IntPtr _foregroundHook;
     private IntPtr _nameChangeHook;
     private volatile SiteGuardMode _mode;
+    private volatile bool _hooksReady;
     private bool _started;
     private bool _disposed;
 
-    public GuardianTitleGuard(ILogger? log = null)
+    public GuardianTitleGuard(ILogger? log = null) : this(log, attachHook: null, detachHook: null, threadFactory: null)
+    {
+    }
+
+    internal GuardianTitleGuard(ILogger? log, Func<uint, IntPtr>? attachHook, Action<IntPtr>? detachHook,
+        Func<MessageWindowThread>? threadFactory = null)
     {
         _log = log;
-        _thread = new MessageWindowThread("GuardianTitles", onMessage: null, log);
         _winEventProc = OnWinEvent;
+        _attachHook = attachHook ?? (eventType => NativeMethods.SetWinEventHook(
+            eventType, eventType, IntPtr.Zero, _winEventProc, 0, 0, NativeMethods.WINEVENT_OUTOFCONTEXT));
+        _detachHook = detachHook ?? (hook => NativeMethods.UnhookWinEvent(hook));
+        _thread = threadFactory?.Invoke() ?? new MessageWindowThread("GuardianTitles", onMessage: null, log);
     }
+
+    /// <summary>True when both the foreground and the name-change hooks are installed.</summary>
+    internal bool HooksReady => _hooksReady;
 
     /// <summary>
     /// Sets what is blocked. <see cref="SiteGuardMode.Off"/> removes the hooks; any other mode installs them and checks
@@ -57,21 +71,35 @@ public sealed class GuardianTitleGuard : IDisposable
 
         bool install;
         bool remove;
+        bool retry;
         lock (_gate)
         {
-            if (_disposed || _mode == mode) return;
-            bool wasOff = _mode == SiteGuardMode.Off;
-            _mode = mode;
-            install = wasOff && mode != SiteGuardMode.Off;
-            remove = !wasOff && mode == SiteGuardMode.Off;
+            if (_disposed) return;
+            if (_mode == mode)
+            {
+                install = false;
+                remove = false;
+                retry = mode != SiteGuardMode.Off && !_hooksReady;
+            }
+            else
+            {
+                bool wasOff = _mode == SiteGuardMode.Off;
+                _mode = mode;
+                install = wasOff && mode != SiteGuardMode.Off;
+                remove = !wasOff && mode == SiteGuardMode.Off;
+                retry = !wasOff && mode != SiteGuardMode.Off && !_hooksReady;
+            }
         }
 
-        if (install)
+        if (install || retry)
         {
             if (!_thread.Invoke(InstallHooks))
-                _log?.LogWarning("Guardian could not install its browser title hooks; blocked sites may stay open.");
-            // The user may be on a blocked page at the exact moment the island dies.
-            EvaluateForeground();
+                _log?.LogWarning("Guardian could not install all its browser title hooks; blocked sites may stay open.");
+            if (install)
+            {
+                // The user may be on a blocked page at the exact moment the island dies.
+                EvaluateForeground();
+            }
         }
         else if (remove)
         {
@@ -83,6 +111,12 @@ public sealed class GuardianTitleGuard : IDisposable
     public void EvaluateForeground()
     {
         if (_mode == SiteGuardMode.Off) return;
+        if (!_hooksReady && _started && !_disposed)
+        {
+            // A previous hook install failed partially (for example only the name-change hook failed). Retry the
+            // missing hook on the poll so tab switches are not left unguarded forever.
+            _thread.Invoke(InstallHooks);
+        }
         try
         {
             Evaluate(NativeMethods.GetForegroundWindow());
@@ -95,24 +129,48 @@ public sealed class GuardianTitleGuard : IDisposable
 
     private bool InstallHooks()
     {
-        if (_foregroundHook != IntPtr.Zero || _nameChangeHook != IntPtr.Zero) return true;
-        _foregroundHook = NativeMethods.SetWinEventHook(
-            NativeMethods.EVENT_SYSTEM_FOREGROUND, NativeMethods.EVENT_SYSTEM_FOREGROUND,
-            IntPtr.Zero, _winEventProc, 0, 0, NativeMethods.WINEVENT_OUTOFCONTEXT);
+        if (_disposed) return false;
+        if (_foregroundHook == IntPtr.Zero)
+        {
+            _foregroundHook = TryAttach(NativeMethods.EVENT_SYSTEM_FOREGROUND);
+            if (_foregroundHook == IntPtr.Zero)
+                _log?.LogWarning("Guardian could not install the foreground browser title hook.");
+        }
         // Tab switches change the browser caption without changing the foreground window.
-        _nameChangeHook = NativeMethods.SetWinEventHook(
-            NativeMethods.EVENT_OBJECT_NAMECHANGE, NativeMethods.EVENT_OBJECT_NAMECHANGE,
-            IntPtr.Zero, _winEventProc, 0, 0, NativeMethods.WINEVENT_OUTOFCONTEXT);
-        return _foregroundHook != IntPtr.Zero && _nameChangeHook != IntPtr.Zero;
+        if (_nameChangeHook == IntPtr.Zero)
+        {
+            _nameChangeHook = TryAttach(NativeMethods.EVENT_OBJECT_NAMECHANGE);
+            if (_nameChangeHook == IntPtr.Zero)
+                _log?.LogWarning("Guardian could not install the tab-change browser title hook.");
+        }
+        _hooksReady = _foregroundHook != IntPtr.Zero && _nameChangeHook != IntPtr.Zero;
+        return _hooksReady;
+    }
+
+    private IntPtr TryAttach(uint eventType)
+    {
+        try { return _attachHook(eventType); }
+        catch (Exception ex)
+        {
+            _log?.LogDebug(ex, "Guardian title hook installation failed.");
+            return IntPtr.Zero;
+        }
     }
 
     private bool RemoveHooks()
     {
-        if (_foregroundHook != IntPtr.Zero) NativeMethods.UnhookWinEvent(_foregroundHook);
-        if (_nameChangeHook != IntPtr.Zero) NativeMethods.UnhookWinEvent(_nameChangeHook);
+        if (_foregroundHook != IntPtr.Zero) TryDetach(_foregroundHook);
+        if (_nameChangeHook != IntPtr.Zero) TryDetach(_nameChangeHook);
         _foregroundHook = IntPtr.Zero;
         _nameChangeHook = IntPtr.Zero;
+        _hooksReady = false;
         return true;
+    }
+
+    private void TryDetach(IntPtr hook)
+    {
+        try { _detachHook(hook); }
+        catch (Exception ex) { _log?.LogDebug(ex, "Guardian title hook removal failed."); }
     }
 
     private void OnWinEvent(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild,

@@ -21,6 +21,12 @@ public sealed class AngryLiveStateStore
     };
 
     private readonly ILogger<AngryLiveStateStore>? _log;
+    private readonly object _writeGate = new();
+    private readonly object _readGate = new();
+    private DateTime _cachedWriteUtc;
+    private long _cachedLength;
+    private bool _hasCachedStamp;
+    private AngryLiveState? _cachedState;
 
     /// <param name="path">Defaults to <c>%LocalAppData%\DynamicIsland\angry-live.json</c>.</param>
     /// <param name="log">Optional; only used to trace a failed write.</param>
@@ -43,7 +49,7 @@ public sealed class AngryLiveStateStore
         ArgumentNullException.ThrowIfNull(state);
         try
         {
-            AtomicJsonFile.Write(Path, StoreFile.From(state), Options);
+            lock (_writeGate) AtomicJsonFile.Write(Path, StoreFile.From(state), Options);
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
@@ -66,6 +72,60 @@ public sealed class AngryLiveStateStore
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Polling read for the guardian: stats the file (last-write time and length) and only reads and parses it when
+    /// it actually changed. The atomic write replaces the file with a fresh timestamp, so a new snapshot is always
+    /// seen; a steady file costs one <c>stat</c> per poll instead of a full read and parse.
+    /// </summary>
+    public AngryLiveState? ReadIfChanged()
+    {
+        lock (_readGate)
+        {
+            DateTime writeUtc;
+            long length;
+            bool exists;
+            try
+            {
+                var info = new FileInfo(Path);
+                exists = info.Exists;
+                writeUtc = exists ? info.LastWriteTimeUtc : default;
+                length = exists ? info.Length : 0;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _hasCachedStamp = false;
+                _cachedState = null;
+                return null;
+            }
+
+            if (!exists)
+            {
+                _hasCachedStamp = false;
+                _cachedState = null;
+                return null;
+            }
+
+            if (_hasCachedStamp && writeUtc == _cachedWriteUtc && length == _cachedLength)
+                return _cachedState;
+
+            AngryLiveState? state = Read();
+            if (state is null)
+            {
+                // Do not cache an unreadable/corrupt snapshot: the next poll retries, so a transient sharing
+                // failure cannot make the guardian believe the state stayed missing.
+                _hasCachedStamp = false;
+                _cachedState = null;
+                return null;
+            }
+
+            _cachedWriteUtc = writeUtc;
+            _cachedLength = length;
+            _hasCachedStamp = true;
+            _cachedState = state;
+            return state;
         }
     }
 

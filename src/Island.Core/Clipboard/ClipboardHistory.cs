@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Island.Core.Application;
 using Island.Core.Configuration;
 
 namespace Island.Core.Clipboard;
@@ -52,7 +53,7 @@ public sealed class ClipboardHistory
             if (item.Kind == ClipboardKind.Image) TrimImagesToByteBudget();
         }
 
-        Changed?.Invoke();
+        SafeEvents.Raise(Changed, ex => System.Diagnostics.Trace.TraceWarning("Changed listener failed: {0}", ex));
     }
 
     public void Remove(Guid id)
@@ -60,7 +61,7 @@ public sealed class ClipboardHistory
         bool removed;
         lock (_gate) removed = _items.RemoveAll(item => item.Id == id) > 0;
 
-        if (removed) Changed?.Invoke();
+        if (removed) SafeEvents.Raise(Changed, ex => System.Diagnostics.Trace.TraceWarning("Changed listener failed: {0}", ex));
     }
 
     public void Clear()
@@ -72,7 +73,7 @@ public sealed class ClipboardHistory
             _items.Clear();
         }
 
-        if (hadItems) Changed?.Invoke();
+        if (hadItems) SafeEvents.Raise(Changed, ex => System.Diagnostics.Trace.TraceWarning("Changed listener failed: {0}", ex));
     }
 
     /// <summary>http(s) URL => Link; #RGB/#RRGGBB/#RRGGBBAA => Color; else Text. Surrounding whitespace is ignored.</summary>

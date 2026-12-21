@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
+using Island.App.Localization;
 using Island.App.ViewModels;
 
 namespace Island.App.Shell;
@@ -45,7 +46,7 @@ public partial class SettingsWindow : Window
         if (DataContext is not SettingsViewModel vm) return;
 
         var answer = System.Windows.MessageBox.Show(this,
-            "This blocks your phone for 1 minute. You can end it early by typing the phrase on the phone.\n\nSend the test?",
+            AppStrings.SettingsPhoneTestConfirm,
             "Dynamic Island", MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (answer == MessageBoxResult.Yes) await vm.SendPhoneTestAsync();
     }

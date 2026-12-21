@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.IO.Compression;
 using System.Net;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -22,6 +21,9 @@ public sealed class GitHubUpdateService : IUpdateService, IDisposable
     public static readonly TimeSpan StartupDelay = TimeSpan.FromSeconds(30);
     public static readonly TimeSpan CheckInterval = TimeSpan.FromHours(6);
 
+    /// <summary>Largest update package accepted from the download; a larger asset is discarded before it fills the disk.</summary>
+    public static readonly long MaxDownloadBytes = 400L * 1024 * 1024;
+
     private const string UserAgent = "DynamicIsland-Updater";
     private const int BufferSize = 81920;
     private static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(15);
@@ -41,6 +43,7 @@ public sealed class GitHubUpdateService : IUpdateService, IDisposable
     private readonly ILogger? _log;
     private readonly Action<string> _launchInstaller;
     private readonly TimeSpan _downloadStallTimeout;
+    private readonly long _maxDownloadBytes;
     private readonly CancellationTokenSource _stop = new();
 
     private volatile UpdateInfo? _available;
@@ -54,7 +57,7 @@ public sealed class GitHubUpdateService : IUpdateService, IDisposable
     /// <param name="downloadDirectory">Defaults to %LocalAppData%\DynamicIsland\updates.</param>
     public GitHubUpdateService(HttpClient http, Func<string> repository, Version currentVersion,
         string? downloadDirectory = null, ILogger? log = null, Action<string>? launchInstaller = null,
-        TimeSpan? downloadStallTimeout = null, UpdateHandshake? handshake = null)
+        TimeSpan? downloadStallTimeout = null, UpdateHandshake? handshake = null, long? maxDownloadBytes = null)
     {
         _http = http ?? throw new ArgumentNullException(nameof(http));
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
@@ -66,6 +69,9 @@ public sealed class GitHubUpdateService : IUpdateService, IDisposable
         _launchInstaller = launchInstaller ?? LaunchInstaller;
         _downloadStallTimeout = downloadStallTimeout ?? DefaultDownloadStallTimeout;
         _handshake = handshake ?? new UpdateHandshake();
+        long limit = maxDownloadBytes ?? MaxDownloadBytes;
+        ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1L);
+        _maxDownloadBytes = limit;
     }
 
     /// <summary>Where the script keeps the running version while it installs: a sibling of the install folder.</summary>
@@ -187,6 +193,8 @@ public sealed class GitHubUpdateService : IUpdateService, IDisposable
         ArgumentNullException.ThrowIfNull(update);
         if (!UpdateRules.IsTrustedDownload(update.DownloadUrl, _repository().Trim()))
             throw new InvalidOperationException("The update address is not a GitHub download.");
+        if (!UpdateRules.IsValidSha256(update.Sha256))
+            throw new InvalidDataException("The update package has no valid SHA-256 digest to verify.");
 
         Directory.CreateDirectory(_downloadDirectory);
         string target = Path.Combine(_downloadDirectory, $"DynamicIsland-{update.Version}.zip");
@@ -211,6 +219,8 @@ public sealed class GitHubUpdateService : IUpdateService, IDisposable
                 while ((read = await source.ReadAsync(buffer, stall.Token).ConfigureAwait(false)) > 0)
                 {
                     stall.CancelAfter(_downloadStallTimeout);
+                    if (done > _maxDownloadBytes - read)
+                        throw new InvalidDataException($"The update package exceeds the {_maxDownloadBytes}-byte download limit.");
                     await sink.WriteAsync(buffer.AsMemory(0, read), stall.Token).ConfigureAwait(false);
                     done += read;
                     if (total is > 0) progress?.Report(Math.Min(1.0, (double)done / total.Value));
@@ -219,9 +229,9 @@ public sealed class GitHubUpdateService : IUpdateService, IDisposable
 
             if (!UpdateRules.LooksLikeZip(partial)) throw new InvalidDataException("The downloaded file is not a zip package.");
 
-            if (update.Sha256 is { } expected)
+            if (update.Sha256 is not { } expected) throw new InvalidDataException("The update package has no SHA-256 digest to verify.");
+            using (var downloaded = File.OpenRead(partial))
             {
-                using var downloaded = File.OpenRead(partial);
                 string actual = Convert.ToHexString(SHA256.HashData(downloaded));
                 if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("The update package SHA-256 does not match the release asset.");
@@ -276,15 +286,28 @@ public sealed class GitHubUpdateService : IUpdateService, IDisposable
         }
     }
 
-    /// <summary>Unpacks the zip next to it and returns the folder. Refuses a package without the app's executable.</summary>
+    /// <summary>Unpacks the zip next to it and returns the folder. Bounded safe extraction; refuses a package without the app's executable.</summary>
     private string Extract(string package, UpdateInfo update)
     {
         string folder = Path.Combine(_downloadDirectory, $"DynamicIsland-{update.Version}");
-        if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
-        ZipFile.ExtractToDirectory(package, folder);
-        if (!File.Exists(Path.Combine(folder, Path.GetFileName(_exePath))))
-            throw new InvalidDataException("The update package does not contain the app.");
-        return folder;
+        try
+        {
+            if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+            UpdateRules.ExtractPackage(package, folder);
+            if (!File.Exists(Path.Combine(folder, Path.GetFileName(_exePath))))
+                throw new InvalidDataException("The update package does not contain the app.");
+            return folder;
+        }
+        catch
+        {
+            try
+            {
+                if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            throw;
+        }
     }
 
     /// <summary>

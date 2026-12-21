@@ -67,6 +67,7 @@ public sealed class PhoneBlockFlow : IDisposable
     private long _generation;
     private bool _attemptPending;
     private CancellationTokenSource? _ackLifetime;
+    private readonly CancellationTokenSource _lifetime = new();
     private string? _lastNotice;
     private DateTime _lastNoticeAt;
     private bool _wasActive;
@@ -158,7 +159,7 @@ public sealed class PhoneBlockFlow : IDisposable
         }
 
         TimeSpan adult = startFocus ? now.FocusAdultSpan : now.BreakRemaining;
-        _ = BlockAsync(duration, adult, settings.PhoneFcmToken, generation);
+        _ = BlockAsync(duration, adult, settings.PhoneFcmToken, generation, _lifetime.Token);
     }
 
     public void Dispose()
@@ -172,6 +173,8 @@ public sealed class PhoneBlockFlow : IDisposable
             StopAckLifetimeLocked();
             _ackListener?.Dispose();
         }
+        _lifetime.Cancel();
+        _lifetime.Dispose();
         _tokenSync?.Dispose();
     }
 
@@ -207,11 +210,11 @@ public sealed class PhoneBlockFlow : IDisposable
     /// becomes "Celular bloqueado ✓" (PC-11). A failed ack or the 20 s timeout says the block was NOT applied.
     /// The notifier and the listener never throw, so Angry keeps running either way.
     /// </summary>
-    private async Task BlockAsync(TimeSpan remaining, TimeSpan adultRemaining, string token, long generation)
+    private async Task BlockAsync(TimeSpan remaining, TimeSpan adultRemaining, string token, long generation, CancellationToken ct)
     {
         PostNotice("Enviando bloqueio ao celular…", "Aguardando a confirmação do celular", urgent: false);
 
-        PhoneBlockOutcome outcome = await _notifier.NotifyAsync(remaining, token, adultRemaining).ConfigureAwait(false);
+        PhoneBlockOutcome outcome = await _notifier.NotifyAsync(remaining, token, adultRemaining, ct).ConfigureAwait(false);
         string messageId;
         lock (_gate)
         {
@@ -245,7 +248,7 @@ public sealed class PhoneBlockFlow : IDisposable
             _ackListener.Start(token);
         }
 
-        PhoneBlockAck? ack = await _ackListener.WaitForAckAsync(messageId, PhoneBlockTracker.AckTimeout).ConfigureAwait(false);
+        PhoneBlockAck? ack = await _ackListener.WaitForAckAsync(messageId, PhoneBlockTracker.AckTimeout, ct).ConfigureAwait(false);
         lock (_gate)
         {
             if (generation != Volatile.Read(ref _generation) || !IsSessionActive()) return;
@@ -356,7 +359,7 @@ public sealed class PhoneBlockFlow : IDisposable
     }
 
     private void PostFailure(string reason) =>
-        _post(new Notice("Bloqueio NÃO aplicado no celular", reason, "timer", Urgent: true));
+        _post(new Notice("Bloqueio NÃO aplicado no celular", reason, NoticeGlyphs.Timer, Urgent: true));
 
     // A duplicate toast can happen when the ack arrives between the wait and the event; same text twice in a row is noise.
     private void PostNotice(string title, string? subtitle, bool urgent)
@@ -368,6 +371,6 @@ public sealed class PhoneBlockFlow : IDisposable
             _lastNotice = title;
             _lastNoticeAt = now;
         }
-        _post(new Notice(title, subtitle, "timer", urgent));
+        _post(new Notice(title, subtitle, NoticeGlyphs.Timer, urgent));
     }
 }

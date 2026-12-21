@@ -184,10 +184,29 @@ public sealed class SettingsTamperWatchTests : IDisposable
         watch.ChangedExternally += () => Interlocked.Increment(ref changes);
         watch.Start();
 
+        watch.BeginApplicationSave();
         File.WriteAllText(_path, "{\"phoneBlockEnabled\":true}");
         watch.NoteApplicationSave();
         await Task.Delay(300);
 
+        Assert.Equal(0, changes);
+    }
+
+    [Fact]
+    public async Task A_poll_during_an_in_flight_application_save_is_ignored()
+    {
+        File.WriteAllText(_path, "{}");
+        using var watch = new SettingsTamperWatch(_path, TimeSpan.FromMilliseconds(40));
+        int changes = 0;
+        watch.ChangedExternally += () => Interlocked.Increment(ref changes);
+        watch.Start();
+
+        watch.BeginApplicationSave();
+        File.WriteAllText(_path, "{\"phoneBlockEnabled\":true}");
+        await Task.Delay(200);
+        Assert.Equal(0, changes);
+        watch.NoteApplicationSave();
+        await Task.Delay(120);
         Assert.Equal(0, changes);
     }
 

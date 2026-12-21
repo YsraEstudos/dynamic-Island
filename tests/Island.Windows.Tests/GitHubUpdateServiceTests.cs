@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using Island.Core.Models;
 using Island.Windows.Updates;
@@ -9,6 +10,7 @@ public sealed class GitHubUpdateServiceTests : IDisposable
 {
     private const string Latest = "https://api.github.com/repos/YsraEstudos/dynamic-Island/releases/latest";
     private const string Package = "https://github.com/YsraEstudos/dynamic-Island/releases/download/v0.2.0/DynamicIsland-0.2.0-win-x64.zip";
+    private const string ValidSha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
     private sealed record Seen(string Url, string? UserAgent);
 
@@ -23,7 +25,8 @@ public sealed class GitHubUpdateServiceTests : IDisposable
         catch (UnauthorizedAccessException) { }
     }
 
-    private GitHubUpdateService Service(string repository = "YsraEstudos/dynamic-Island", TimeSpan? stallTimeout = null)
+    private GitHubUpdateService Service(string repository = "YsraEstudos/dynamic-Island", TimeSpan? stallTimeout = null,
+        long? maxDownloadBytes = null)
     {
         var handler = new FakeHandler(request =>
         {
@@ -31,16 +34,19 @@ public sealed class GitHubUpdateServiceTests : IDisposable
             return _reply(request);
         });
         return new GitHubUpdateService(new HttpClient(handler), () => repository, new Version(0, 1, 0), _dir,
-            downloadStallTimeout: stallTimeout);
+            downloadStallTimeout: stallTimeout, maxDownloadBytes: maxDownloadBytes);
     }
 
     private static HttpResponseMessage Json(string body) =>
         new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
 
     private static string Release(string tag) =>
-        $"{{\"tag_name\":\"{tag}\",\"assets\":[{{\"name\":\"DynamicIsland-0.2.0-win-x64.zip\",\"browser_download_url\":\"{Package}\"}}]}}";
+        $"{{\"tag_name\":\"{tag}\",\"assets\":[{{\"name\":\"DynamicIsland-0.2.0-win-x64.zip\",\"browser_download_url\":\"{Package}\",\"digest\":\"sha256:{ValidSha}\"}}]}}";
 
-    private static UpdateInfo Update() => new(new Version(0, 2, 0, 0), "v0.2.0", new Uri(Package));
+    private static UpdateInfo Update(string? sha = null) =>
+        new(new Version(0, 2, 0, 0), "v0.2.0", new Uri(Package), sha ?? ValidSha);
+
+    private static string Sha(byte[] payload) => Convert.ToHexString(SHA256.HashData(payload));
 
     [Fact]
     public async Task A_check_finds_a_newer_release_and_caches_it()
@@ -102,7 +108,7 @@ public sealed class GitHubUpdateServiceTests : IDisposable
         _reply = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(payload) };
         var reported = new List<double>();
 
-        string path = await Service().DownloadAsync(Update(), new Recorder(reported));
+        string path = await Service().DownloadAsync(Update(Sha(payload)), new Recorder(reported));
 
         Assert.Equal(Path.Combine(_dir, "DynamicIsland-0.2.0.0.zip"), path);
         Assert.Equal(payload, File.ReadAllBytes(path));
@@ -119,6 +125,26 @@ public sealed class GitHubUpdateServiceTests : IDisposable
         await Assert.ThrowsAsync<InvalidDataException>(() => Service().DownloadAsync(Update()));
         Assert.False(File.Exists(Path.Combine(_dir, "DynamicIsland-0.2.0.0.zip")));
         Assert.False(File.Exists(Path.Combine(_dir, "DynamicIsland-0.2.0.0.zip.part")));
+    }
+
+    [Fact]
+    public async Task A_download_over_the_size_limit_is_discarded()
+    {
+        byte[] payload = [0x50, 0x4B, 0x03, 0x04, .. Enumerable.Repeat((byte)7, 2000)];
+        _reply = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(payload) };
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => Service(maxDownloadBytes: 1024).DownloadAsync(Update(Sha(payload))));
+        Assert.False(File.Exists(Path.Combine(_dir, "DynamicIsland-0.2.0.0.zip")));
+        Assert.False(File.Exists(Path.Combine(_dir, "DynamicIsland-0.2.0.0.zip.part")));
+    }
+
+    [Fact]
+    public async Task A_download_without_a_sha256_digest_is_refused_before_any_request()
+    {
+        var update = new UpdateInfo(new Version(0, 2, 0, 0), "v0.2.0", new Uri(Package), null);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => Service().DownloadAsync(update));
+        Assert.Empty(_seen);
     }
 
     [Fact]

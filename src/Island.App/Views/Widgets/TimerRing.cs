@@ -34,6 +34,11 @@ public sealed class TimerRing : Canvas, IFrameClient
         StrokeStartLineCap = PenLineCap.Round,
         StrokeEndLineCap = PenLineCap.Round,
     };
+    // One figure, arc and geometry reused for every redraw; only the endpoint and large-arc flag change.
+    private readonly PathFigure _figure = new() { StartPoint = new Point(Center, Center - Radius) };
+    private readonly ArcSegment _segment = new(new Point(Center, Center - Radius), new Size(Radius, Radius), 0, false,
+        SweepDirection.Clockwise, isStroked: true);
+    private readonly PathGeometry _geometry = new();
     private readonly ScaleTransform _scale = new();
     private readonly SpringValue _progress = new(SpringValue.OmegaForSettleTime(SettleSeconds, 1.0), 1.0, 0.0);
 
@@ -43,6 +48,8 @@ public sealed class TimerRing : Canvas, IFrameClient
         Height = Diameter;
         RenderTransform = _scale;
         RenderTransformOrigin = new Point(0.5, 0.5);
+        _figure.Segments.Add(_segment);
+        _geometry.Figures.Add(_figure);
 
         var track = new Ellipse
         {
@@ -113,23 +120,20 @@ public sealed class TimerRing : Canvas, IFrameClient
         double progress = Math.Clamp(_progress.Current, 0, MaxProgress);
         if (progress <= 0)
         {
-            _arc.Data = null;
+            if (_arc.Data is not null) _arc.Data = null;
             return;
         }
 
         double angle = 2 * Math.PI * progress;
-        var figure = new PathFigure { StartPoint = new Point(Center, Center - Radius) };
-        figure.Segments.Add(new ArcSegment(
-            new Point(Center + Radius * Math.Sin(angle), Center - Radius * Math.Cos(angle)),
-            new Size(Radius, Radius),
-            0,
-            progress > 0.5,
-            SweepDirection.Clockwise,
-            isStroked: true));
-
-        var geometry = new PathGeometry();
-        geometry.Figures.Add(figure);
-        _arc.Data = geometry;
+        _segment.Point = new Point(Center + Radius * Math.Sin(angle), Center - Radius * Math.Cos(angle));
+        _segment.IsLargeArc = progress > 0.5;
+        if (!ReferenceEquals(_arc.Data, _geometry))
+        {
+            _arc.Data = _geometry;
+            return;
+        }
+        // Mutating the shared geometry raises its Changed event; invalidate explicitly so the arc redraws.
+        _arc.InvalidateVisual();
     }
 
     private static DoubleAnimation Breath() => new(1, BreathingScale, TimeSpan.FromSeconds(BreathingSeconds))

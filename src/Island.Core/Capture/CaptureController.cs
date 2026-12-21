@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Island.Core.Application;
 using Island.Core.Abstractions;
 using Island.Core.Models;
 
@@ -422,5 +423,5 @@ public sealed class CaptureController : IDisposable
         catch (Exception) { return false; /* The backend logs its own failures. */ }
     }
 
-    private void RaiseChanged() => Changed?.Invoke();
+    private void RaiseChanged() => SafeEvents.Raise(Changed, ex => System.Diagnostics.Trace.TraceWarning("Changed listener failed: {0}", ex));
 }

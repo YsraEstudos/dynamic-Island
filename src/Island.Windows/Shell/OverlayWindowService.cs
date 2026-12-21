@@ -23,6 +23,12 @@ public static class OverlayWindowService
         // SWP_FRAMECHANGED makes the new extended style take effect; without it the style change is ignored until the next frame change.
         NativeMethods.SetWindowPos(hwnd, NativeMethods.HWND_TOPMOST, 0, 0, 0, 0,
             NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_FRAMECHANGED);
+
+        // Keep the island out of screenshots, recordings and screen shares. With WDA_EXCLUDEFROMCAPTURE a capture sees
+        // what is behind the window, so the app's own ScreenGrabber (GDI StretchBlt with CAPTUREBLT) still records the
+        // desktop without the island. Windows older than 10 2004 only knows WDA_MONITOR; fall back to it there.
+        if (!NativeMethods.SetWindowDisplayAffinity(hwnd, NativeMethods.WDA_EXCLUDEFROMCAPTURE))
+            NativeMethods.SetWindowDisplayAffinity(hwnd, NativeMethods.WDA_MONITOR);
     }
 
     /// <summary>Re-asserts HWND_TOPMOST without activating.</summary>
@@ -56,20 +62,23 @@ public static class StartupRegistration
         }
     }
 
-    /// <summary>True when the Run entry exists. Never throws.</summary>
-    public static bool IsEnabled()
+    /// <summary>The raw command registered in the Run key, or null when absent. Never throws.</summary>
+    public static string? GetRegisteredCommand()
     {
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: false);
-            return key?.GetValue(ValueName) is string value && value.Length > 0;
+            return key?.GetValue(ValueName) as string;
         }
         catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or System.Security.SecurityException
                                        or InvalidOperationException)
         {
-            return false;
+            return null;
         }
     }
+
+    /// <summary>True when the Run entry exists. Never throws.</summary>
+    public static bool IsEnabled() => !string.IsNullOrEmpty(GetRegisteredCommand());
 }
 
 public sealed class SingleInstanceGuard : IDisposable

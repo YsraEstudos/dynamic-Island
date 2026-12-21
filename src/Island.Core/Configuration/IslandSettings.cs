@@ -10,8 +10,10 @@ public enum DockEdge
 
 public sealed record IslandSettings
 {
-    /// <summary>Index into the monitor list; 0 = primary.</summary>
+    /// <summary>Index into the monitor list; 0 = primary. Legacy identity: used to migrate and when <see cref="MonitorDevicePath"/> is empty.</summary>
     public int MonitorIndex { get; init; } = 0;
+    /// <summary>Stable monitor identity (device path from EnumDisplayDevices); preferred over <see cref="MonitorIndex"/> when non-empty.</summary>
+    public string MonitorDevicePath { get; init; } = string.Empty;
     public int CompactWidth { get; init; } = 124;
     public int CompactHeight { get; init; } = 36;
     /// <summary>Distance from the top edge of the monitor, in DIPs.</summary>
@@ -88,7 +90,7 @@ public sealed record IslandSettings
     // Records compare collections by reference; settings must compare by value (ShelfWidgets, ShelfRows).
     public bool Equals(IslandSettings? other) =>
         other is not null
-        && MonitorIndex == other.MonitorIndex && CompactWidth == other.CompactWidth && CompactHeight == other.CompactHeight
+        && MonitorIndex == other.MonitorIndex && MonitorDevicePath == other.MonitorDevicePath && CompactWidth == other.CompactWidth && CompactHeight == other.CompactHeight
         && TopMargin == other.TopMargin && VolumeDisplaySeconds == other.VolumeDisplaySeconds
         && MediaPreviewSeconds == other.MediaPreviewSeconds && HideInFullscreen == other.HideInFullscreen
         && UseCustomPosition == other.UseCustomPosition && Dock == other.Dock && Minimized == other.Minimized
@@ -117,6 +119,7 @@ public sealed record IslandSettings
     {
         var h = new HashCode();
         h.Add(MonitorIndex);
+        h.Add(MonitorDevicePath);
         h.Add(CompactWidth);
         h.Add(CompactHeight);
         h.Add(TopMargin);

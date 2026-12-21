@@ -7,7 +7,7 @@ namespace Island.Core.Fakes;
 /// <summary>
 /// In-memory <see cref="IAudioMixerService"/> for --demo: a few made-up apps. Peaks move on a timer only while a metering
 /// scope is open, as the real service does, and the rest stay still. SetVolume and SetMuted raise <see cref="Changed"/>
-/// synchronously on the calling thread.
+/// synchronously on the calling thread; meter ticks raise <see cref="PeaksChanged"/>.
 /// </summary>
 public sealed class FakeAudioMixerService : IAudioMixerService
 {
@@ -33,6 +33,8 @@ public sealed class FakeAudioMixerService : IAudioMixerService
     }
 
     public event EventHandler? Changed;
+
+    public event EventHandler? PeaksChanged;
 
     public IReadOnlyList<AppAudioSession> Sessions
     {
@@ -118,7 +120,7 @@ public sealed class FakeAudioMixerService : IAudioMixerService
             _snapshot = BuildSnapshot();
         }
 
-        Changed?.Invoke(this, EventArgs.Empty);
+        PeaksChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private void ReleaseMetering()
@@ -136,7 +138,7 @@ public sealed class FakeAudioMixerService : IAudioMixerService
             _snapshot = BuildSnapshot();
         }
 
-        Changed?.Invoke(this, EventArgs.Empty);
+        PeaksChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private DemoSession? Find(string id) => _sessions.Find(s => s.Id == id);
