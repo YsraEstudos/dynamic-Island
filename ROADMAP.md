@@ -9,6 +9,7 @@
 - `docs/analise-funcoes-basicas/RELATORIO.md` — auditoria de funções básicas (v0.4.40)
 - `docs/qa/board.md` e `docs/redteam/*` — auditorias históricas (alguns itens já resolvidos; revalidar antes de executar)
 - `docs/progress-link.md` — protocolo atual SuperPrograma → Dynamic Island
+- `docs/plano-refatoracao-ultra-segura.md` — plano de refatoração sem mudança de comportamento (lotes, invariantes, gates e rollback)
 - Checklist do usuário (captura de tela) + lista de ideias enviada em 21/12/2026
 
 ## Visão
