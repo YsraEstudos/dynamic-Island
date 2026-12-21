@@ -5,12 +5,7 @@
              Width="300"
              Height="152">
     <UserControl.Resources>
-        <SolidColorBrush x:Key="PomodoroOrangeBrush" Color="#FF9F0A" />
-        <SolidColorBrush x:Key="PomodoroOrangeSoftBrush" Color="#33FF9F0A" />
-        <SolidColorBrush x:Key="PomodoroRedBrush" Color="#FF453A" />
-        <SolidColorBrush x:Key="PomodoroRedSoftBrush" Color="#33FF453A" />
-        <SolidColorBrush x:Key="PomodoroChipBrush" Color="#2C2C2E" />
-        <SolidColorBrush x:Key="PomodoroGreyBrush" Color="#A1A1A6" />
+        <!-- Widget palette tokens (AccentOrangeBrush, AccentOrangeSoftBrush, MutedRedBrush, ...) live in Styles/Tokens.xaml. -->
     </UserControl.Resources>
 
     <Grid Margin="14,12,14,12">
@@ -50,13 +45,13 @@
                        VerticalAlignment="Center"
                        FontSize="11"
                        TextWrapping="NoWrap"
-                       Foreground="{StaticResource PomodoroGreyBrush}" />
+                       Foreground="{StaticResource TextSecondaryBrush}" />
         </Grid>
 
         <!-- Row 4: minute ruler, drag to change the duration (only while stopped). -->
         <Grid Grid.Row="4">
             <wid:MinuteRuler x:Name="Ruler" Height="44" Margin="0,0,30,0" HorizontalAlignment="Stretch" />
-            <Border x:Name="SessionSummary" Margin="0,1,30,1" CornerRadius="8" Padding="7,2" Visibility="Collapsed"
+            <Border x:Name="SessionSummary" Margin="0,1,30,1" CornerRadius="{StaticResource RadiusSm}" Padding="7,2" Visibility="Collapsed"
                     ToolTip="Tarefa do pomodoro · clique para abrir as tarefas">
                 <Grid>
                     <Grid.ColumnDefinitions>
@@ -70,19 +65,19 @@
                     </StackPanel>
                     <StackPanel x:Name="TaskActions" Grid.Column="1" Orientation="Horizontal"
                                 VerticalAlignment="Center" Visibility="Collapsed">
-                        <wid:ShelfButton x:Name="TaskDoneButton" Width="24" Height="24" CornerRadius="12"
-                                         Background="#203A28" IconBrush="#30D158"
+                        <wid:ShelfButton x:Name="TaskDoneButton" Width="24" Height="24" CornerRadius="{StaticResource RadiusMd}"
+                                         Background="#203A28" IconBrush="{StaticResource AccentGreenBrush}"
                                          Icon="{StaticResource UiIconCheck}" IconSize="13"
                                          ToolTip="Sim, concluí a tarefa" />
-                        <wid:ShelfButton x:Name="TaskNextButton" Width="24" Height="24" CornerRadius="12" Margin="4,0,0,0"
-                                         Background="#3A2A12" IconBrush="{StaticResource PomodoroOrangeBrush}"
+                        <wid:ShelfButton x:Name="TaskNextButton" Width="24" Height="24" CornerRadius="{StaticResource RadiusMd}" Margin="4,0,0,0"
+                                         Background="#3A2A12" IconBrush="{StaticResource AccentOrangeBrush}"
                                          Icon="{StaticResource IconNext}" IconSize="12"
                                          ToolTip="Não: jogar para o próximo pomodoro" />
                     </StackPanel>
                 </Grid>
             </Border>
-            <wid:ShelfButton x:Name="SessionSetupButton" Width="26" Height="30" CornerRadius="8" LabelText="···"
-                             Background="{StaticResource PomodoroChipBrush}" LabelBrush="{StaticResource PomodoroOrangeBrush}"
+            <wid:ShelfButton x:Name="SessionSetupButton" Width="26" Height="30" CornerRadius="{StaticResource RadiusSm}" LabelText="···"
+                             Background="{StaticResource SurfaceControlBrush}" LabelBrush="{StaticResource AccentOrangeBrush}"
                              HorizontalAlignment="Right" VerticalAlignment="Center" ToolTip="Objetivo e perfis da sessão"/>
         </Grid>
 
@@ -90,39 +85,39 @@
         <Grid Grid.Row="5">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
                 <wid:ShelfButton x:Name="PlayButton" Width="34" Height="34" CornerRadius="17"
-                                 Background="{StaticResource PomodoroOrangeSoftBrush}"
-                                 IconBrush="{StaticResource PomodoroOrangeBrush}"
+                                 Background="{StaticResource AccentOrangeSoftBrush}"
+                                 IconBrush="{StaticResource AccentOrangeBrush}"
                                  Icon="{StaticResource IconPlay}" AltIcon="{StaticResource IconPause}"
                                  IsFilled="True" IconSize="18" />
                 <wid:ShelfButton x:Name="SoundButton" Width="30" Height="30" CornerRadius="15" Margin="6,0,0,0"
-                                 Background="{StaticResource PomodoroChipBrush}"
+                                 Background="{StaticResource SurfaceControlBrush}"
                                  IconBrush="{StaticResource TextSecondaryBrush}"
                                  Icon="{StaticResource IconSpeakerWaves}" AltIcon="{StaticResource IconSpeakerMute}"
                                  IconSize="16" />
                 <wid:ShelfButton x:Name="ResetButton" Width="30" Height="30" CornerRadius="15" Margin="4,0,0,0"
-                                 Background="{StaticResource PomodoroChipBrush}"
+                                 Background="{StaticResource SurfaceControlBrush}"
                                  IconBrush="{StaticResource TextSecondaryBrush}"
                                  Icon="{StaticResource WidgetIcon.Stopwatch}" AltIcon="{StaticResource WidgetIcon.Close}"
                                  IconSize="16" />
                 <wid:ShelfButton x:Name="ScheduleButton" Width="30" Height="30" CornerRadius="15" Margin="4,0,0,0"
-                                 Background="{StaticResource PomodoroChipBrush}"
+                                 Background="{StaticResource SurfaceControlBrush}"
                                  IconBrush="{StaticResource TextSecondaryBrush}"
                                  Icon="{StaticResource WidgetIcon.Clock}" IconSize="16" />
                 <wid:ShelfButton x:Name="PhaseActionsButton" Width="28" Height="30" CornerRadius="15" Margin="4,0,0,0"
-                                 LabelText="⋯" Background="{StaticResource PomodoroChipBrush}"
-                                 LabelBrush="{StaticResource PomodoroOrangeBrush}" ToolTip="Ajustar ou pular etapa" />
+                                 LabelText="⋯" Background="{StaticResource SurfaceControlBrush}"
+                                 LabelBrush="{StaticResource AccentOrangeBrush}" ToolTip="Ajustar ou pular etapa" />
             </StackPanel>
 
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                 <TextBlock x:Name="SessionNameText" MaxWidth="52" Margin="0,0,7,0"
-                           VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource PomodoroGreyBrush}"
+                           VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}"
                            TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
                 <TextBlock x:Name="TimeText"
                            Text="25:00"
                            VerticalAlignment="Center"
                            FontSize="28"
                            FontWeight="SemiBold"
-                           Foreground="{StaticResource PomodoroOrangeBrush}"
+                           Foreground="{StaticResource AccentOrangeBrush}"
                            Typography.NumeralAlignment="Tabular" />
             </StackPanel>
         </Grid>

@@ -1,0 +1,226 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=System.Runtime">
+
+    <!--
+        Design tokens (achado #49). Every colour, radius and font role used by the
+        secondary windows and widgets lives here; windows should reference these keys
+        instead of declaring their own inline palette. See docs/design-system.md.
+        This dictionary is merged by Colors.xaml so it is available to every surface
+        (including the WPF test host, which loads Colors/Typography/Controls/WidgetIcons).
+    -->
+
+    <!-- =====================================================================
+         CORE SEMANTIC COLOURS (dark theme: island, widgets, settings, menus)
+         ===================================================================== -->
+
+    <!-- Card/window base surface used by widget cards and the quick capture shell. -->
+    <SolidColorBrush x:Key="SurfaceBrush" Color="#161616" />
+    <!-- Raised/secondary surface: menus, settings cards, shelf tiles, media art placeholder. -->
+    <SolidColorBrush x:Key="SurfaceRaisedBrush" Color="#1C1C1E" />
+    <!-- Interactive controls: buttons, inputs, hover fills (was ShelfButtonBrush). -->
+    <SolidColorBrush x:Key="SurfaceControlBrush" Color="#2C2C2E" />
+    <!-- 1 DIP hairline border on cards/windows over the dark base. -->
+    <SolidColorBrush x:Key="BorderBrush" Color="#303033" />
+    <!-- Separators, slider tracks, progress tracks. -->
+    <SolidColorBrush x:Key="DividerBrush" Color="#3A3A3C" />
+    <!-- Opaque window background for the settings window. -->
+    <SolidColorBrush x:Key="WindowBackgroundBrush" Color="#121212" />
+
+    <!-- Strong text on widget/surface cards (#F5F5F7). Contrast 16.4:1 on #161616. -->
+    <SolidColorBrush x:Key="TextStrongBrush" Color="#F5F5F7" />
+    <!-- Muted text / icons (#8E8E93). Contrast 5.1:1 on #1C1C1E and 6.0:1 on #161616. -->
+    <SolidColorBrush x:Key="TextMutedBrush" Color="#8E8E93" />
+
+    <!-- Primary action / focus accent (#0A84FF). -->
+    <SolidColorBrush x:Key="AccentBrush" Color="#0A84FF" />
+    <!-- Soft accent fill behind selected items (#330A84FF). -->
+    <SolidColorBrush x:Key="AccentSoftBrush" Color="#330A84FF" />
+
+    <!-- Error/danger (#FF453A) and supporting banner tokens. -->
+    <SolidColorBrush x:Key="ErrorBrush" Color="#FF453A" />
+    <!-- Error text on ErrorSoftBrush surfaces (#FFD4D7). -->
+    <SolidColorBrush x:Key="ErrorTextBrush" Color="#FFD4D7" />
+    <!-- Error banner background (#352327). -->
+    <SolidColorBrush x:Key="ErrorSoftBrush" Color="#352327" />
+
+    <!-- Warning / attention (#FF9F0A) and warning text (#F5C451). -->
+    <SolidColorBrush x:Key="WarningBrush" Color="#FF9F0A" />
+    <SolidColorBrush x:Key="WarningTextBrush" Color="#F5C451" />
+    <!-- Soft accent tint used on widget chips/tiles (#33FF9F0A orange, #33FF453A red). -->
+    <SolidColorBrush x:Key="AccentOrangeSoftBrush" Color="#33FF9F0A" />
+    <SolidColorBrush x:Key="AccentRedTintBrush" Color="#33FF453A" />
+    <!-- Success / positive (#30D158). -->
+    <SolidColorBrush x:Key="SuccessBrush" Color="#30D158" />
+    <!-- Ink text placed on light accent fills (e.g. blue Save button, checklist tick). -->
+    <SolidColorBrush x:Key="AccentInkBrush" Color="#0B1B2B" />
+    <!-- Status text in warm beige used by schedule/status footers (#C5AB88). -->
+    <SolidColorBrush x:Key="WarmStatusTextBrush" Color="#C5AB88" />
+
+    <!-- Context-menu icon accents. -->
+    <SolidColorBrush x:Key="AccentTealBrush" Color="#34D399" />
+    <SolidColorBrush x:Key="AccentRedSoftBrush" Color="#F87171" />
+    <SolidColorBrush x:Key="AccentPinkBrush" Color="#FF9FB2" />
+
+    <!-- Focus Tasks cards/banners palette (FocusTasksWindow; keys also read from code-behind). -->
+    <SolidColorBrush x:Key="FocusTaskCardBrush" Color="#232326" />
+    <SolidColorBrush x:Key="FocusTaskActiveBrush" Color="#2B2216" />
+    <SolidColorBrush x:Key="FocusTaskInputBrush" Color="#2C2C2E" />
+    <SolidColorBrush x:Key="FocusTaskDoneSoftBrush" Color="#26382C" />
+    <SolidColorBrush x:Key="FocusTaskWarnSoftBrush" Color="#33261A" />
+
+    <!-- Calendar quick-action/status soft fills (CalendarDayWindow). -->
+    <SolidColorBrush x:Key="CalendarDoneSoftBrush" Color="#263B2C" />
+    <SolidColorBrush x:Key="CalendarEventSoftBrush" Color="#302A3B" />
+    <SolidColorBrush x:Key="CalendarBirthdaySoftBrush" Color="#3A292F" />
+
+    <!-- =====================================================================
+         NOTES WINDOW PALETTE (QuickNotesWindow / QuickCaptureWindow)
+         Blue-tinted slate palette. Keeps AA contrast on small text:
+         NotesMuted #929CAA = 6.2:1 and NotesFaint #8892A1 = 5.5:1 on #171B23.
+         ===================================================================== -->
+
+    <SolidColorBrush x:Key="NotesSurfaceBrush" Color="#171B23" />
+    <SolidColorBrush x:Key="NotesRaisedBrush" Color="#202630" />
+    <SolidColorBrush x:Key="NotesBorderBrush" Color="#2A3240" />
+    <SolidColorBrush x:Key="NotesTextBrush" Color="#F4F6FA" />
+    <SolidColorBrush x:Key="NotesMutedBrush" Color="#929CAA" />
+    <SolidColorBrush x:Key="NotesFaintBrush" Color="#8892A1" />
+    <SolidColorBrush x:Key="NotesAccentBrush" Color="#65B6FF" />
+    <SolidColorBrush x:Key="NotesErrorBrush" Color="#FF8B8B" />
+    <SolidColorBrush x:Key="NotesGoldBrush" Color="#F5C451" />
+    <SolidColorBrush x:Key="NotesHoverBrush" Color="#293442" />
+    <SolidColorBrush x:Key="NotesGhostHoverBrush" Color="#262E3A" />
+    <SolidColorBrush x:Key="NotesNavHoverBrush" Color="#202833" />
+    <SolidColorBrush x:Key="NotesNavActiveBrush" Color="#25394D" />
+    <SolidColorBrush x:Key="NotesAccentSoftBrush" Color="#172A3B" />
+    <SolidColorBrush x:Key="NotesSelectionBrush" Color="#5572B8E8" />
+    <SolidColorBrush x:Key="NotesItemHoverBrush" Color="#1E2530" />
+    <SolidColorBrush x:Key="NotesItemSelectedBrush" Color="#22364A" />
+    <SolidColorBrush x:Key="NotesItemSelectedBorderBrush" Color="#3C6585" />
+    <SolidColorBrush x:Key="NotesDraftBrush" Color="#1B2B3B" />
+    <SolidColorBrush x:Key="NotesDraftBorderBrush" Color="#3C6585" />
+    <SolidColorBrush x:Key="NotesErrorSoftBorderBrush" Color="#704148" />
+    <SolidColorBrush x:Key="NotesTrashSoftBrush" Color="#2D2428" />
+    <SolidColorBrush x:Key="NotesTrashBorderBrush" Color="#5A3A41" />
+    <SolidColorBrush x:Key="NotesChecklistBrush" Color="#141921" />
+    <SolidColorBrush x:Key="NotesScrollThumbBrush" Color="#3A4455" />
+    <SolidColorBrush x:Key="NotesScrollThumbHoverBrush" Color="#566176" />
+    <SolidColorBrush x:Key="NotesCheckBorderBrush" Color="#566176" />
+    <SolidColorBrush x:Key="NotesCheckTickBrush" Color="#0B1B2B" />
+    <SolidColorBrush x:Key="NotesShadowBrush" Color="#101318" />
+    <SolidColorBrush x:Key="NotesSuccessBrush" Color="#69C98E" />
+    <SolidColorBrush x:Key="NotesPrimaryButtonBrush" Color="#2B73B0" />
+    <SolidColorBrush x:Key="NotesPrimaryButtonBorderBrush" Color="#4C9BD8" />
+    <SolidColorBrush x:Key="NotesHotkeyErrorBrush" Color="#3B2528" />
+
+    <!-- =====================================================================
+         POMODORO SESSION PANEL PALETTE (PomodoroSessionWindow)
+         Warm charcoal + amber accent.
+         ===================================================================== -->
+
+    <SolidColorBrush x:Key="SessionBackgroundBrush" Color="#111215" />
+    <SolidColorBrush x:Key="SessionSurfaceBrush" Color="#1D1F24" />
+    <SolidColorBrush x:Key="SessionRaisedBrush" Color="#24262C" />
+    <SolidColorBrush x:Key="SessionControlBrush" Color="#292B32" />
+    <SolidColorBrush x:Key="SessionBorderBrush" Color="#34363E" />
+    <SolidColorBrush x:Key="SessionDividerBrush" Color="#2C2E35" />
+    <SolidColorBrush x:Key="SessionTextBrush" Color="#F3F3F5" />
+    <SolidColorBrush x:Key="SessionMutedBrush" Color="#9A9CA5" />
+    <SolidColorBrush x:Key="SessionFaintBrush" Color="#8A8E99" />
+    <SolidColorBrush x:Key="SessionButtonTextBrush" Color="#EBEBEF" />
+    <SolidColorBrush x:Key="SessionCheckTextBrush" Color="#E5E5E9" />
+    <SolidColorBrush x:Key="SessionAccentBrush" Color="#E9B36B" />
+    <SolidColorBrush x:Key="SessionCaretBrush" Color="#FFBC67" />
+    <SolidColorBrush x:Key="SessionAccentHoverBrush" Color="#DFA75F" />
+    <SolidColorBrush x:Key="SessionHeadingBrush" Color="#D6A76A" />
+    <SolidColorBrush x:Key="SessionAccentTextBrush" Color="#191715" />
+    <SolidColorBrush x:Key="SessionAccentKnobBrush" Color="#211D16" />
+    <SolidColorBrush x:Key="SessionFocusRingBrush" Color="#615038" />
+    <SolidColorBrush x:Key="SessionHighlightBrush" Color="#39332B" />
+    <SolidColorBrush x:Key="SessionSelectedBrush" Color="#44382A" />
+    <SolidColorBrush x:Key="SessionTrackBrush" Color="#373A43" />
+    <SolidColorBrush x:Key="SessionThumbBrush" Color="#454853" />
+    <SolidColorBrush x:Key="SessionKnobBrush" Color="#D4D6DD" />
+    <SolidColorBrush x:Key="SessionChevronBrush" Color="#A7A7AF" />
+    <SolidColorBrush x:Key="SessionPopupBorderBrush" Color="#44464F" />
+    <SolidColorBrush x:Key="SessionDangerTextBrush" Color="#AE9292" />
+    <SolidColorBrush x:Key="SessionStatusBrush" Color="#C5AB88" />
+
+    <!-- =====================================================================
+         FILE ORBIT PALETTE (FileOrbitWindow, Sora display face)
+         Deep indigo surface + periwinkle accent. OrbitAccent is overridden per
+         action at runtime by FileOrbitWindow.Sheet; #7C8CFF is the default.
+         ===================================================================== -->
+
+    <SolidColorBrush x:Key="OrbitAccent" Color="#7C8CFF" />
+    <SolidColorBrush x:Key="OrbitAccentBorderBrush" Color="#607C8CFF" />
+    <SolidColorBrush x:Key="OrbitAccentStrokeBrush" Color="#707C8CFF" />
+    <SolidColorBrush x:Key="OrbitRingStrokeBrush" Color="#26FFFFFF" />
+    <SolidColorBrush x:Key="OrbitFooterDividerBrush" Color="#25FFFFFF" />
+    <SolidColorBrush x:Key="OrbitButtonTextBrush" Color="#E9F3ED" />
+    <SolidColorBrush x:Key="OrbitSurfaceBrush" Color="#191B25" />
+    <SolidColorBrush x:Key="OrbitSurfaceAltBrush" Color="#191B20" />
+    <SolidColorBrush x:Key="OrbitBorderBrush" Color="#333747" />
+    <SolidColorBrush x:Key="OrbitBorderStrongBrush" Color="#30323F" />
+    <SolidColorBrush x:Key="OrbitDividerBrush" Color="#303440" />
+    <SolidColorBrush x:Key="OrbitTextBrush" Color="#EEF0FA" />
+    <SolidColorBrush x:Key="OrbitTextSoftBrush" Color="#F0F5F2" />
+    <SolidColorBrush x:Key="OrbitMutedBrush" Color="#8A90A8" />
+    <SolidColorBrush x:Key="OrbitInputTextBrush" Color="#C4C8DA" />
+    <SolidColorBrush x:Key="OrbitHoverBrush" Color="#282C43" />
+    <SolidColorBrush x:Key="OrbitPressedBrush" Color="#39416B" />
+    <SolidColorBrush x:Key="OrbitPopoverHighlightBrush" Color="#303753" />
+    <SolidColorBrush x:Key="OrbitTrackBrush" Color="#313440" />
+    <SolidColorBrush x:Key="OrbitThumbBrush" Color="#414556" />
+    <SolidColorBrush x:Key="OrbitPreviewBrush" Color="#0AFFFFFF" />
+    <SolidColorBrush x:Key="OrbitPreviewBorderBrush" Color="#12FFFFFF" />
+    <SolidColorBrush x:Key="OrbitPreviewCardBrush" Color="#252838" />
+    <SolidColorBrush x:Key="OrbitHintSurfaceBrush" Color="#0D0E14" />
+    <SolidColorBrush x:Key="OrbitHubRingBrush" Color="#5B8CFF" />
+    <SolidColorBrush x:Key="OrbitInkBrush" Color="#0B0C10" />
+
+    <!-- =====================================================================
+         RADIUS SCALE (use on Border.CornerRadius and template corners)
+         Xs 4  - tiny bars/scroll thumbs
+         Sm 8  - inputs, small buttons, menu items
+         Md 12 - standard buttons, list items, popovers, dialogs
+         Lg 16 - cards, panels
+         Xl 20 - large window surfaces (Quick Notes shell)
+         Xxl 32 - full-bleed radial orbit shell
+         Pill  - fully rounded pills, switches, circular controls
+         ===================================================================== -->
+
+    <CornerRadius x:Key="RadiusXs">4</CornerRadius>
+    <CornerRadius x:Key="RadiusSm">8</CornerRadius>
+    <CornerRadius x:Key="RadiusMd">12</CornerRadius>
+    <CornerRadius x:Key="RadiusLg">16</CornerRadius>
+    <CornerRadius x:Key="RadiusXl">20</CornerRadius>
+    <CornerRadius x:Key="RadiusXxl">32</CornerRadius>
+    <CornerRadius x:Key="RadiusPill">999</CornerRadius>
+    <!-- Compact island capsule radius (must match IslandTransitions' initial radius of 18). -->
+    <CornerRadius x:Key="RadiusIsland">18</CornerRadius>
+
+    <!-- =====================================================================
+         TYPOGRAPHY TOKENS
+         ===================================================================== -->
+
+    <!-- Display face for the island and large numeric headings ("Segoe UI Variable Display"). -->
+    <FontFamily x:Key="IslandFontFamily">Segoe UI Variable Display, Segoe UI</FontFamily>
+    <!-- Text face for secondary windows and forms ("Segoe UI Variable Text"). -->
+    <FontFamily x:Key="IslandTextFontFamily">Segoe UI Variable Text, Segoe UI</FontFamily>
+    <!-- Monospace face for technical values (shortcuts, logs, code). -->
+    <FontFamily x:Key="IslandMonoFontFamily">Cascadia Mono, Consolas</FontFamily>
+    <!-- Sora, bundled with the app, used only by the File Orbit radial UI. -->
+    <FontFamily x:Key="OrbitFontFamily">/DynamicIsland;component/Assets/Fonts/#Sora</FontFamily>
+
+    <!-- Type scale (DIP). Roles: Display 28 / Title 22 / Heading 14 / Body 13 / Subtitle 12 / Caption 11 / Micro 10. -->
+    <sys:Double x:Key="FontSizeDisplay">28</sys:Double>
+    <sys:Double x:Key="FontSizeTitle">22</sys:Double>
+    <sys:Double x:Key="FontSizeHeading">14</sys:Double>
+    <sys:Double x:Key="FontSizeBody">13</sys:Double>
+    <sys:Double x:Key="FontSizeSubtitle">12</sys:Double>
+    <sys:Double x:Key="FontSizeCaption">11</sys:Double>
+    <sys:Double x:Key="FontSizeMicro">10</sys:Double>
+
+</ResourceDictionary>

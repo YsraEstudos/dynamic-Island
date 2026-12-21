@@ -11,9 +11,12 @@ ao commit e à tag publicados. O commit da release leva apenas a mudança de ver
 
 A execução é dividida em duas fases (preparar/empacotar e publicar) e é retomável: se falhar depois do commit ou do push
 da tag, rodar o script de novo no mesmo commit retoma a mesma versão, sem subir o número e sem recriar a Release.
+Só é retomada uma release cujo commit/tag exista e cuja Release ainda não esteja publicada no GitHub; depois de
+publicada, rodar o script de novo (sem -Version) soma mais um número em Directory.Build.props.
 
 .PARAMETER Version
 Número da nova versão (ex.: 0.5.0). Sem ele, sobe o último número (0.4.2 -> 0.4.3), salvo quando retomando uma release.
+Com -Version explícito, uma tag/commit existente sem Release é retomada; se a Release já estiver publicada, nada é feito.
 
 .EXAMPLE
 .\release.ps1
@@ -36,28 +39,70 @@ function Get-HeadSubject {
     return $subject.Trim()
 }
 
-# Uma execução anterior que já criou o commit "Release vX" (e talvez a tag/push/Release) é retomada
-# exatamente na mesma versão, em vez de gerar um novo bump.
+function Test-ReleasePublished([string]$name) {
+    gh release view $name --json tagName 2>$null | Out-Null
+    return $LASTEXITCODE -eq 0
+}
+
+# Heurística de retomada: uma execução anterior que criou o commit "Release vX" no HEAD (e talvez a tag/push) mas
+# ainda não publicou a Release no GitHub é retomada em vX. Se vX já tem Release publicada, isso é uma release
+# concluída: o caso normal soma mais um em Directory.Build.props (a versão atual) e publica a próxima. Com -Version
+# explícito, commit/tag existente sem Release retoma; Release já publicada é no-op; tag de outro commit é erro.
+$nextParts = $currentVersion -split '\.'
+$nextVersion = "$($nextParts[0]).$($nextParts[1]).$([int]$nextParts[2] + 1)"
 $headSubject = Get-HeadSubject
 $resuming = $false
 if ($Version) {
     if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Versão inválida '$Version'. Use o formato 1.2.3." }
-    if ($headSubject -eq "Release v$Version") { $resuming = $true }
+    $tag = "v$Version"
+    $localTagExists = [bool](git tag --list $tag)
+    $remoteTagExists = $false
+    $remoteTagHash = ''
+    if (-not $localTagExists) {
+        $remoteLines = @(git ls-remote --tags origin "refs/tags/$tag")
+        if ($LASTEXITCODE -ne 0) { throw 'git ls-remote falhou.' }
+        if ($remoteLines.Count -gt 0 -and $remoteLines[0]) {
+            $remoteTagExists = $true
+            $remoteTagHash = ($remoteLines[0] -split "`t", 2)[0]
+        }
+    }
+    $artifactExists = ($headSubject -eq "Release $tag") -or $localTagExists -or $remoteTagExists
+    if ($artifactExists) {
+        if (Test-ReleasePublished $tag) {
+            Write-Host "A Release $tag já está publicada. Nada a fazer."
+            return
+        }
+        if ($headSubject -eq "Release $tag") {
+            $resuming = $true
+        }
+        elseif ($localTagExists) {
+            $tagHash = (git rev-list -n 1 $tag | Select-Object -First 1).Trim()
+            $headHashNow = (git rev-parse HEAD | Select-Object -First 1).Trim()
+            if ($tagHash -eq $headHashNow) { $resuming = $true }
+            else { throw "A tag $tag já existe para outro commit (HEAD atual: '$headSubject'). Nada foi enviado." }
+        }
+        elseif ($remoteTagExists) {
+            $headHashNow = (git rev-parse HEAD | Select-Object -First 1).Trim()
+            if ($remoteTagHash -eq $headHashNow) { $resuming = $true }
+            else { throw "A tag $tag já existe no remoto para outro commit (HEAD atual: '$headSubject'). Nada foi enviado." }
+        }
+    }
 }
 elseif ($headSubject -match '^Release v(\d+\.\d+\.\d+)$') {
-    # Usa a versão do próprio commit, não a do arquivo, para retomar exatamente a tag criada.
-    $Version = $Matches[1]
-    $resuming = $true
+    if (-not (Test-ReleasePublished "v$($Matches[1])")) {
+        # Usa a versão do próprio commit, não a do arquivo, para retomar exatamente a tag criada.
+        $Version = $Matches[1]
+        $resuming = $true
+    } else {
+        $Version = $nextVersion
+    }
 }
 else {
-    $Version = "$($Matches[1]).$($Matches[2]).$([int]$Matches[3] + 1)"
+    $Version = $nextVersion
 }
 $tag = "v$Version"
 
-if ($resuming) {
-    Write-Host "Retomando a publicação de $tag (commit atual: $headSubject)..."
-}
-else {
+if (-not $resuming) {
     if (git tag --list $tag) { throw "A tag $tag já existe." }
     $remoteTag = git ls-remote --tags origin "refs/tags/$tag"
     if ($LASTEXITCODE -ne 0) { throw 'git ls-remote falhou.' }
@@ -70,7 +115,7 @@ if ($dirty) {
     throw "Há alterações não commitadas. Faça commit (ou descarte) antes de publicar, para que o zip corresponda ao commit da release:`n$($dirty -join "`n")"
 }
 
-# Gate de testes: as três suítes (Core, Windows, SysGuard) precisam passar antes de qualquer mudança. Não há
+# Gate de testes: as quatro suítes (Core, App, Windows, SysGuard) precisam passar antes de qualquer mudança. Não há
 # opção de pular. O testhost do sandbox pode não conseguir gravar em %TEMP%; por isso os testes usam uma pasta
 # dentro de release-out/ (ignorada pelo git), que é apagada junto com o resto da saída da release.
 # WindowsClipboardServiceTests.ExcludedFormat_IsIgnored_WhileNormalCopyIsCaptured depende do clipboard real e é
@@ -86,9 +131,10 @@ function Invoke-TestGate {
     try {
         Write-Host 'Rodando os testes...'
         # Uma suíte por vez: os testes de input/clipboard/timing compartilham o SO e ficam instáveis quando as
-        # três suítes rodam em paralelo sob carga (SettingsTamperWatch/Input já falharam assim).
+        # quatro suítes rodam em paralelo sob carga (SettingsTamperWatch/Input já falharam assim).
         $projects = @(
             'tests/Island.Core.Tests/Island.Core.Tests.csproj',
+            'tests/Island.App.Tests/Island.App.Tests.csproj',
             'tests/Island.Windows.Tests/Island.Windows.Tests.csproj',
             'tools/SysGuard.Tests/SysGuard.Tests.csproj'
         )
@@ -146,20 +192,37 @@ function Build-ReleaseArtifact {
 }
 
 # ---- Fase 1: preparar e empacotar (nada é enviado ao GitHub ainda) ----
-Invoke-TestGate
-
 $originalProps = $text
-if (-not $resuming) {
+$zip = Join-Path $PSScriptRoot "release-out\DynamicIsland-$Version-win-x64.zip"
+if ($resuming) {
+    Write-Host "Retomando a publicação de $tag (commit atual: $headSubject)..."
+    if (Test-Path -LiteralPath $zip) {
+        Write-Host "Pulando testes e build: commit/tag já existem e o zip de release-out será reaproveitado."
+    }
+    else {
+        # O commit já passou pelo gate de testes; sem o zip anterior, só recompila a partir do commit atual.
+        try {
+            $zip = Build-ReleaseArtifact
+        }
+        catch {
+            Set-Content -LiteralPath $props -Value $originalProps -NoNewline
+            throw
+        }
+    }
+}
+else {
+    Invoke-TestGate
+
     $text = $text -replace '<Version>[^<]+</Version>', "<Version>$Version</Version>"
     Set-Content -LiteralPath $props -Value $text -NoNewline
-}
 
-try {
-    $zip = Build-ReleaseArtifact
-}
-catch {
-    Set-Content -LiteralPath $props -Value $originalProps -NoNewline
-    throw
+    try {
+        $zip = Build-ReleaseArtifact
+    }
+    catch {
+        Set-Content -LiteralPath $props -Value $originalProps -NoNewline
+        throw
+    }
 }
 
 # ---- Fase 2: publicar (retomável; cada passo verifica o estado remoto antes de repetir) ----
@@ -180,9 +243,20 @@ $tagCommit = (git rev-list -n 1 $tag).Trim()
 $headCommit = (git rev-parse HEAD).Trim()
 if ($tagCommit -ne $headCommit) { throw "A tag $tag aponta para $tagCommit, mas HEAD é $headCommit. Nada foi enviado; resolva a tag antes de retomar." }
 
-git push origin HEAD
-if ($LASTEXITCODE -ne 0) {
-    throw "git push de main falhou. O commit local e o zip em release-out\DynamicIsland-$Version-win-x64.zip estão prontos; rode .\release.ps1 novamente para retomar $tag sem subir a versão."
+$branch = (git rev-parse --abbrev-ref HEAD | Select-Object -First 1).Trim()
+if ($LASTEXITCODE -ne 0) { throw 'git rev-parse falhou.' }
+if ($branch -eq 'HEAD') { throw 'O repositório está em HEAD destacado; faça checkout de uma branch antes de publicar.' }
+$remoteBranch = @(git ls-remote origin "refs/heads/$branch")
+if ($LASTEXITCODE -ne 0) { throw 'git ls-remote falhou.' }
+$remoteHeadCommit = if ($remoteBranch.Count -gt 0 -and $remoteBranch[0]) { ($remoteBranch[0] -split "`t", 2)[0] } else { '' }
+if ($remoteHeadCommit -ne $headCommit) {
+    git push origin HEAD
+    if ($LASTEXITCODE -ne 0) {
+        throw "git push de $branch falhou. O commit local e o zip em release-out\DynamicIsland-$Version-win-x64.zip estão prontos; rode .\release.ps1 novamente para retomar $tag sem subir a versão."
+    }
+}
+else {
+    Write-Host "A branch $branch já está sincronizada com o remoto."
 }
 
 $remoteTag = git ls-remote --tags origin "refs/tags/$tag"

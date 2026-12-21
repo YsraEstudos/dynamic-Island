@@ -104,7 +104,7 @@ public sealed class FileTransferDriverTests
     private static string HashOf(byte[] data) => Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
 
     [Fact]
-    public void Transfer_completes_on_both_sides_and_records_history()
+    public async Task Transfer_completes_on_both_sides_and_records_history()
     {
         var sourceDirectory = TestPaths.NewDirectory();
         var targetDirectory = TestPaths.NewDirectory();
@@ -124,15 +124,17 @@ public sealed class FileTransferDriverTests
                 var sendTask = FileTransferDriver.SendAsync(senderSide, sender!, "par", history);
                 var receiveTask = FileTransferDriver.ReceiveAsync(receiverSide, targetDirectory, "par", accept: _ => true, history);
 
-                Task.WaitAll([sendTask, receiveTask], TimeSpan.FromSeconds(30));
+                await TestWait.WhenAll(TimeSpan.FromSeconds(30), null, sendTask, receiveTask);
 
-                Assert.True(sendTask.Result.Ok, sendTask.Result.Error);
-                Assert.True(receiveTask.Result.Ok, receiveTask.Result.Error);
-                Assert.Equal(content.Length, receiveTask.Result.Bytes);
+                var sent = await sendTask;
+                var received = await receiveTask;
+                Assert.True(sent.Ok, sent.Error);
+                Assert.True(received.Ok, received.Error);
+                Assert.Equal(content.Length, received.Bytes);
 
-                Assert.NotNull(receiveTask.Result.LocalPath);
-                Assert.Equal(content, File.ReadAllBytes(receiveTask.Result.LocalPath!));
-                Assert.Equal("relatório final.bin", Path.GetFileName(receiveTask.Result.LocalPath));
+                Assert.NotNull(received.LocalPath);
+                Assert.Equal(content, File.ReadAllBytes(received.LocalPath!));
+                Assert.Equal("relatório final.bin", Path.GetFileName(received.LocalPath));
 
                 var records = history.ReadRecent();
                 Assert.Equal(2, records.Count);
@@ -150,7 +152,7 @@ public sealed class FileTransferDriverTests
     }
 
     [Fact]
-    public void Rejected_offer_creates_no_file()
+    public async Task Rejected_offer_creates_no_file()
     {
         var sourceDirectory = TestPaths.NewDirectory();
         var targetDirectory = TestPaths.NewDirectory();
@@ -167,10 +169,10 @@ public sealed class FileTransferDriverTests
                 var sendTask = FileTransferDriver.SendAsync(senderSide, sender!, "par");
                 var receiveTask = FileTransferDriver.ReceiveAsync(receiverSide, targetDirectory, "par", accept: _ => false);
 
-                Task.WaitAll([sendTask, receiveTask], TimeSpan.FromSeconds(20));
+                await TestWait.WhenAll(TimeSpan.FromSeconds(20), null, sendTask, receiveTask);
 
-                Assert.Equal(TransferOutcome.Rejected, sendTask.Result.Outcome);
-                Assert.Equal(TransferOutcome.Rejected, receiveTask.Result.Outcome);
+                Assert.Equal(TransferOutcome.Rejected, (await sendTask).Outcome);
+                Assert.Equal(TransferOutcome.Rejected, (await receiveTask).Outcome);
                 Assert.Empty(Directory.GetFiles(targetDirectory, "*", SearchOption.AllDirectories));
             }
         }
@@ -182,7 +184,7 @@ public sealed class FileTransferDriverTests
     }
 
     [Fact]
-    public void Wrong_hash_is_refused_and_nothing_is_published()
+    public async Task Wrong_hash_is_refused_and_nothing_is_published()
     {
         var targetDirectory = TestPaths.NewDirectory();
         try
@@ -194,18 +196,19 @@ public sealed class FileTransferDriverTests
             var receiveTask = FileTransferDriver.ReceiveAsync(receiverSide, targetDirectory, "par", accept: _ => true);
 
             var offer = new TransferOffer("aaaa1111", "mentira.bin", content.Length, wrongHash);
-            senderSide.SendAsync(ConnectKinds.TransferOffer, FileTransferProtocol.BuildOffer(offer), CancellationToken.None).GetAwaiter().GetResult();
-            var (status, frame, _) = senderSide.ReceiveAsync(CancellationToken.None).GetAwaiter().GetResult();
+            await senderSide.SendAsync(ConnectKinds.TransferOffer, FileTransferProtocol.BuildOffer(offer), CancellationToken.None);
+            var (status, frame, _) = await senderSide.ReceiveAsync(CancellationToken.None);
             Assert.Equal(ConnectKinds.TransferAccept, frame!.Kind);
 
-            senderSide.SendAsync(ConnectKinds.Chunk, FileTransferProtocol.BuildChunk(offer.TransferId, 0, 0, content), CancellationToken.None).GetAwaiter().GetResult();
-            senderSide.SendAsync(ConnectKinds.FileEnd, FileTransferProtocol.BuildFileEnd(offer.TransferId, content.Length, wrongHash), CancellationToken.None).GetAwaiter().GetResult();
+            await senderSide.SendAsync(ConnectKinds.Chunk, FileTransferProtocol.BuildChunk(offer.TransferId, 0, 0, content), CancellationToken.None);
+            await senderSide.SendAsync(ConnectKinds.FileEnd, FileTransferProtocol.BuildFileEnd(offer.TransferId, content.Length, wrongHash), CancellationToken.None);
 
-            var (finalStatus, finalFrame, _) = senderSide.ReceiveAsync(CancellationToken.None).GetAwaiter().GetResult();
+            var (finalStatus, finalFrame, _) = await senderSide.ReceiveAsync(CancellationToken.None);
 
-            Assert.True(receiveTask.Wait(TimeSpan.FromSeconds(20)));
-            Assert.Equal(TransferOutcome.Failed, receiveTask.Result.Outcome);
-            Assert.Contains("hash", receiveTask.Result.Error!, StringComparison.OrdinalIgnoreCase);
+            Assert.True(await TestWait.Completes(receiveTask, TimeSpan.FromSeconds(20)));
+            var received = await receiveTask;
+            Assert.Equal(TransferOutcome.Failed, received.Outcome);
+            Assert.Contains("hash", received.Error!, StringComparison.OrdinalIgnoreCase);
             Assert.Equal(ConnectKinds.FileCancel, finalFrame!.Kind);
             Assert.False(File.Exists(Path.Combine(targetDirectory, "mentira.bin")));
             Assert.False(Directory.Exists(StagingFile.StagingDirectory(targetDirectory)));
@@ -219,7 +222,7 @@ public sealed class FileTransferDriverTests
     }
 
     [Fact]
-    public void Chunk_out_of_order_is_refused()
+    public async Task Chunk_out_of_order_is_refused()
     {
         var targetDirectory = TestPaths.NewDirectory();
         try
@@ -229,15 +232,16 @@ public sealed class FileTransferDriverTests
             var receiveTask = FileTransferDriver.ReceiveAsync(receiverSide, targetDirectory, "par", accept: _ => true);
 
             var offer = new TransferOffer("bbbb2222", "ordem.bin", content.Length, HashOf(content));
-            senderSide.SendAsync(ConnectKinds.TransferOffer, FileTransferProtocol.BuildOffer(offer), CancellationToken.None).GetAwaiter().GetResult();
-            senderSide.ReceiveAsync(CancellationToken.None).GetAwaiter().GetResult();
+            await senderSide.SendAsync(ConnectKinds.TransferOffer, FileTransferProtocol.BuildOffer(offer), CancellationToken.None);
+            await senderSide.ReceiveAsync(CancellationToken.None);
 
             // Offset errado de propósito.
-            senderSide.SendAsync(ConnectKinds.Chunk, FileTransferProtocol.BuildChunk(offer.TransferId, 0, 5, content), CancellationToken.None).GetAwaiter().GetResult();
+            await senderSide.SendAsync(ConnectKinds.Chunk, FileTransferProtocol.BuildChunk(offer.TransferId, 0, 5, content), CancellationToken.None);
 
-            Assert.True(receiveTask.Wait(TimeSpan.FromSeconds(20)));
-            Assert.Equal(TransferOutcome.Failed, receiveTask.Result.Outcome);
-            Assert.Contains("ordem", receiveTask.Result.Error!, StringComparison.OrdinalIgnoreCase);
+            Assert.True(await TestWait.Completes(receiveTask, TimeSpan.FromSeconds(20)));
+            var received = await receiveTask;
+            Assert.Equal(TransferOutcome.Failed, received.Outcome);
+            Assert.Contains("ordem", received.Error!, StringComparison.OrdinalIgnoreCase);
             Assert.False(File.Exists(Path.Combine(targetDirectory, "ordem.bin")));
         }
         finally
@@ -247,7 +251,7 @@ public sealed class FileTransferDriverTests
     }
 
     [Fact]
-    public void A_dropped_carrier_leaves_no_partial_file()
+    public async Task A_dropped_carrier_leaves_no_partial_file()
     {
         var sourceDirectory = TestPaths.NewDirectory();
         var targetDirectory = TestPaths.NewDirectory();
@@ -262,14 +266,14 @@ public sealed class FileTransferDriverTests
                 var (senderSide, receiverSide) = MemoryTransport.CreatePair();
                 var receiveTask = FileTransferDriver.ReceiveAsync(receiverSide, targetDirectory, "par", accept: _ => true);
 
-                senderSide.SendAsync(ConnectKinds.TransferOffer, FileTransferProtocol.BuildOffer(sender!.Offer), CancellationToken.None).GetAwaiter().GetResult();
-                senderSide.ReceiveAsync(CancellationToken.None).GetAwaiter().GetResult();
+                await senderSide.SendAsync(ConnectKinds.TransferOffer, FileTransferProtocol.BuildOffer(sender!.Offer), CancellationToken.None);
+                await senderSide.ReceiveAsync(CancellationToken.None);
 
                 senderSenderSendFirstChunk(senderSide, sender);
                 senderSide.Dispose();
 
-                Assert.True(receiveTask.Wait(TimeSpan.FromSeconds(20)));
-                Assert.Equal(TransferOutcome.Interrupted, receiveTask.Result.Outcome);
+                Assert.True(await TestWait.Completes(receiveTask, TimeSpan.FromSeconds(20)));
+                Assert.Equal(TransferOutcome.Interrupted, (await receiveTask).Outcome);
                 Assert.False(File.Exists(Path.Combine(targetDirectory, "cai.bin")));
                 Assert.False(Directory.Exists(StagingFile.StagingDirectory(targetDirectory)));
             }
@@ -292,7 +296,7 @@ public sealed class FileTransferDriverTests
     }
 
     [Fact]
-    public void Heartbeat_pings_do_not_break_the_transfer()
+    public async Task Heartbeat_pings_do_not_break_the_transfer()
     {
         var sourceDirectory = TestPaths.NewDirectory();
         var targetDirectory = TestPaths.NewDirectory();
@@ -311,14 +315,16 @@ public sealed class FileTransferDriverTests
                 var receiveTask = FileTransferDriver.ReceiveAsync(receiverSide, targetDirectory, "par", accept: _ => true);
 
                 // PING no meio do caminho: os dois lados precisam responder/ignorar sem quebrar a transferência.
-                receiverSide.SendAsync(ConnectKinds.Ping, null, CancellationToken.None).GetAwaiter().GetResult();
-                senderSide.SendAsync(ConnectKinds.Ping, null, CancellationToken.None).GetAwaiter().GetResult();
+                await receiverSide.SendAsync(ConnectKinds.Ping, null, CancellationToken.None);
+                await senderSide.SendAsync(ConnectKinds.Ping, null, CancellationToken.None);
 
-                Task.WaitAll([sendTask, receiveTask], TimeSpan.FromSeconds(30));
+                await TestWait.WhenAll(TimeSpan.FromSeconds(30), null, sendTask, receiveTask);
 
-                Assert.True(sendTask.Result.Ok, sendTask.Result.Error);
-                Assert.True(receiveTask.Result.Ok, receiveTask.Result.Error);
-                Assert.Equal(content, File.ReadAllBytes(receiveTask.Result.LocalPath!));
+                var sent = await sendTask;
+                var received = await receiveTask;
+                Assert.True(sent.Ok, sent.Error);
+                Assert.True(received.Ok, received.Error);
+                Assert.Equal(content, File.ReadAllBytes(received.LocalPath!));
             }
         }
         finally
@@ -332,7 +338,7 @@ public sealed class FileTransferDriverTests
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]
-    public void Offer_already_read_can_be_handed_to_the_receiver(bool revokeBeforeCommit, bool revokeSend)
+    public async Task Offer_already_read_can_be_handed_to_the_receiver(bool revokeBeforeCommit, bool revokeSend)
     {
         var sourceDirectory = TestPaths.NewDirectory();
         var targetDirectory = TestPaths.NewDirectory();
@@ -357,7 +363,7 @@ public sealed class FileTransferDriverTests
                 var sendTask = FileTransferDriver.SendAsync(senderSide, sender, "par", progress: sendProgress,
                     canSend: () => canSend);
 
-                var (status, frame, _) = receiverSide.ReceiveAsync(CancellationToken.None).GetAwaiter().GetResult();
+                var (status, frame, _) = await receiverSide.ReceiveAsync(CancellationToken.None);
                 Assert.True(FileTransferProtocol.TryParseOffer(frame!.PayloadJson, out var parsed, out _));
 
                 bool authorized = true;
@@ -368,15 +374,16 @@ public sealed class FileTransferDriverTests
                 var receiveTask = FileTransferDriver.ReceiveOfferedAsync(receiverSide, parsed!, targetDirectory, "par",
                     progress: progress, canReceive: () => authorized);
 
-                Assert.True(Task.WaitAll([sendTask, receiveTask], TimeSpan.FromSeconds(30)));
+                await TestWait.WhenAll(TimeSpan.FromSeconds(30), null, sendTask, receiveTask);
+                var received = await receiveTask;
                 if (revokeBeforeCommit || revokeSend)
                 {
-                    Assert.False(receiveTask.Result.Ok);
+                    Assert.False(received.Ok);
                     Assert.Empty(Directory.EnumerateFiles(targetDirectory));
                     return;
                 }
-                Assert.True(receiveTask.Result.Ok, receiveTask.Result.Error);
-                Assert.Equal(File.ReadAllText(source), File.ReadAllText(receiveTask.Result.LocalPath!));
+                Assert.True(received.Ok, received.Error);
+                Assert.Equal(File.ReadAllText(source), File.ReadAllText(received.LocalPath!));
                 _ = status;
             }
         }

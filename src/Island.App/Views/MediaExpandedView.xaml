@@ -50,7 +50,7 @@
                 </Grid.ColumnDefinitions>
 
                 <Grid Grid.Column="0" Width="52" Height="52">
-                    <Border CornerRadius="12" Background="{StaticResource ArtPlaceholderBrush}">
+                    <Border CornerRadius="{StaticResource RadiusMd}" Background="{StaticResource ArtPlaceholderBrush}">
                         <Viewbox Width="22" Height="22"
                                  HorizontalAlignment="Center" VerticalAlignment="Center"
                                  Visibility="{Binding Thumbnail, Converter={StaticResource NullToVisibility}}">
@@ -64,7 +64,7 @@
                             </Canvas>
                         </Viewbox>
                     </Border>
-                    <Border CornerRadius="12">
+                    <Border CornerRadius="{StaticResource RadiusMd}">
                         <Border.Background>
                             <ImageBrush ImageSource="{Binding Thumbnail}" Stretch="UniformToFill" />
                         </Border.Background>

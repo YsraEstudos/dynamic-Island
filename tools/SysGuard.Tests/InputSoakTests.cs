@@ -29,7 +29,7 @@ public sealed class InputSoakTests
     }
 
     [Fact]
-    public void A_hundred_dropped_sessions_never_leave_anything_pressed()
+    public async Task A_hundred_dropped_sessions_never_leave_anything_pressed()
     {
         const int iterations = 100;
         int released = 0;
@@ -38,7 +38,7 @@ public sealed class InputSoakTests
         {
             var (sender, receiver, sink, run, wire) = Rig();
 
-            Assert.True(sender.TryEnterAsync(0.5, 0.5, TimeSpan.FromSeconds(5), CancellationToken.None).GetAwaiter().GetResult(),
+            Assert.True(await sender.TryEnterAsync(0.5, 0.5, TimeSpan.FromSeconds(5), CancellationToken.None),
                 "ENTER falhou na iteração " + index);
 
             Press(sender);
@@ -48,7 +48,7 @@ public sealed class InputSoakTests
             // Derruba o canal sem LEAVE/RELEASE_ALL: o receptor tem que soltar sozinho.
             wire.Dispose();
 
-            Assert.True(run.Wait(TimeSpan.FromSeconds(5)), "a sessão não terminou na iteração " + index);
+            Assert.True(await TestWait.Completes(run, TimeSpan.FromSeconds(5)), "a sessão não terminou na iteração " + index);
             Assert.False(receiver.IsControlling, "continuou controlando na iteração " + index);
             Assert.True(sink.ReleaseAllCount >= 1, "não soltou na iteração " + index);
             Assert.Equal(0, sink.HeldKeys);
@@ -63,7 +63,7 @@ public sealed class InputSoakTests
     }
 
     [Fact]
-    public void A_hundred_clean_returns_never_leave_anything_pressed()
+    public async Task A_hundred_clean_returns_never_leave_anything_pressed()
     {
         const int iterations = 100;
 
@@ -71,18 +71,18 @@ public sealed class InputSoakTests
         {
             var (sender, receiver, sink, run, wire) = Rig();
 
-            Assert.True(sender.TryEnterAsync(0.3, 0.7, TimeSpan.FromSeconds(5), CancellationToken.None).GetAwaiter().GetResult(),
+            Assert.True(await sender.TryEnterAsync(0.3, 0.7, TimeSpan.FromSeconds(5), CancellationToken.None),
                 "ENTER falhou na iteração " + index);
 
             Press(sender);
             Assert.True(SpinWait.SpinUntil(() => sink.HeldKeys >= 2, TimeSpan.FromSeconds(5)), "teclas não chegaram na iteração " + index);
 
-            sender.LeaveAsync("voltou", CancellationToken.None).GetAwaiter().GetResult();
+            await sender.LeaveAsync("voltou", CancellationToken.None);
             Assert.True(SpinWait.SpinUntil(() => sink.ReleaseAllCount >= 1 && sink.HeldKeys == 0, TimeSpan.FromSeconds(5)),
                 "não soltou no LEAVE da iteração " + index);
 
             wire.Dispose();
-            run.Wait(TimeSpan.FromSeconds(5));
+            await TestWait.WhenAll(TimeSpan.FromSeconds(5), null, run);
 
             Assert.False(sender.IsActive);
             Assert.False(receiver.IsControlling);
@@ -93,7 +93,7 @@ public sealed class InputSoakTests
     }
 
     [Fact]
-    public void A_hundred_emergencies_never_leave_anything_pressed()
+    public async Task A_hundred_emergencies_never_leave_anything_pressed()
     {
         const int iterations = 100;
 
@@ -101,18 +101,18 @@ public sealed class InputSoakTests
         {
             var (sender, receiver, sink, run, wire) = Rig();
 
-            Assert.True(sender.TryEnterAsync(0.1, 0.9, TimeSpan.FromSeconds(5), CancellationToken.None).GetAwaiter().GetResult(),
+            Assert.True(await sender.TryEnterAsync(0.1, 0.9, TimeSpan.FromSeconds(5), CancellationToken.None),
                 "ENTER falhou na iteração " + index);
 
             Press(sender);
             Assert.True(SpinWait.SpinUntil(() => sink.HeldButtons >= 2, TimeSpan.FromSeconds(5)), "botões não chegaram na iteração " + index);
 
-            sender.EmergencyReleaseAsync(CancellationToken.None).GetAwaiter().GetResult();
+            await sender.EmergencyReleaseAsync(CancellationToken.None);
             Assert.True(SpinWait.SpinUntil(() => sink.ReleaseAllCount >= 1 && sink.HeldKeys == 0, TimeSpan.FromSeconds(5)),
                 "não soltou na emergência da iteração " + index);
 
             wire.Dispose();
-            run.Wait(TimeSpan.FromSeconds(5));
+            await TestWait.WhenAll(TimeSpan.FromSeconds(5), null, run);
 
             sender.Dispose();
             receiver.Dispose();

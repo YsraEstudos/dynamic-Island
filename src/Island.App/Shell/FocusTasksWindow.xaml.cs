@@ -75,7 +75,7 @@ public partial class FocusTasksWindow : Window
         if (_open is { IsVisible: true })
         {
             if (_open.WindowState == WindowState.Minimized) _open.WindowState = WindowState.Normal;
-            _open.Activate();
+            WindowActivation.BringToFront(_open);
             _open.NewTaskBox.Focus();
             return;
         }
@@ -84,7 +84,7 @@ public partial class FocusTasksWindow : Window
         if (owner is not null) window.Owner = owner;
         _open = window;
         window.Show();
-        window.Activate();
+        WindowActivation.BringToFront(window);
         window.NewTaskBox.Focus();
     }
 

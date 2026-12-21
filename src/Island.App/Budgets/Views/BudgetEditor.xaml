@@ -9,7 +9,7 @@
         <Expander x:Name="Editor"
                   Header="Configurar"
                   Foreground="{StaticResource Budget.TextBrush}"
-                  FontFamily="Segoe UI Variable Text"
+                  FontFamily="{StaticResource IslandTextFontFamily}"
                   FontSize="14"
                   FontWeight="SemiBold">
             <StackPanel Margin="0,12,0,0">

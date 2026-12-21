@@ -17,9 +17,7 @@
         TextOptions.TextFormattingMode="Display"
         UseLayoutRounding="True">
     <Window.Resources>
-        <SolidColorBrush x:Key="FocusTaskCardBrush" Color="#232326" />
-        <SolidColorBrush x:Key="FocusTaskActiveBrush" Color="#2B2216" />
-        <SolidColorBrush x:Key="FocusTaskInputBrush" Color="#2C2C2E" />
+        <!-- Focus task palette tokens (FocusTaskCardBrush, FocusTaskActiveBrush, FocusTaskInputBrush) live in Styles/Tokens.xaml. -->
 
         <Style x:Key="FocusTaskActionButtonStyle" TargetType="Button">
             <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
@@ -32,12 +30,16 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Border x:Name="Root" Background="{TemplateBinding Background}"
-                                Padding="{TemplateBinding Padding}" CornerRadius="11">
+                                BorderBrush="Transparent" BorderThickness="1"
+                                Padding="{TemplateBinding Padding}" CornerRadius="{StaticResource RadiusMd}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Root" Property="Opacity" Value="0.84" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Root" Property="BorderBrush" Value="{StaticResource TextPrimaryBrush}" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="Root" Property="Opacity" Value="0.4" />
@@ -59,12 +61,19 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="Root" Background="{TemplateBinding Background}" CornerRadius="9">
+                        <Border x:Name="Root" Background="{TemplateBinding Background}"
+                                BorderBrush="Transparent" BorderThickness="1" CornerRadius="{StaticResource RadiusSm}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Root" Property="Background" Value="{StaticResource MenuHoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Root" Property="BorderBrush" Value="{StaticResource TextPrimaryBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.4" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -82,13 +91,17 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="Root" Background="{TemplateBinding Background}" CornerRadius="12"
+                        <Border x:Name="Root" Background="{TemplateBinding Background}" CornerRadius="{StaticResource RadiusMd}"
+                                BorderBrush="Transparent" BorderThickness="1"
                                 Padding="{TemplateBinding Padding}">
                             <ContentPresenter />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Root" Property="Background" Value="#2C2C2E" />
+                                <Setter TargetName="Root" Property="Background" Value="{StaticResource SurfaceControlBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Root" Property="BorderBrush" Value="{StaticResource TextPrimaryBrush}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -138,7 +151,7 @@
 
         <!-- New task -->
         <Border Grid.Row="1" Margin="0,16,0,0" Background="{StaticResource FocusTaskInputBrush}"
-                CornerRadius="14" Padding="12,8,8,8">
+                CornerRadius="{StaticResource RadiusMd}" Padding="12,8,8,8">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -155,7 +168,7 @@
                 </Grid>
 
                 <!-- Planned pomodoros of the new task -->
-                <Border Grid.Column="1" Margin="8,0,0,0" Background="#1C1C1E" CornerRadius="10"
+                <Border Grid.Column="1" Margin="8,0,0,0" Background="{StaticResource SurfaceRaisedBrush}" CornerRadius="{StaticResource RadiusMd}"
                         Padding="2" VerticalAlignment="Center"
                         ToolTip="Quantos pomodoros você espera dedicar a esta tarefa">
                     <StackPanel Orientation="Horizontal">
@@ -173,13 +186,13 @@
 
                 <Button x:Name="AddButton" Grid.Column="2" Margin="8,0,0,0" Content="Adicionar"
                         Style="{StaticResource FocusTaskActionButtonStyle}"
-                        Background="#26382C" Foreground="{StaticResource AccentGreenBrush}" />
+                        Background="{StaticResource FocusTaskDoneSoftBrush}" Foreground="{StaticResource AccentGreenBrush}" />
             </Grid>
         </Border>
 
         <!-- Status / save error -->
         <Border x:Name="StatusBanner" Grid.Row="2" Margin="0,10,0,0" Visibility="Collapsed"
-                Background="#33261A" CornerRadius="10" Padding="12,9">
+                Background="{StaticResource FocusTaskWarnSoftBrush}" CornerRadius="{StaticResource RadiusMd}" Padding="12,9">
             <TextBlock x:Name="StatusText" TextWrapping="Wrap" FontSize="12"
                        Foreground="{StaticResource AccentOrangeBrush}" />
         </Border>

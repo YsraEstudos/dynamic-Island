@@ -8,49 +8,39 @@
         ResizeMode="NoResize"
         WindowStartupLocation="CenterScreen"
         ShowInTaskbar="True"
-        Background="#121212"
-        Foreground="#FFFFFF"
-        FontFamily="Segoe UI Variable Text, Segoe UI"
-        FontSize="13"
+        Background="{StaticResource WindowBackgroundBrush}"
+        Foreground="{StaticResource TextPrimaryBrush}"
+        FontFamily="{StaticResource IslandTextFontFamily}"
+        FontSize="{StaticResource FontSizeBody}"
         TextOptions.TextFormattingMode="Display"
         UseLayoutRounding="True">
 
     <Window.Resources>
 
-        <!-- Palette (local to this window) -->
-        <SolidColorBrush x:Key="SettingsBackgroundBrush" Color="#121212"/>
-        <SolidColorBrush x:Key="SettingsSurfaceBrush" Color="#1C1C1E"/>
-        <SolidColorBrush x:Key="SettingsRaisedBrush" Color="#2C2C2E"/>
-        <SolidColorBrush x:Key="SettingsTrackBrush" Color="#3A3A3C"/>
-        <SolidColorBrush x:Key="SettingsDividerBrush" Color="#2C2C2E"/>
-        <SolidColorBrush x:Key="SettingsBorderBrush" Color="#3A3A3C"/>
-        <SolidColorBrush x:Key="SettingsTextBrush" Color="#FFFFFF"/>
-        <SolidColorBrush x:Key="SettingsMutedBrush" Color="#8E8E93"/>
-        <SolidColorBrush x:Key="SettingsAccentBrush" Color="#0A84FF"/>
-        <SolidColorBrush x:Key="SettingsAccentSoftBrush" Color="#330A84FF"/>
+        <!-- Palette lives in Styles/Tokens.xaml (core semantic tokens: SurfaceRaisedBrush, TextMutedBrush, AccentBrush, ...). -->
 
         <!-- Text -->
         <Style x:Key="SettingsSubtitle" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{StaticResource SettingsMutedBrush}"/>
+            <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
             <Setter Property="FontSize" Value="12"/>
             <Setter Property="Margin" Value="0,2,0,0"/>
         </Style>
 
         <Style x:Key="SettingsSectionHeader" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{StaticResource SettingsMutedBrush}"/>
+            <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
             <Setter Property="FontSize" Value="11"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Margin" Value="0,10,0,4"/>
         </Style>
 
         <Style x:Key="SettingsRowLabel" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{StaticResource SettingsTextBrush}"/>
+            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
 
         <Style x:Key="SettingsRowValue" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{StaticResource SettingsMutedBrush}"/>
+            <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
             <Setter Property="FontSize" Value="12"/>
             <Setter Property="MinWidth" Value="64"/>
             <Setter Property="TextAlignment" Value="Right"/>
@@ -58,7 +48,7 @@
         </Style>
 
         <Style x:Key="SettingsRowDescription" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{StaticResource SettingsMutedBrush}"/>
+            <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
             <Setter Property="FontSize" Value="11.5"/>
             <Setter Property="TextWrapping" Value="Wrap"/>
             <Setter Property="Margin" Value="0,2,0,0"/>
@@ -66,7 +56,7 @@
 
         <!-- Containers -->
         <Style x:Key="SettingsCard" TargetType="Border">
-            <Setter Property="Background" Value="{StaticResource SettingsSurfaceBrush}"/>
+            <Setter Property="Background" Value="{StaticResource SurfaceRaisedBrush}"/>
             <Setter Property="CornerRadius" Value="12"/>
             <Setter Property="Padding" Value="16,2,16,8"/>
             <Setter Property="Margin" Value="0,0,0,12"/>
@@ -74,12 +64,12 @@
 
         <Style x:Key="SettingsDivider" TargetType="Border">
             <Setter Property="Height" Value="1"/>
-            <Setter Property="Background" Value="{StaticResource SettingsDividerBrush}"/>
+            <Setter Property="Background" Value="{StaticResource SurfaceControlBrush}"/>
         </Style>
 
         <!-- Slider: thin dark track, blue fill up to the thumb, white knob -->
         <ControlTemplate x:Key="SettingsThumbTemplate" TargetType="Thumb">
-            <Ellipse Fill="#FFFFFF" Stretch="Fill"/>
+            <Ellipse Fill="{StaticResource TextPrimaryBrush}" Stretch="Fill"/>
         </ControlTemplate>
 
         <Style x:Key="SettingsTrackFill" TargetType="RepeatButton">
@@ -89,8 +79,8 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="RepeatButton">
                         <Grid Background="Transparent">
-                            <Border Height="4" CornerRadius="2" VerticalAlignment="Center"
-                                    Background="{StaticResource SettingsAccentBrush}"/>
+                            <Border Height="4" CornerRadius="{StaticResource RadiusPill}" VerticalAlignment="Center"
+                                    Background="{StaticResource AccentBrush}"/>
                         </Grid>
                     </ControlTemplate>
                 </Setter.Value>
@@ -115,8 +105,14 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="Slider">
                         <Grid VerticalAlignment="Center">
-                            <Border Height="4" CornerRadius="2" VerticalAlignment="Center"
-                                    Background="{StaticResource SettingsTrackBrush}"/>
+                            <Border x:Name="SliderFocusRing"
+                                    Margin="-4,-8,-4,-8"
+                                    CornerRadius="{StaticResource RadiusSm}"
+                                    BorderThickness="1"
+                                    BorderBrush="Transparent"
+                                    IsHitTestVisible="False"/>
+                            <Border Height="4" CornerRadius="{StaticResource RadiusPill}" VerticalAlignment="Center"
+                                    Background="{StaticResource DividerBrush}"/>
                             <Track x:Name="PART_Track">
                                 <Track.DecreaseRepeatButton>
                                     <RepeatButton Command="{x:Static Slider.DecreaseLarge}"
@@ -132,6 +128,11 @@
                                 </Track.Thumb>
                             </Track>
                         </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="SliderFocusRing" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
@@ -146,23 +147,37 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ToggleButton">
-                        <Border x:Name="SwitchTrack"
-                                CornerRadius="12"
-                                Padding="3"
-                                Background="{StaticResource SettingsTrackBrush}">
-                            <Ellipse x:Name="SwitchKnob"
-                                     Width="18" Height="18"
-                                     Fill="#FFFFFF"
-                                     HorizontalAlignment="Left"
-                                     VerticalAlignment="Center"/>
-                        </Border>
+                        <Grid>
+                            <Border x:Name="SwitchFocusRing"
+                                    CornerRadius="{StaticResource RadiusPill}"
+                                    BorderThickness="1.5"
+                                    BorderBrush="Transparent"
+                                    Margin="-2"
+                                    IsHitTestVisible="False"/>
+                            <Border x:Name="SwitchTrack"
+                                    CornerRadius="{StaticResource RadiusPill}"
+                                    Padding="3"
+                                    Background="{StaticResource DividerBrush}">
+                                <Ellipse x:Name="SwitchKnob"
+                                         Width="18" Height="18"
+                                         Fill="{StaticResource TextPrimaryBrush}"
+                                         HorizontalAlignment="Left"
+                                         VerticalAlignment="Center"/>
+                            </Border>
+                        </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="SwitchTrack" Property="Background" Value="{StaticResource SettingsAccentBrush}"/>
+                                <Setter TargetName="SwitchTrack" Property="Background" Value="{StaticResource AccentBrush}"/>
                                 <Setter TargetName="SwitchKnob" Property="HorizontalAlignment" Value="Right"/>
                             </Trigger>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="SwitchTrack" Property="Opacity" Value="0.85"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="SwitchFocusRing" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="SwitchTrack" Property="Opacity" Value="0.4"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -178,24 +193,24 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="ToggleButton">
                         <Border x:Name="ComboBorder"
-                                Background="{StaticResource SettingsRaisedBrush}"
-                                BorderBrush="{StaticResource SettingsBorderBrush}"
+                                Background="{StaticResource SurfaceControlBrush}"
+                                BorderBrush="{StaticResource DividerBrush}"
                                 BorderThickness="1"
-                                CornerRadius="8">
+                                CornerRadius="{StaticResource RadiusSm}">
                             <Path HorizontalAlignment="Right"
                                   VerticalAlignment="Center"
                                   Margin="0,0,12,0"
                                   Width="10" Height="6"
                                   Stretch="Fill"
-                                  Fill="{StaticResource SettingsMutedBrush}"
+                                  Fill="{StaticResource TextMutedBrush}"
                                   Data="M 0,0 L 5,5 L 10,0 Z"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="ComboBorder" Property="BorderBrush" Value="{StaticResource SettingsAccentBrush}"/>
+                                <Setter TargetName="ComboBorder" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="ComboBorder" Property="BorderBrush" Value="{StaticResource SettingsAccentBrush}"/>
+                                <Setter TargetName="ComboBorder" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -204,7 +219,7 @@
         </Style>
 
         <Style x:Key="SettingsComboItem" TargetType="ComboBoxItem">
-            <Setter Property="Foreground" Value="{StaticResource SettingsTextBrush}"/>
+            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
             <Setter Property="Padding" Value="10,6"/>
             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
             <Setter Property="Template">
@@ -213,16 +228,22 @@
                         <Border x:Name="ItemBorder"
                                 Margin="4,1"
                                 Padding="{TemplateBinding Padding}"
-                                CornerRadius="6"
+                                CornerRadius="{StaticResource RadiusSm}"
+                                BorderBrush="Transparent"
+                                BorderThickness="1"
                                 Background="Transparent">
                             <ContentPresenter VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsHighlighted" Value="True">
-                                <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource SettingsTrackBrush}"/>
+                                <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource DividerBrush}"/>
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource SettingsAccentSoftBrush}"/>
+                                <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource AccentSoftBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource AccentSoftBrush}"/>
+                                <Setter TargetName="ItemBorder" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -231,13 +252,19 @@
         </Style>
 
         <Style x:Key="SettingsComboBox" TargetType="ComboBox">
-            <Setter Property="Foreground" Value="{StaticResource SettingsTextBrush}"/>
+            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
             <Setter Property="Height" Value="32"/>
             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ComboBox">
                         <Grid>
+                            <Border x:Name="ComboFocusRing"
+                                    Margin="-1"
+                                    CornerRadius="{StaticResource RadiusSm}"
+                                    BorderThickness="1.5"
+                                    BorderBrush="Transparent"
+                                    IsHitTestVisible="False"/>
                             <ToggleButton x:Name="ToggleButton"
                                           Style="{StaticResource SettingsComboToggle}"
                                           IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
@@ -258,10 +285,10 @@
                                         MaxHeight="260"
                                         Margin="0,4,0,0"
                                         Padding="4"
-                                        Background="{StaticResource SettingsSurfaceBrush}"
-                                        BorderBrush="{StaticResource SettingsBorderBrush}"
+                                        Background="{StaticResource SurfaceRaisedBrush}"
+                                        BorderBrush="{StaticResource DividerBrush}"
                                         BorderThickness="1"
-                                        CornerRadius="8">
+                                        CornerRadius="{StaticResource RadiusSm}">
                                     <ScrollViewer SnapsToDevicePixels="True" VerticalScrollBarVisibility="Auto">
                                         <StackPanel IsItemsHost="True"
                                                     KeyboardNavigation.DirectionalNavigation="Contained"/>
@@ -269,6 +296,11 @@
                                 </Border>
                             </Popup>
                         </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                <Setter TargetName="ComboFocusRing" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
@@ -276,7 +308,7 @@
 
         <!-- Button -->
         <Style x:Key="SettingsButton" TargetType="Button">
-            <Setter Property="Foreground" Value="{StaticResource SettingsTextBrush}"/>
+            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
             <Setter Property="Padding" Value="16,7"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
@@ -284,17 +316,26 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Border x:Name="ButtonBorder"
-                                Background="{StaticResource SettingsRaisedBrush}"
-                                CornerRadius="8"
+                                Background="{StaticResource SurfaceControlBrush}"
+                                BorderBrush="Transparent"
+                                BorderThickness="1"
+                                CornerRadius="{StaticResource RadiusSm}"
                                 Padding="{TemplateBinding Padding}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="ButtonBorder" Property="Background" Value="{StaticResource SettingsTrackBrush}"/>
+                                <Setter TargetName="ButtonBorder" Property="Background" Value="{StaticResource DividerBrush}"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="ButtonBorder" Property="Opacity" Value="0.7"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="ButtonBorder" Property="Background" Value="{StaticResource DividerBrush}"/>
+                                <Setter TargetName="ButtonBorder" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="ButtonBorder" Property="Opacity" Value="0.4"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -313,7 +354,7 @@
 
         <!-- Header -->
         <StackPanel Grid.Row="0" Margin="24,20,24,12">
-            <TextBlock Text="{x:Static loc:AppStrings.SettingsHeader}" FontSize="22" FontWeight="SemiBold"/>
+            <TextBlock Text="{x:Static loc:AppStrings.SettingsHeader}" Style="{StaticResource ScreenTitleTextStyle}"/>
             <TextBlock Text="{x:Static loc:AppStrings.SettingsSubtitle}" Style="{StaticResource SettingsSubtitle}"/>
         </StackPanel>
 
@@ -346,7 +387,7 @@
                                    TextWrapping="Wrap"
                                    Margin="0,0,0,8"
                                    FontSize="11"
-                                   Foreground="#F5C451">
+                                   Foreground="{StaticResource WarningTextBrush}">
                             <TextBlock.Style>
                                 <Style TargetType="TextBlock">
                                     <Style.Triggers>
@@ -655,10 +696,10 @@
                                        Text="{x:Static loc:AppStrings.SettingsDescWeatherCity}"/>
                             <TextBox Margin="0,8,0,0"
                                      Padding="10,7"
-                                     Background="{StaticResource SettingsRaisedBrush}"
-                                     BorderBrush="{StaticResource SettingsBorderBrush}"
-                                     Foreground="{StaticResource SettingsTextBrush}"
-                                     CaretBrush="{StaticResource SettingsTextBrush}"
+                                     Background="{StaticResource SurfaceControlBrush}"
+                                     BorderBrush="{StaticResource DividerBrush}"
+                                     Foreground="{StaticResource TextPrimaryBrush}"
+                                     CaretBrush="{StaticResource TextPrimaryBrush}"
                                      AutomationProperties.Name="{x:Static loc:AppStrings.SettingsAutomationWeatherCity}"
                                      KeyDown="OnCommitOnEnter"
                                      Text="{Binding WeatherCity, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"/>
@@ -695,11 +736,11 @@
                                        Text="{x:Static loc:AppStrings.SettingsDescPhoneToken}"/>
                             <TextBox Margin="0,8,0,0"
                                      Padding="10,7"
-                                     Background="{StaticResource SettingsRaisedBrush}"
-                                     BorderBrush="{StaticResource SettingsBorderBrush}"
-                                     Foreground="{StaticResource SettingsTextBrush}"
-                                     CaretBrush="{StaticResource SettingsTextBrush}"
-                                     FontFamily="Consolas"
+                                     Background="{StaticResource SurfaceControlBrush}"
+                                     BorderBrush="{StaticResource DividerBrush}"
+                                     Foreground="{StaticResource TextPrimaryBrush}"
+                                     CaretBrush="{StaticResource TextPrimaryBrush}"
+                                     FontFamily="{StaticResource IslandMonoFontFamily}"
                                      FontSize="11.5"
                                      IsEnabled="{Binding SecuritySettingsEditable}"
                                      Text="{Binding PhoneFcmToken, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"/>
@@ -743,7 +784,7 @@
         <!-- Footer -->
         <Border Grid.Row="2"
                 Padding="24,12,24,16"
-                BorderBrush="{StaticResource SettingsDividerBrush}"
+                BorderBrush="{StaticResource SurfaceControlBrush}"
                 BorderThickness="0,1,0,0">
             <Grid>
                 <Button HorizontalAlignment="Right"

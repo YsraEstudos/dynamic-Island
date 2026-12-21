@@ -67,7 +67,7 @@ public partial class QuickCaptureWindow : Window
     {
         if (IsVisible && !_closing)
         {
-            Activate();
+            WindowActivation.BringToFront(this);
             NoteBox.Focus();
             return;
         }
@@ -98,7 +98,7 @@ public partial class QuickCaptureWindow : Window
 
         Show();
         _morph.Open(card, from, _reduceAnimations());
-        Activate();
+        WindowActivation.BringToFront(this);
         NoteBox.Focus();
         Keyboard.Focus(NoteBox);
     }

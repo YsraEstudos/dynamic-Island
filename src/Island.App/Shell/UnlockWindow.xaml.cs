@@ -108,7 +108,7 @@ public partial class UnlockWindow : Window
 
         if (_open is not null)
         {
-            _open.Activate();
+            WindowActivation.BringToFront(_open);
             return false;
         }
 
@@ -137,7 +137,7 @@ public partial class UnlockWindow : Window
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        Activate();
+        WindowActivation.BringToFront(this);
         InputBox.Focus();
     }
 

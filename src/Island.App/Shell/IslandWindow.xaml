@@ -23,7 +23,7 @@
                 VerticalAlignment="Top"
                 Width="124"
                 Height="36"
-                CornerRadius="18"
+                CornerRadius="{StaticResource RadiusIsland}"
                 Background="{StaticResource IslandBlackBrush}"
                 BorderBrush="{StaticResource IslandOutlineBrush}"
                 BorderThickness="1">

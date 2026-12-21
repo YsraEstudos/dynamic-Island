@@ -14,13 +14,13 @@
         <Setter Property="Background" Value="{StaticResource Budget.SurfaceBrush}"/>
         <Setter Property="BorderBrush" Value="{StaticResource Budget.BorderBrush}"/>
         <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="CornerRadius" Value="14"/>
+        <Setter Property="CornerRadius" Value="{StaticResource RadiusLg}"/>
         <Setter Property="Padding" Value="20"/>
     </Style>
 
     <!-- Rótulo de seção -->
     <Style x:Key="Budget.SectionLabel" TargetType="TextBlock">
-        <Setter Property="FontFamily" Value="Segoe UI Variable Text"/>
+        <Setter Property="FontFamily" Value="{StaticResource IslandTextFontFamily}"/>
         <Setter Property="FontSize" Value="12"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
         <Setter Property="Foreground" Value="{StaticResource Budget.TextMutedBrush}"/>
@@ -28,7 +28,7 @@
 
     <!-- Número de destaque com gradiente verde -> teal -->
     <Style x:Key="Budget.HeroNumber" TargetType="TextBlock">
-        <Setter Property="FontFamily" Value="Segoe UI Variable Display"/>
+        <Setter Property="FontFamily" Value="{StaticResource IslandFontFamily}"/>
         <Setter Property="FontSize" Value="44"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
         <Setter Property="Foreground" Value="{StaticResource Budget.AccentGradient}"/>
@@ -37,7 +37,7 @@
     <!-- Botão primário: fundo verde, texto escuro, hover mais claro -->
     <Style x:Key="Budget.PrimaryButton" TargetType="Button">
         <Setter Property="Foreground" Value="{StaticResource Budget.BgBrush}"/>
-        <Setter Property="FontFamily" Value="Segoe UI Variable Text"/>
+        <Setter Property="FontFamily" Value="{StaticResource IslandTextFontFamily}"/>
         <Setter Property="FontSize" Value="14"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
         <Setter Property="Padding" Value="16,10"/>
@@ -48,7 +48,9 @@
                 <ControlTemplate TargetType="Button">
                     <Border x:Name="Bd"
                             Background="{StaticResource Budget.AccentBrush}"
-                            CornerRadius="10"
+                            BorderBrush="Transparent"
+                            BorderThickness="1"
+                            CornerRadius="{StaticResource RadiusMd}"
                             Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="Center"
                                           VerticalAlignment="Center"
@@ -57,6 +59,9 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Bd" Property="Background" Value="{StaticResource Budget.AccentHoverBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource Budget.TextBrush}"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Bd" Property="Opacity" Value="0.4"/>
@@ -73,7 +78,7 @@
         <Setter Property="Foreground" Value="{StaticResource Budget.TextBrush}"/>
         <Setter Property="BorderBrush" Value="{StaticResource Budget.BorderBrush}"/>
         <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="FontFamily" Value="Segoe UI Variable Text"/>
+        <Setter Property="FontFamily" Value="{StaticResource IslandTextFontFamily}"/>
         <Setter Property="FontSize" Value="14"/>
         <Setter Property="Padding" Value="16,10"/>
         <Setter Property="Cursor" Value="Hand"/>
@@ -85,7 +90,7 @@
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="10"
+                            CornerRadius="{StaticResource RadiusMd}"
                             Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="Center"
                                           VerticalAlignment="Center"
@@ -94,6 +99,9 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Bd" Property="Background" Value="{StaticResource Budget.SurfaceHiBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource Budget.AccentBrush}"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Bd" Property="Opacity" Value="0.4"/>
@@ -116,7 +124,9 @@
                 <ControlTemplate TargetType="Button">
                     <Border x:Name="Bd"
                             Background="{TemplateBinding Background}"
-                            CornerRadius="18"
+                            BorderBrush="Transparent"
+                            BorderThickness="1"
+                            CornerRadius="{StaticResource RadiusPill}"
                             Width="36"
                             Height="36">
                         <ContentPresenter HorizontalAlignment="Center"
@@ -126,6 +136,9 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Bd" Property="Background" Value="{StaticResource Budget.SurfaceHiBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource Budget.AccentBrush}"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Bd" Property="Opacity" Value="0.4"/>
@@ -140,7 +153,7 @@
     <Style x:Key="Budget.Chip" TargetType="RadioButton">
         <Setter Property="Background" Value="{StaticResource Budget.SurfaceBrush}"/>
         <Setter Property="Foreground" Value="{StaticResource Budget.TextMutedBrush}"/>
-        <Setter Property="FontFamily" Value="Segoe UI Variable Text"/>
+        <Setter Property="FontFamily" Value="{StaticResource IslandTextFontFamily}"/>
         <Setter Property="FontSize" Value="13"/>
         <Setter Property="Padding" Value="14,6"/>
         <Setter Property="Cursor" Value="Hand"/>
@@ -148,13 +161,21 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
-                    <Border Background="{TemplateBinding Background}"
-                            CornerRadius="16"
+                    <Border x:Name="Bd"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="Transparent"
+                            BorderThickness="1"
+                            CornerRadius="{StaticResource RadiusPill}"
                             Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="Center"
                                           VerticalAlignment="Center"
                                           RecognizesAccessKey="True"/>
                     </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource Budget.AccentBrush}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
@@ -177,7 +198,7 @@
     <Style x:Key="Budget.SegmentedItem" TargetType="RadioButton">
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="Foreground" Value="{StaticResource Budget.TextMutedBrush}"/>
-        <Setter Property="FontFamily" Value="Segoe UI Variable Text"/>
+        <Setter Property="FontFamily" Value="{StaticResource IslandTextFontFamily}"/>
         <Setter Property="FontSize" Value="13"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
         <Setter Property="Padding" Value="14,6"/>
@@ -186,13 +207,21 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
-                    <Border Background="{TemplateBinding Background}"
-                            CornerRadius="8"
+                    <Border x:Name="Bd"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="Transparent"
+                            BorderThickness="1"
+                            CornerRadius="{StaticResource RadiusSm}"
                             Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="Center"
                                           VerticalAlignment="Center"
                                           RecognizesAccessKey="True"/>
                     </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource Budget.TextBrush}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
@@ -220,7 +249,7 @@
         <Setter Property="BorderBrush" Value="{StaticResource Budget.BorderBrush}"/>
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="Padding" Value="12,8"/>
-        <Setter Property="FontFamily" Value="Segoe UI Variable Text"/>
+        <Setter Property="FontFamily" Value="{StaticResource IslandTextFontFamily}"/>
         <Setter Property="FontSize" Value="14"/>
         <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
         <Setter Property="Template">
@@ -230,7 +259,7 @@
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="10"
+                            CornerRadius="{StaticResource RadiusMd}"
                             Padding="{TemplateBinding Padding}">
                         <Decorator x:Name="PART_ContentHost" Focusable="False"/>
                     </Border>
@@ -250,7 +279,7 @@
     <!-- Linha da tabela de dias: padding 12,10; hover leve; Tag "Today" destaca, "Past" esmaece -->
     <Style x:Key="Budget.DayRowItem" TargetType="Border">
         <Setter Property="Background" Value="Transparent"/>
-        <Setter Property="CornerRadius" Value="8"/>
+        <Setter Property="CornerRadius" Value="{StaticResource RadiusSm}"/>
         <Setter Property="Padding" Value="12,10"/>
         <Style.Triggers>
             <Trigger Property="IsMouseOver" Value="True">

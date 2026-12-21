@@ -666,7 +666,10 @@ public partial class IslandWindow : System.Windows.Window
             return;
         }
 
-        MonitorInfo monitor = IslandPlacement.ChosenMonitor(monitors, settings.MonitorIndex);
+        MonitorResolution resolution = IslandPlacement.ResolveMonitor(monitors, settings);
+        if (resolution.FellBackToPrimary)
+            Serilog.Log.Warning("Saved monitor {DevicePath} is not attached; using the primary monitor", settings.MonitorDevicePath);
+        MonitorInfo monitor = resolution.Monitor;
         (Left, Top) = IslandPlacement.TopCenter(monitor, Width, settings.TopMargin);
     }
 
@@ -869,7 +872,7 @@ public partial class IslandWindow : System.Windows.Window
     private void SaveDragPosition(IReadOnlyList<MonitorInfo> monitors)
     {
         IslandSettings settings = _settings();
-        MonitorInfo chosen = IslandPlacement.ChosenMonitor(monitors, settings.MonitorIndex);
+        MonitorInfo chosen = IslandPlacement.ChosenMonitor(monitors, settings);
         if (IslandPlacement.MonitorAt(monitors, _dragX, _dragY) is { } at && at.Equals(chosen))
         {
             _saveSettings?.Invoke(settings with

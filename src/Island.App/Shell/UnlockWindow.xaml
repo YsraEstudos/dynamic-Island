@@ -31,12 +31,17 @@
                         <Border x:Name="PART_Root"
                                 Background="{TemplateBinding Background}"
                                 Padding="{TemplateBinding Padding}"
-                                CornerRadius="10">
+                                CornerRadius="{StaticResource RadiusMd}"
+                                BorderBrush="Transparent"
+                                BorderThickness="1">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="PART_Root" Property="Opacity" Value="0.85" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="PART_Root" Property="BorderBrush" Value="{StaticResource TextPrimaryBrush}" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="PART_Root" Property="Opacity" Value="0.4" />
@@ -75,7 +80,7 @@
                 Margin="0,14,0,0"
                 Padding="16,12"
                 Background="{StaticResource ShelfTileBrush}"
-                CornerRadius="12">
+                CornerRadius="{StaticResource RadiusMd}">
             <TextBlock x:Name="PhraseText"
                        FontSize="16"
                        FontWeight="Medium"
@@ -94,7 +99,7 @@
                 Background="{StaticResource ShelfTileBrush}"
                 BorderBrush="{StaticResource MenuSeparatorBrush}"
                 BorderThickness="1"
-                CornerRadius="10">
+                CornerRadius="{StaticResource RadiusMd}">
             <TextBox x:Name="InputBox"
                      Height="76"
                      Padding="0"

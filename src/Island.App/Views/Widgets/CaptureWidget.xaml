@@ -6,7 +6,7 @@
              Height="152"
              AutomationProperties.Name="Widget de captura de tela">
     <Grid>
-        <Border Background="#161616" BorderBrush="#303033" BorderThickness="1" CornerRadius="16"/>
+        <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="{StaticResource RadiusLg}"/>
 
         <Grid Margin="14,11,14,10">
             <Grid.RowDefinitions>
@@ -41,7 +41,7 @@
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
 
-                <Border x:Name="ThumbFrame" Grid.Column="0" Background="#202022" CornerRadius="8"
+                <Border x:Name="ThumbFrame" Grid.Column="0" Background="#202022" CornerRadius="{StaticResource RadiusSm}"
                         ClipToBounds="True" Cursor="Hand" Opacity="1"
                         RenderTransformOrigin="0.5,0.5"
                         AutomationProperties.Name="Abrir última captura">
@@ -50,7 +50,7 @@
                     </Border.RenderTransform>
                     <Grid>
                         <Image x:Name="ThumbImage" Stretch="UniformToFill"/>
-                        <TextBlock x:Name="ThumbEmpty" Text="Sem print ainda" TextAlignment="Center"
+                        <TextBlock x:Name="ThumbEmpty" Text="Sem captura ainda" TextAlignment="Center"
                                    HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap"
                                    FontSize="10.5" Foreground="{StaticResource TextSecondaryBrush}"
                                    IsHitTestVisible="False"/>
@@ -68,10 +68,10 @@
                                MaxHeight="28" TextTrimming="CharacterEllipsis"
                                Foreground="{StaticResource TextSecondaryBrush}"/>
 
-                    <Border x:Name="ConflictPanel" Background="#352327" CornerRadius="6" Padding="7,2"
+                    <Border x:Name="ConflictPanel" Background="{StaticResource ErrorSoftBrush}" CornerRadius="6" Padding="7,2"
                             Margin="0,8,0,0" Visibility="Collapsed"
                             AutomationProperties.Name="Atalhos de captura indisponíveis">
-                        <TextBlock x:Name="ConflictText" Foreground="#FFD4D7" FontSize="9.5"
+                        <TextBlock x:Name="ConflictText" Foreground="{StaticResource ErrorTextBrush}" FontSize="9.5"
                                    TextTrimming="CharacterEllipsis"/>
                     </Border>
                 </StackPanel>
@@ -80,21 +80,21 @@
             <!-- Footer: actions. -->
             <Grid Grid.Row="2">
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Stretch">
-                    <wid:ShelfButton x:Name="PrintButton" Width="78" Height="24" CornerRadius="12"
-                                     Background="#2C2C2E" LabelText="Print"
+                    <wid:ShelfButton x:Name="PrintButton" Width="78" Height="24" CornerRadius="{StaticResource RadiusMd}"
+                                     Background="{StaticResource SurfaceControlBrush}" LabelText="Capturar"
                                      Icon="{StaticResource Icon.Widget.Capture}" IconBrush="#F5A36B"
                                      IconSize="12" LabelBrush="{StaticResource TextPrimaryBrush}"
-                                     AutomationProperties.Name="Tirar print da tela"/>
-                    <wid:ShelfButton x:Name="RecordButton" Width="84" Height="24" CornerRadius="12"
+                                     AutomationProperties.Name="Tirar captura da tela"/>
+                    <wid:ShelfButton x:Name="RecordButton" Width="84" Height="24" CornerRadius="{StaticResource RadiusMd}"
                                      Margin="6,0,0,0" Background="#3A2A2C" LabelText="Gravar"
                                      Icon="{StaticResource WidgetIcon.Color}" IsFilled="True" IconBrush="#FF5A5F"
                                      IconSize="10" LabelBrush="{StaticResource TextPrimaryBrush}"
                                      AutomationProperties.Name="Iniciar ou parar gravação"/>
-                    <wid:ShelfButton x:Name="CopyButton" Width="84" Height="24" CornerRadius="12"
-                                     Margin="6,0,0,0" Background="#2C2C2E" LabelText="Copiar"
+                    <wid:ShelfButton x:Name="CopyButton" Width="84" Height="24" CornerRadius="{StaticResource RadiusMd}"
+                                     Margin="6,0,0,0" Background="{StaticResource SurfaceControlBrush}" LabelText="Copiar"
                                      Icon="{StaticResource WidgetIcon.Copy}" IconBrush="{StaticResource TextSecondaryBrush}"
                                      IconSize="12" LabelBrush="{StaticResource TextSecondaryBrush}"
-                                     AutomationProperties.Name="Copiar o último print"/>
+                                     AutomationProperties.Name="Copiar a última captura"/>
                 </StackPanel>
             </Grid>
         </Grid>

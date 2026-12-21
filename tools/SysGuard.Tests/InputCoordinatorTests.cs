@@ -275,14 +275,14 @@ public sealed class InputCoordinatorTests
     }
 
     [Fact]
-    public void A_lost_heartbeat_releases_everything()
+    public async Task A_lost_heartbeat_releases_everything()
     {
         using var rig = new Rig();
         Assert.False(rig.Coordinator.OnMouse(Move(1919, 540)));
         Assert.True(SpinWait.SpinUntil(() => rig.Coordinator.IsSuppressing, TimeSpan.FromSeconds(5)));
 
         rig.Now += 10_000;   // além do HeartbeatTimeout (6 s)
-        rig.Coordinator.TickAsync(CancellationToken.None).GetAwaiter().GetResult();
+        await rig.Coordinator.TickAsync(CancellationToken.None);
 
         Assert.False(rig.Coordinator.IsSuppressing);
         Assert.True(SpinWait.SpinUntil(() => rig.Sink.ReleaseAllCount >= 1, TimeSpan.FromSeconds(5)));
@@ -302,7 +302,7 @@ public sealed class InputCoordinatorTests
     }
 
     [Fact]
-    public void Fullscreen_pause_on_this_side_releases_local_control()
+    public async Task Fullscreen_pause_on_this_side_releases_local_control()
     {
         bool paused = false;
         using var rig = new Rig(paused: () => paused);
@@ -310,7 +310,7 @@ public sealed class InputCoordinatorTests
         Assert.True(SpinWait.SpinUntil(() => rig.Coordinator.IsSuppressing, TimeSpan.FromSeconds(5)));
 
         paused = true;   // tela cheia neste PC no meio da sessão (vídeo/jogo): devolve o mouse local
-        rig.Coordinator.TickAsync(CancellationToken.None).GetAwaiter().GetResult();
+        await rig.Coordinator.TickAsync(CancellationToken.None);
 
         Assert.False(rig.Coordinator.IsSuppressing);
         Assert.True(SpinWait.SpinUntil(() => rig.Sink.ReleaseAllCount >= 1, TimeSpan.FromSeconds(5)));
@@ -380,7 +380,7 @@ public sealed class InputCoordinatorTests
     }
 
     [Fact]
-    public void Stuck_pointer_with_hook_events_but_no_progress_is_released()
+    public async Task Stuck_pointer_with_hook_events_but_no_progress_is_released()
     {
         using var rig = new Rig(
             options: new CaptureOptions { RemoteEdge = ScreenEdge.Right },
@@ -395,7 +395,7 @@ public sealed class InputCoordinatorTests
         {
             rig.Now += 1000;
             rig.Coordinator.OnMouse(Move(960, 540));
-            rig.Coordinator.TickAsync(CancellationToken.None).GetAwaiter().GetResult();
+            await rig.Coordinator.TickAsync(CancellationToken.None);
             Thread.Sleep(20);
         }
 

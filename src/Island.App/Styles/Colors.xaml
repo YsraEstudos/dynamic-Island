@@ -1,4 +1,9 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ResourceDictionary.MergedDictionaries>
+        <!-- Shared semantic tokens (palettes, radius scale, fonts, type scale). -->
+        <ResourceDictionary Source="Tokens.xaml" />
+    </ResourceDictionary.MergedDictionaries>
+
     <!-- Island surface: pure black, no gradients. -->
     <SolidColorBrush x:Key="IslandBlackBrush" Color="#000000" />
     <!-- Hairline outline so the pure-black surface separates from equally dark backgrounds (maximized dark windows, dark wallpapers). -->

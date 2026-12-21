@@ -67,6 +67,7 @@ public partial class CalendarEntryWindow : Window
         Loaded += (_, _) =>
         {
             PlayEntrance();
+            WindowActivation.BringToFront(this);
             NameBox.Focus();
         };
         KeyDown += (_, e) =>

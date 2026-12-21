@@ -1,3 +1,3 @@
 using System.Runtime.CompilerServices;
 
-[assembly: InternalsVisibleTo("Island.Windows.Tests")]
+[assembly: InternalsVisibleTo("Island.App.Tests")]

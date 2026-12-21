@@ -7,7 +7,7 @@ using SysGuard.Connect;
 public sealed class PersistentPeerLinkTests
 {
     [Fact]
-    public void Connects_and_reports_the_state()
+    public async Task Connects_and_reports_the_state()
     {
         using var harness = new LinkHarness();
         harness.StartServer();
@@ -22,7 +22,7 @@ public sealed class PersistentPeerLinkTests
         Assert.Equal(0, link.Status.Attempts);
         Assert.NotNull(link.Status.ConnectedSince);
 
-        Assert.True(link.SendAsync(ConnectKinds.Ping, null, CancellationToken.None).GetAwaiter().GetResult());
+        Assert.True(await link.SendAsync(ConnectKinds.Ping, null, CancellationToken.None));
     }
 
     [Fact]
@@ -91,7 +91,7 @@ public sealed class PersistentPeerLinkTests
     }
 
     [Fact]
-    public void Send_fails_when_the_link_is_offline()
+    public async Task Send_fails_when_the_link_is_offline()
     {
         using var harness = new LinkHarness();
         // Servidor não sobe: o link fica em Offline tentando.
@@ -99,7 +99,7 @@ public sealed class PersistentPeerLinkTests
         link.Start();
 
         Assert.True(harness.WaitFor(() => link.Status.Attempts > 0, TimeSpan.FromSeconds(5)), "sem tentativas");
-        Assert.False(link.SendAsync(ConnectKinds.Ping, null, CancellationToken.None).GetAwaiter().GetResult());
+        Assert.False(await link.SendAsync(ConnectKinds.Ping, null, CancellationToken.None));
     }
 
     [Fact]

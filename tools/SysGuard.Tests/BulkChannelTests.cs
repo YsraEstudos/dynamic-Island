@@ -22,7 +22,7 @@ public sealed class BulkChannelTests
     }
 
     [Fact]
-    public void A_transfer_uses_the_raw_channel_when_both_sides_support_it()
+    public async Task A_transfer_uses_the_raw_channel_when_both_sides_support_it()
     {
         var sourceDirectory = TestPaths.NewDirectory();
         var targetDirectory = TestPaths.NewDirectory();
@@ -43,11 +43,12 @@ public sealed class BulkChannelTests
 
                 var send = FileTransferDriver.SendAsync(senderSide, sender!, "par");
                 var receive = FileTransferDriver.ReceiveAsync(receiverSide, targetDirectory, "par", accept: _ => true);
-                Assert.True(Task.WaitAll([send, receive], TimeSpan.FromSeconds(60)));
+                await TestWait.WhenAll(TimeSpan.FromSeconds(60), null, send, receive);
                 stopwatch.Stop();
 
-                Assert.True(receive.Result.Ok, receive.Result.Error);
-                Assert.Equal(content, File.ReadAllBytes(receive.Result.LocalPath!));
+                var received = await receive;
+                Assert.True(received.Ok, received.Error);
+                Assert.Equal(content, File.ReadAllBytes(received.LocalPath!));
 
                 // O canal cru foi realmente usado: nada de base64/JSON por bloco.
                 int blocks = ((MemoryTransportPair)senderSide).BulkBlocksSent;

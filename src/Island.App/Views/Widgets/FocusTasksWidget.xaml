@@ -6,28 +6,24 @@
              Height="152"
              AutomationProperties.Name="Widget de tarefas do foco">
     <UserControl.Resources>
-        <SolidColorBrush x:Key="FocusTaskOrangeBrush" Color="#FF9F0A" />
-        <SolidColorBrush x:Key="FocusTaskOrangeSoftBrush" Color="#33FF9F0A" />
-        <SolidColorBrush x:Key="FocusTaskGreenBrush" Color="#30D158" />
-        <SolidColorBrush x:Key="FocusTaskChipBrush" Color="#2C2C2E" />
-        <SolidColorBrush x:Key="FocusTaskGreyBrush" Color="#A1A1A6" />
+        <!-- Widget palette tokens (AccentOrangeBrush, AccentGreenBrush, SurfaceControlBrush, ...) live in Styles/Tokens.xaml. -->
 
         <Style x:Key="FocusTaskMiniButtonStyle" TargetType="Button">
             <Setter Property="Width" Value="22" />
             <Setter Property="Height" Value="22" />
-            <Setter Property="Background" Value="#1C1C1E" />
+            <Setter Property="Background" Value="{StaticResource SurfaceRaisedBrush}" />
             <Setter Property="Margin" Value="4,0,0,0" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="Root" Background="{TemplateBinding Background}" CornerRadius="8">
+                        <Border x:Name="Root" Background="{TemplateBinding Background}" CornerRadius="{StaticResource RadiusSm}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Root" Property="Background" Value="{StaticResource FocusTaskChipBrush}" />
+                                <Setter TargetName="Root" Property="Background" Value="{StaticResource SurfaceControlBrush}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -37,7 +33,7 @@
     </UserControl.Resources>
 
     <Grid>
-        <Border Background="#161616" BorderBrush="#303033" BorderThickness="1" CornerRadius="16" />
+        <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="{StaticResource RadiusLg}" />
 
         <Grid Margin="14,10,14,9">
             <Grid.RowDefinitions>
@@ -51,7 +47,7 @@
                     <Viewbox Width="18" Height="18" Margin="0,0,8,0">
                         <Canvas Width="24" Height="24">
                             <Path Data="{StaticResource Icon.Widget.FocusTasks}"
-                                  Stroke="{StaticResource FocusTaskOrangeBrush}" StrokeThickness="1.8"
+                                  Stroke="{StaticResource AccentOrangeBrush}" StrokeThickness="1.8"
                                   StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                         </Canvas>
                     </Viewbox>
@@ -61,10 +57,10 @@
 
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                     <TextBlock x:Name="CountText" VerticalAlignment="Center" FontSize="11"
-                               Foreground="{StaticResource FocusTaskGreyBrush}" Margin="0,0,6,0" />
+                               Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0" />
                     <wid:ShelfButton x:Name="OpenButton" Width="24" Height="20" CornerRadius="10"
-                                     Background="{StaticResource FocusTaskChipBrush}"
-                                     IconBrush="{StaticResource FocusTaskOrangeBrush}"
+                                     Background="{StaticResource SurfaceControlBrush}"
+                                     IconBrush="{StaticResource AccentOrangeBrush}"
                                      Icon="{StaticResource WidgetIcon.Plus}" IconSize="12"
                                      ToolTip="Criar ou editar tarefas" />
                 </StackPanel>
@@ -73,7 +69,7 @@
             <!-- Up to three tasks; the bound one first. A pending review asks the question right here. -->
             <Grid Grid.Row="1" Margin="0,7,0,0">
                 <TextBlock x:Name="EmptyText" Text="Nenhuma tarefa em aberto"
-                           Foreground="{StaticResource FocusTaskGreyBrush}"
+                           Foreground="{StaticResource TextSecondaryBrush}"
                            FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center"
                            Visibility="Collapsed" />
                 <StackPanel x:Name="Rows" VerticalAlignment="Top" />

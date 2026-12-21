@@ -59,7 +59,7 @@ public sealed class HostsFileFallbackTests
     }
 
     [Fact]
-    public void Hosts_restore_retries_until_the_file_is_released()
+    public async Task Hosts_restore_retries_until_the_file_is_released()
     {
         var directory = TestPaths.NewDirectory();
         try
@@ -79,7 +79,7 @@ public sealed class HostsFileFallbackTests
             });
 
             bool ok = HostsFile.TryRestore(hosts, backup, out var error, TimeSpan.FromSeconds(10));
-            releaser.Wait();
+            await releaser;
 
             Assert.True(ok, error);
             Assert.Equal("127.0.0.1 localhost\n", File.ReadAllText(hosts));

@@ -5,7 +5,7 @@
              Height="152"
              AutomationProperties.Name="Calculadora">
     <Grid>
-        <Border Background="#161616" BorderBrush="#303033" BorderThickness="1" CornerRadius="16"/>
+        <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="{StaticResource RadiusLg}"/>
 
         <Grid Margin="10,6,10,4">
             <Grid.RowDefinitions>

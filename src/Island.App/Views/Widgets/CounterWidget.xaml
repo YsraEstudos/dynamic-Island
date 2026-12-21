@@ -7,7 +7,7 @@
              Height="152"
              AutomationProperties.Name="Widget contador">
     <Grid>
-        <Border Background="#161616" BorderBrush="#303033" BorderThickness="1" CornerRadius="16"/>
+        <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="{StaticResource RadiusLg}"/>
 
         <Grid Margin="14,11,14,10">
             <Grid.RowDefinitions>
@@ -53,13 +53,13 @@
                                  AutomationProperties.Name="Diminuir"/>
 
                 <Grid Grid.Column="1" VerticalAlignment="Center">
-                    <wid:ShelfButton x:Name="ResetButton" Width="32" Height="32" CornerRadius="16"
+                    <wid:ShelfButton x:Name="ResetButton" Width="32" Height="32" CornerRadius="{StaticResource RadiusLg}"
                                      HorizontalAlignment="Center" VerticalAlignment="Center"
                                      Background="{StaticResource ShelfButtonBrush}"
                                      Icon="{StaticResource WidgetIcon.History}"
                                      IconBrush="{StaticResource TextSecondaryBrush}" IconSize="15"
                                      AutomationProperties.Name="Zerar contador"/>
-                    <wid:ShelfButton x:Name="UndoButton" Width="72" Height="32" CornerRadius="16"
+                    <wid:ShelfButton x:Name="UndoButton" Width="72" Height="32" CornerRadius="{StaticResource RadiusLg}"
                                      HorizontalAlignment="Center" VerticalAlignment="Center"
                                      Background="{StaticResource ShelfButtonBrush}"
                                      LabelText="Desfazer" LabelBrush="{StaticResource TextPrimaryBrush}"

@@ -267,7 +267,7 @@ public partial class App : System.Windows.Application
         try
         {
             UpdateInfo? update = await updates.CheckAsync();
-            return update is null ? "Você já está na versão mais recente." : $"{update.Tag} está disponível. Clique com o botão direito na ilha e escolha Install update.";
+            return update is null ? "Você já está na versão mais recente." : $"{update.Tag} está disponível. Clique com o botão direito na ilha e escolha Instalar atualização.";
         }
         catch (Exception ex)
         {
@@ -292,7 +292,7 @@ public partial class App : System.Windows.Application
         if (_settingsWindow is null)
         {
             var names = monitors.GetMonitors()
-                .Select(m => $"Monitor {m.Index + 1}{(m.IsPrimary ? " (primary)" : "")} - {m.Width}x{m.Height}")
+                .Select(m => $"Monitor {m.Index + 1}{(m.IsPrimary ? " (principal)" : "")} - {m.Width}x{m.Height}")
                 .ToList();
             var phone = _services!.GetRequiredService<IPhoneBlockNotifier>();
             var updates = _services!.GetRequiredService<IUpdateService>();

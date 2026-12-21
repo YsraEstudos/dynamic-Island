@@ -31,12 +31,17 @@
                         <Border x:Name="PART_Root"
                                 Background="{TemplateBinding Background}"
                                 Padding="{TemplateBinding Padding}"
-                                CornerRadius="10">
+                                CornerRadius="{StaticResource RadiusMd}"
+                                BorderBrush="Transparent"
+                                BorderThickness="1">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="PART_Root" Property="Opacity" Value="0.85" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="PART_Root" Property="BorderBrush" Value="{StaticResource TextPrimaryBrush}" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="PART_Root" Property="Opacity" Value="0.4" />
@@ -56,12 +61,17 @@
                         <Border x:Name="PART_Root"
                                 Background="{TemplateBinding Background}"
                                 Padding="{TemplateBinding Padding}"
-                                CornerRadius="16">
+                                CornerRadius="{StaticResource RadiusPill}"
+                                BorderBrush="Transparent"
+                                BorderThickness="1">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="PART_Root" Property="Opacity" Value="0.85" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="PART_Root" Property="BorderBrush" Value="{StaticResource TextPrimaryBrush}" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="PART_Root" Property="Opacity" Value="0.4" />
@@ -150,7 +160,7 @@
                     Background="{StaticResource ShelfTileBrush}"
                     BorderBrush="{StaticResource MenuSeparatorBrush}"
                     BorderThickness="1"
-                    CornerRadius="10">
+                    CornerRadius="{StaticResource RadiusMd}">
                 <TextBox x:Name="TimeBox"
                          Padding="0"
                          Background="Transparent"
@@ -218,7 +228,7 @@
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
             <Border Grid.Column="0" Padding="12,8" Background="{StaticResource ShelfTileBrush}"
-                    BorderBrush="{StaticResource MenuSeparatorBrush}" BorderThickness="1" CornerRadius="10">
+                    BorderBrush="{StaticResource MenuSeparatorBrush}" BorderThickness="1" CornerRadius="{StaticResource RadiusMd}">
                 <TextBox x:Name="EndBox" Padding="0" Background="Transparent" BorderThickness="0"
                          Foreground="{StaticResource TextPrimaryBrush}" CaretBrush="{StaticResource TextPrimaryBrush}"
                          FontSize="18" FontWeight="SemiBold" MaxLength="5" HorizontalContentAlignment="Center"
@@ -226,7 +236,7 @@
                          TextChanged="OnFormChanged" />
             </Border>
             <Border Grid.Column="2" Padding="12,8" Background="{StaticResource ShelfTileBrush}"
-                    BorderBrush="{StaticResource MenuSeparatorBrush}" BorderThickness="1" CornerRadius="10">
+                    BorderBrush="{StaticResource MenuSeparatorBrush}" BorderThickness="1" CornerRadius="{StaticResource RadiusMd}">
                 <TextBox x:Name="FocusBox" Padding="0" Background="Transparent" BorderThickness="0"
                          Foreground="{StaticResource TextPrimaryBrush}" CaretBrush="{StaticResource TextPrimaryBrush}"
                          FontSize="18" FontWeight="SemiBold" MaxLength="3" HorizontalContentAlignment="Center"
@@ -234,7 +244,7 @@
                          TextChanged="OnFormChanged" />
             </Border>
             <Border Grid.Column="4" Padding="12,8" Background="{StaticResource ShelfTileBrush}"
-                    BorderBrush="{StaticResource MenuSeparatorBrush}" BorderThickness="1" CornerRadius="10">
+                    BorderBrush="{StaticResource MenuSeparatorBrush}" BorderThickness="1" CornerRadius="{StaticResource RadiusMd}">
                 <TextBox x:Name="BreakBox" Padding="0" Background="Transparent" BorderThickness="0"
                          Foreground="{StaticResource TextPrimaryBrush}" CaretBrush="{StaticResource TextPrimaryBrush}"
                          FontSize="18" FontWeight="SemiBold" MaxLength="3" HorizontalContentAlignment="Center"
@@ -275,7 +285,7 @@
                                 Background="{StaticResource ShelfTileBrush}"
                                 BorderBrush="{StaticResource MenuSeparatorBrush}"
                                 BorderThickness="1"
-                                CornerRadius="10">
+                                CornerRadius="{StaticResource RadiusMd}">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />

@@ -13,22 +13,22 @@
         <!-- Top bar: search and square are decorative; the menu holds "Clear history". -->
         <Grid Grid.Row="0">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                <wid:ShelfButton Width="30" Height="30" CornerRadius="15" Background="#1C1C1E"
+                <wid:ShelfButton Width="30" Height="30" CornerRadius="15" Background="{StaticResource SurfaceRaisedBrush}"
                                  Icon="{StaticResource WidgetIcon.Search}" IconSize="15"
                                  IconBrush="{StaticResource TextSecondaryBrush}" />
-                <wid:ShelfButton Width="30" Height="30" CornerRadius="15" Margin="6,0,0,0" Background="#1C1C1E"
+                <wid:ShelfButton Width="30" Height="30" CornerRadius="15" Margin="6,0,0,0" Background="{StaticResource SurfaceRaisedBrush}"
                                  Icon="{StaticResource WidgetIcon.Square}" IconSize="15"
                                  IconBrush="{StaticResource TextSecondaryBrush}" />
-                <wid:ShelfButton Width="160" Height="30" CornerRadius="15" Margin="6,0,0,0" Background="#2C2C2E"
+                <wid:ShelfButton Width="160" Height="30" CornerRadius="15" Margin="6,0,0,0" Background="{StaticResource SurfaceControlBrush}"
                                  Icon="{StaticResource WidgetIcon.History}" IconSize="15"
                                  IconBrush="{StaticResource TextPrimaryBrush}"
                                  LabelText="Área de transferência" LabelBrush="{StaticResource TextPrimaryBrush}" />
-                <wid:ShelfButton Width="30" Height="30" CornerRadius="15" Margin="6,0,0,0" Background="#1C1C1E"
+                <wid:ShelfButton Width="30" Height="30" CornerRadius="15" Margin="6,0,0,0" Background="{StaticResource SurfaceRaisedBrush}"
                                  Icon="{StaticResource WidgetIcon.Plus}" IconSize="15"
                                  IconBrush="{StaticResource TextSecondaryBrush}" />
             </StackPanel>
             <wid:ShelfButton x:Name="MoreButton" Width="30" Height="30" CornerRadius="15"
-                             HorizontalAlignment="Right" VerticalAlignment="Center" Background="#1C1C1E"
+                             HorizontalAlignment="Right" VerticalAlignment="Center" Background="{StaticResource SurfaceRaisedBrush}"
                              Icon="{StaticResource WidgetIcon.More}" IsFilled="True" IconSize="15"
                              IconBrush="{StaticResource TextSecondaryBrush}" />
         </Grid>
@@ -72,9 +72,9 @@
                 VerticalAlignment="Top"
                 Margin="0,46,0,0"
                 Padding="4"
-                CornerRadius="12"
-                Background="#1C1C1E">
-            <wid:ShelfButton x:Name="ClearButton" Width="132" Height="30" CornerRadius="10" Background="#2A2A2A"
+                CornerRadius="{StaticResource RadiusMd}"
+                Background="{StaticResource SurfaceRaisedBrush}">
+            <wid:ShelfButton x:Name="ClearButton" Width="132" Height="30" CornerRadius="10" Background="{StaticResource SurfaceControlBrush}"
                              LabelText="Limpar histórico" LabelBrush="{StaticResource MutedRedBrush}" />
         </Border>
     </Grid>

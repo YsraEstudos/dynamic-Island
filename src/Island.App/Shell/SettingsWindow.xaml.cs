@@ -64,8 +64,7 @@ public partial class SettingsWindow : Window
             WindowState = WindowState.Normal;
         }
 
-        Activate();
-        Focus();
+        WindowActivation.BringToFront(this);
     }
 
     /// <summary>Closes the window on application shutdown.</summary>

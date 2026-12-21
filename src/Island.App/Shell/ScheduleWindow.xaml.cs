@@ -76,7 +76,7 @@ public partial class ScheduleWindow : Window
 
         if (_open is not null)
         {
-            _open.Activate();
+            WindowActivation.BringToFront(_open);
             return;
         }
 
@@ -108,7 +108,7 @@ public partial class ScheduleWindow : Window
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        Activate();
+        WindowActivation.BringToFront(this);
         TimeBox.Focus();
         TimeBox.SelectAll();
     }

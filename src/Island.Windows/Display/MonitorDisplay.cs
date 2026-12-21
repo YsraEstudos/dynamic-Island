@@ -24,7 +24,7 @@ public static class MonitorDisplay
     {
         var builder = new StringBuilder();
         builder.Append("Monitor ").Append(monitor.Index + 1);
-        if (monitor.IsPrimary) builder.Append(" (primary)");
+        if (monitor.IsPrimary) builder.Append(" (principal)");
         builder.Append(" - ").Append(monitor.Width).Append('x').Append(monitor.Height);
 
         string friendly = (monitor.FriendlyName ?? string.Empty).Trim();

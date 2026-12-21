@@ -9,7 +9,7 @@ using SysGuard.Connect;
 public sealed class TransferFailureTests
 {
     [Fact]
-    public void A_blocked_staging_directory_fails_cleanly()
+    public async Task A_blocked_staging_directory_fails_cleanly()
     {
         var sourceDirectory = TestPaths.NewDirectory();
         var targetDirectory = TestPaths.NewDirectory();
@@ -30,9 +30,9 @@ public sealed class TransferFailureTests
                 var send = FileTransferDriver.SendAsync(senderSide, sender!, "par");
                 var receive = FileTransferDriver.ReceiveAsync(receiverSide, targetDirectory, "par", accept: _ => true);
 
-                Assert.True(Task.WaitAll([send, receive], TimeSpan.FromSeconds(30)));
-                Assert.False(receive.Result.Ok, "o recebimento não pode terminar bem sem staging");
-                Assert.False(send.Result.Ok);
+                await TestWait.WhenAll(TimeSpan.FromSeconds(30), null, send, receive);
+                Assert.False((await receive).Ok, "o recebimento não pode terminar bem sem staging");
+                Assert.False((await send).Ok);
             }
 
             Assert.False(File.Exists(Path.Combine(targetDirectory, "bloqueado.txt")), "nada pode ser publicado");
@@ -82,7 +82,7 @@ public sealed class TransferFailureTests
     }
 
     [Fact]
-    public void A_file_deleted_after_the_offer_fails_cleanly_on_both_sides()
+    public async Task A_file_deleted_after_the_offer_fails_cleanly_on_both_sides()
     {
         var sourceDirectory = TestPaths.NewDirectory();
         var targetDirectory = TestPaths.NewDirectory();
@@ -102,10 +102,10 @@ public sealed class TransferFailureTests
                 var send = FileTransferDriver.SendAsync(senderSide, sender!, "par");
                 var receive = FileTransferDriver.ReceiveAsync(receiverSide, targetDirectory, "par", accept: _ => true);
 
-                Assert.True(Task.WaitAll([send, receive], TimeSpan.FromSeconds(20)), "os dois lados não terminaram");
+                await TestWait.WhenAll(TimeSpan.FromSeconds(20), "os dois lados não terminaram", send, receive);
 
-                Assert.False(send.Result.Ok, "sem o arquivo, o envio não pode concluir");
-                Assert.False(receive.Result.Ok, "sem o arquivo, o recebimento não pode concluir");
+                Assert.False((await send).Ok, "sem o arquivo, o envio não pode concluir");
+                Assert.False((await receive).Ok, "sem o arquivo, o recebimento não pode concluir");
             }
 
             Assert.False(File.Exists(Path.Combine(targetDirectory, "some.txt")));
@@ -121,7 +121,7 @@ public sealed class TransferFailureTests
         }
     }
     [Fact]
-    public void A_missing_destination_folder_is_created_or_fails_cleanly()
+    public async Task A_missing_destination_folder_is_created_or_fails_cleanly()
     {
         var sourceDirectory = TestPaths.NewDirectory();
         var targetDirectory = Path.Combine(TestPaths.NewDirectory(), "ainda-nao-existe");
@@ -137,12 +137,13 @@ public sealed class TransferFailureTests
                 var send = FileTransferDriver.SendAsync(senderSide, sender!, "par");
                 var receive = FileTransferDriver.ReceiveAsync(receiverSide, targetDirectory, "par", accept: _ => true);
 
-                Assert.True(Task.WaitAll([send, receive], TimeSpan.FromSeconds(30)));
+                await TestWait.WhenAll(TimeSpan.FromSeconds(30), null, send, receive);
 
                 // Ou cria a pasta e publica, ou falha limpo — nunca "conclui" sem o arquivo.
-                if (receive.Result.Ok)
+                var received = await receive;
+                if (received.Ok)
                 {
-                    Assert.True(File.Exists(receive.Result.LocalPath));
+                    Assert.True(File.Exists(received.LocalPath));
                 }
                 else
                 {

@@ -52,12 +52,12 @@
                        FontWeight="SemiBold"
                        Foreground="{StaticResource TextPrimaryBrush}" />
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                <wid:ShelfButton x:Name="PrevButton" Width="24" Height="24" CornerRadius="12"
-                                 Background="#2C2C2E"
+                <wid:ShelfButton x:Name="PrevButton" Width="24" Height="24" CornerRadius="{StaticResource RadiusMd}"
+                                 Background="{StaticResource SurfaceControlBrush}"
                                  Icon="{StaticResource WidgetIcon.ChevronLeft}" IconSize="12"
                                  IconBrush="{StaticResource TextSecondaryBrush}" />
-                <wid:ShelfButton x:Name="NextButton" Width="24" Height="24" CornerRadius="12" Margin="6,0,0,0"
-                                 Background="#2C2C2E"
+                <wid:ShelfButton x:Name="NextButton" Width="24" Height="24" CornerRadius="{StaticResource RadiusMd}" Margin="6,0,0,0"
+                                 Background="{StaticResource SurfaceControlBrush}"
                                  Icon="{StaticResource WidgetIcon.ChevronRight}" IconSize="12"
                                  IconBrush="{StaticResource TextSecondaryBrush}" />
             </StackPanel>

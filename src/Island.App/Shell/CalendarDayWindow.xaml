@@ -28,12 +28,16 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Border x:Name="Root" Background="{TemplateBinding Background}"
-                                Padding="{TemplateBinding Padding}" CornerRadius="11">
+                                BorderBrush="Transparent" BorderThickness="1"
+                                Padding="{TemplateBinding Padding}" CornerRadius="{StaticResource RadiusMd}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Root" Property="Opacity" Value="0.84" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Root" Property="BorderBrush" Value="{StaticResource TextPrimaryBrush}" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="Root" Property="Opacity" Value="0.45" />
@@ -52,16 +56,16 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="Root" Background="{TemplateBinding Background}" CornerRadius="9"
+                        <Border x:Name="Root" Background="{TemplateBinding Background}" CornerRadius="{StaticResource RadiusSm}"
                                 Padding="{TemplateBinding Padding}">
                             <ContentPresenter />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Root" Property="Background" Value="#2C2C2E" />
+                                <Setter TargetName="Root" Property="Background" Value="{StaticResource SurfaceControlBrush}" />
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="Root" Property="Background" Value="#2C2C2E" />
+                                <Setter TargetName="Root" Property="Background" Value="{StaticResource SurfaceControlBrush}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -97,13 +101,13 @@
         <UniformGrid Grid.Row="1" Margin="0,16,0,0" Columns="3">
             <Button x:Name="AddTaskButton" Margin="0,0,6,0" Content="＋ Tarefa"
                     Style="{StaticResource CalendarActionButtonStyle}"
-                    Background="#263B2C" Foreground="{StaticResource AccentGreenBrush}" />
+                    Background="{StaticResource CalendarDoneSoftBrush}" Foreground="{StaticResource AccentGreenBrush}" />
             <Button x:Name="AddEventButton" Margin="3,0" Content="＋ Evento"
                     Style="{StaticResource CalendarActionButtonStyle}"
-                    Background="#302A3B" Foreground="#C7A4FF" />
+                    Background="{StaticResource CalendarEventSoftBrush}" Foreground="{StaticResource WaveBrush}" />
             <Button x:Name="AddBirthdayButton" Margin="6,0,0,0" Content="＋ Aniversário"
                     Style="{StaticResource CalendarActionButtonStyle}"
-                    Background="#3A292F" Foreground="#FF9FB2" />
+                    Background="{StaticResource CalendarBirthdaySoftBrush}" Foreground="{StaticResource AccentPinkBrush}" />
         </UniformGrid>
 
         <Border Grid.Row="2" Margin="0,10,0,0" Height="1" Background="{StaticResource MenuSeparatorBrush}" />

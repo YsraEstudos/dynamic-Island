@@ -471,7 +471,7 @@ public sealed class SettingsViewModel : ObservableObject
 
         _checkingForUpdates = true;
         OnPropertyChanged(nameof(CanCheckForUpdates));
-        UpdateStatus = "Checking…";
+        UpdateStatus = "Verificando…";
         try
         {
             UpdateStatus = await _checkForUpdates!();

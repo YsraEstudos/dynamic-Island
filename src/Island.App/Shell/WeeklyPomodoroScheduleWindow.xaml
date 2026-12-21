@@ -29,11 +29,13 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Border x:Name="PART_Root" Background="{TemplateBinding Background}"
-                                Padding="{TemplateBinding Padding}" CornerRadius="10">
+                                BorderBrush="Transparent" BorderThickness="1"
+                                Padding="{TemplateBinding Padding}" CornerRadius="{StaticResource RadiusMd}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="PART_Root" Property="Opacity" Value="0.85" /></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="PART_Root" Property="BorderBrush" Value="{StaticResource TextPrimaryBrush}" /></Trigger>
                             <Trigger Property="IsEnabled" Value="False"><Setter TargetName="PART_Root" Property="Opacity" Value="0.4" /></Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -139,7 +141,7 @@
                 <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
                 <Grid Grid.Row="0" Margin="0,0,0,8">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                    <TextBlock x:Name="StatusText" VerticalAlignment="Center" Foreground="#C5AB88"
+                    <TextBlock x:Name="StatusText" VerticalAlignment="Center" Foreground="{StaticResource WarmStatusTextBrush}"
                                TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
                     <!-- Shown only while a block is being edited. -->
                     <Button x:Name="CancelEditButton" Grid.Column="1" Margin="0,0,10,0" Content="Cancelar edição"
@@ -159,7 +161,7 @@
                                 <DataTemplate>
                                     <Border Margin="0,0,0,7" Padding="10,8"
                                             Background="{StaticResource ShelfTileBrush}"
-                                            BorderBrush="{StaticResource MenuSeparatorBrush}" BorderThickness="1" CornerRadius="10">
+                                            BorderBrush="{StaticResource MenuSeparatorBrush}" BorderThickness="1" CornerRadius="{StaticResource RadiusMd}">
                                         <Grid>
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="42" />

@@ -6,7 +6,7 @@
              Height="152"
              AutomationProperties.Name="Widget de notas do jogo">
     <Grid>
-        <Border Background="#161616" BorderBrush="#303033" BorderThickness="1" CornerRadius="16"/>
+        <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="{StaticResource RadiusLg}"/>
 
         <Grid Margin="14,11,14,10">
             <Grid.RowDefinitions>
@@ -21,7 +21,7 @@
                         <Viewbox x:Name="GlyphBox" Width="18" Height="18">
                             <Canvas Width="24" Height="24">
                                 <Path Data="{StaticResource Icon.Widget.GameNotes}"
-                                      Stroke="#65B6FF" StrokeThickness="1.8"
+                                      Stroke="{StaticResource NotesAccentBrush}" StrokeThickness="1.8"
                                       StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                             </Canvas>
                         </Viewbox>
@@ -36,23 +36,23 @@
                 </StackPanel>
 
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <wid:ShelfButton x:Name="PrevButton" Width="20" Height="24" CornerRadius="12"
-                                     Background="#2C2C2E" Visibility="Collapsed"
+                    <wid:ShelfButton x:Name="PrevButton" Width="20" Height="24" CornerRadius="{StaticResource RadiusMd}"
+                                     Background="{StaticResource SurfaceControlBrush}" Visibility="Collapsed"
                                      Icon="{StaticResource WidgetIcon.ChevronLeft}"
                                      IconBrush="{StaticResource TextSecondaryBrush}" IconSize="12"
                                      AutomationProperties.Name="Jogo anterior"/>
-                    <wid:ShelfButton x:Name="NextButton" Width="20" Height="24" CornerRadius="12"
-                                     Margin="3,0,0,0" Background="#2C2C2E" Visibility="Collapsed"
+                    <wid:ShelfButton x:Name="NextButton" Width="20" Height="24" CornerRadius="{StaticResource RadiusMd}"
+                                     Margin="3,0,0,0" Background="{StaticResource SurfaceControlBrush}" Visibility="Collapsed"
                                      Icon="{StaticResource WidgetIcon.ChevronRight}"
                                      IconBrush="{StaticResource TextSecondaryBrush}" IconSize="12"
                                      AutomationProperties.Name="Próximo jogo"/>
-                    <wid:ShelfButton x:Name="PinButton" Width="46" Height="24" CornerRadius="12"
-                                     Margin="4,0,0,0" Background="#2C2C2E"
+                    <wid:ShelfButton x:Name="PinButton" Width="46" Height="24" CornerRadius="{StaticResource RadiusMd}"
+                                     Margin="4,0,0,0" Background="{StaticResource SurfaceControlBrush}"
                                      LabelText="Fixar" LabelBrush="{StaticResource TextSecondaryBrush}"
                                      AutomationProperties.Name="Fixar este jogo"/>
-                    <wid:ShelfButton x:Name="CaptureButton" Width="26" Height="24" CornerRadius="12"
+                    <wid:ShelfButton x:Name="CaptureButton" Width="26" Height="24" CornerRadius="{StaticResource RadiusMd}"
                                      Margin="4,0,0,0" Background="#25394D"
-                                     Icon="{StaticResource WidgetIcon.Plus}" IconBrush="#65B6FF"
+                                     Icon="{StaticResource WidgetIcon.Plus}" IconBrush="{StaticResource NotesAccentBrush}"
                                      IconSize="12" AutomationProperties.Name="Criar nota para este jogo"/>
                 </StackPanel>
             </Grid>
@@ -70,9 +70,9 @@
                            Visibility="Collapsed" IsHitTestVisible="False"/>
             </Grid>
 
-            <Border x:Name="FooterPanel" Grid.Row="2" Background="#352327" CornerRadius="6"
+            <Border x:Name="FooterPanel" Grid.Row="2" Background="{StaticResource ErrorSoftBrush}" CornerRadius="6"
                     Padding="7,1" VerticalAlignment="Bottom" Visibility="Collapsed">
-                <TextBlock x:Name="FooterText" Foreground="#FFD4D7" FontSize="9.5"
+                <TextBlock x:Name="FooterText" Foreground="{StaticResource ErrorTextBrush}" FontSize="9.5"
                            TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
             </Border>
         </Grid>

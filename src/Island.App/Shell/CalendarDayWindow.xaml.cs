@@ -63,7 +63,7 @@ public partial class CalendarDayWindow : Window
         {
             _open.SetDate(date);
             if (_open.WindowState == WindowState.Minimized) _open.WindowState = WindowState.Normal;
-            _open.Activate();
+            WindowActivation.BringToFront(_open);
             return;
         }
 
@@ -71,7 +71,7 @@ public partial class CalendarDayWindow : Window
         if (owner is not null) window.Owner = owner;
         _open = window;
         window.Show();
-        window.Activate();
+        WindowActivation.BringToFront(window);
     }
 
     protected override void OnSourceInitialized(EventArgs e)

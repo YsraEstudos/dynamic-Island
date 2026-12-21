@@ -37,7 +37,7 @@
 
                                 <!-- Barrinha lateral do dia de hoje -->
                                 <Border Width="3"
-                                        CornerRadius="2"
+                                        CornerRadius="{StaticResource RadiusXs}"
                                         Background="{StaticResource Budget.AccentBrush}"
                                         Visibility="{Binding IsToday, Converter={StaticResource Budget.BoolToVis}}" />
 

@@ -22,7 +22,7 @@
     </UserControl.Resources>
 
     <Grid>
-        <Border Background="#161616" BorderBrush="#303033" BorderThickness="1" CornerRadius="16"/>
+        <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="{StaticResource RadiusLg}"/>
 
         <Grid Margin="14,11,14,10">
             <Grid.RowDefinitions>
@@ -49,14 +49,14 @@
                 </StackPanel>
 
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <wid:ShelfButton x:Name="SleepButton" Width="92" Height="24" CornerRadius="12"
-                                     Background="#2C2C2E"
+                    <wid:ShelfButton x:Name="SleepButton" Width="92" Height="24" CornerRadius="{StaticResource RadiusMd}"
+                                     Background="{StaticResource SurfaceControlBrush}"
                                      Icon="{StaticResource WidgetIcon.Clock}"
                                      IconBrush="{StaticResource TextSecondaryBrush}" IconSize="12"
                                      LabelBrush="{StaticResource TextSecondaryBrush}"
                                      AutomationProperties.Name="Timer de dormir"/>
-                    <wid:ShelfButton x:Name="PlayButton" Width="30" Height="24" CornerRadius="12" Margin="4,0,0,0"
-                                     Background="#2C2C2E" IsFilled="True"
+                    <wid:ShelfButton x:Name="PlayButton" Width="30" Height="24" CornerRadius="{StaticResource RadiusMd}" Margin="4,0,0,0"
+                                     Background="{StaticResource SurfaceControlBrush}" IsFilled="True"
                                      Icon="{StaticResource FocusGlyph.Play}"
                                      AltIcon="{StaticResource FocusGlyph.Pause}"
                                      IconBrush="{StaticResource TextPrimaryBrush}" IconSize="12"

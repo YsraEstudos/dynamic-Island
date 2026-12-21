@@ -17,7 +17,7 @@ public static class WidgetCatalog
 
     public static IReadOnlyList<WidgetDescriptor> All { get; } = new[]
     {
-        new WidgetDescriptor("nowplaying", "Now Playing", "Icon.Widget.NowPlaying", 400,
+        new WidgetDescriptor("nowplaying", "Tocando agora", "Icon.Widget.NowPlaying", 400,
             (ctx, vm) =>
             {
                 var widget = new MediaExpandedView { Width = 400, Height = WidgetHeight };
@@ -26,7 +26,7 @@ public static class WidgetCatalog
             }),
         new WidgetDescriptor("pomodoro", "Pomodoro", "Icon.Widget.Pomodoro", 300,
             (ctx, vm) => new PomodoroWidget(ctx)),
-        new WidgetDescriptor("calendar", "Calendar", "Icon.Widget.Calendar", 280,
+        new WidgetDescriptor("calendar", "Calendário", "Icon.Widget.Calendar", 280,
             (ctx, vm) => new CalendarWidget(ctx)),
         new WidgetDescriptor("quicknotes", "Notas", "Icon.Widget.QuickNotes", 340,
             (ctx, vm) => new QuickNotesWidget(ctx)),
@@ -36,7 +36,7 @@ public static class WidgetCatalog
             (ctx, vm) => new BudgetWidget(ctx)),
         new WidgetDescriptor("performance", "Desempenho", "Icon.Widget.Performance", 300,
             (ctx, vm) => new PerformanceWidget(ctx)),
-        new WidgetDescriptor("filetray", "File Tray", "Icon.Widget.FileTray", 280,
+        new WidgetDescriptor("filetray", "Bandeja de arquivos", "Icon.Widget.FileTray", 280,
             (ctx, vm) => new FileTrayWidget(ctx)),
         new WidgetDescriptor("capture", "Captura", "Icon.Widget.Capture", 280,
             (ctx, vm) => new CaptureWidget(ctx)),

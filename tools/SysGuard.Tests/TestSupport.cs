@@ -39,3 +39,37 @@ internal static class TestPaths
 
     public static string Encode(string value) => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(value));
 }
+
+/// <summary>
+/// Await helpers with explicit timeouts for tests that coordinate several tasks. Keep the
+/// timeout/assertion behavior of Task.Wait/Task.WaitAll without blocking the test thread (xUnit1031).
+/// </summary>
+internal static class TestWait
+{
+    /// <summary>Awaits <paramref name="task"/> and returns false if it does not finish within the timeout.</summary>
+    public static async Task<bool> Completes(Task task, TimeSpan timeout)
+    {
+        try
+        {
+            await task.WaitAsync(timeout).ConfigureAwait(false);
+            return true;
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Awaits all tasks; throws TimeoutException with <paramref name="message"/> if the deadline passes.</summary>
+    public static async Task WhenAll(TimeSpan timeout, string? message, params Task[] tasks)
+    {
+        try
+        {
+            await Task.WhenAll(tasks).WaitAsync(timeout).ConfigureAwait(false);
+        }
+        catch (TimeoutException ex)
+        {
+            throw new TimeoutException(message ?? $"As tarefas não terminaram em {timeout}.", ex);
+        }
+    }
+}

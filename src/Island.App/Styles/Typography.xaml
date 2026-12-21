@@ -3,7 +3,7 @@
         <ResourceDictionary Source="Colors.xaml" />
     </ResourceDictionary.MergedDictionaries>
 
-    <FontFamily x:Key="IslandFontFamily">Segoe UI Variable Display, Segoe UI</FontFamily>
+    <!-- Font families live in Tokens.xaml (IslandFontFamily, IslandTextFontFamily, IslandMonoFontFamily, OrbitFontFamily). -->
 
     <Style x:Key="TitleTextStyle" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource IslandFontFamily}" />
@@ -66,5 +66,59 @@
         <Setter Property="TextAlignment" Value="Center" />
         <Setter Property="TextTrimming" Value="CharacterEllipsis" />
         <Setter Property="TextWrapping" Value="NoWrap" />
+    </Style>
+
+    <!--
+        Design-system type roles (achado #49). Windows that do not need the island's
+        compact styles should pick one of these roles instead of declaring fonts/sizes
+        inline. See docs/design-system.md.
+    -->
+
+    <!-- Display: hero number / big panel title (28 DIP, SemiBold, primary). -->
+    <Style x:Key="DisplayTextStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource IslandFontFamily}" />
+        <Setter Property="FontSize" Value="{StaticResource FontSizeDisplay}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+    </Style>
+
+    <!-- Screen title: window/screen heading (22 DIP, SemiBold, primary). -->
+    <Style x:Key="ScreenTitleTextStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource IslandTextFontFamily}" />
+        <Setter Property="FontSize" Value="{StaticResource FontSizeTitle}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+    </Style>
+
+    <!-- Heading: section/card title in forms (14 DIP, SemiBold, primary). -->
+    <Style x:Key="HeadingTextStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource IslandTextFontFamily}" />
+        <Setter Property="FontSize" Value="{StaticResource FontSizeHeading}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+    </Style>
+
+    <!-- Body: default form/reading text (13 DIP, Normal, primary). -->
+    <Style x:Key="BodyTextStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource IslandTextFontFamily}" />
+        <Setter Property="FontSize" Value="{StaticResource FontSizeBody}" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+    </Style>
+
+    <!-- Micro: metadata/hints at the smallest legible size (10 DIP, Normal, muted >= 4.5:1). -->
+    <Style x:Key="MicroTextStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource IslandTextFontFamily}" />
+        <Setter Property="FontSize" Value="{StaticResource FontSizeMicro}" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+    </Style>
+
+    <!-- Mono: technical values (shortcuts, diagnostics) in the monospace face. -->
+    <Style x:Key="MonoTextStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource IslandMonoFontFamily}" />
+        <Setter Property="FontSize" Value="{StaticResource FontSizeCaption}" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
     </Style>
 </ResourceDictionary>

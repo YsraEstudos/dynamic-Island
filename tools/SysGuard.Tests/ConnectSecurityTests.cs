@@ -195,15 +195,14 @@ public sealed class ConnectFrameTests
     }
 
     [Fact]
-    public void Read_refuses_a_length_above_the_ceiling_before_allocating()
+    public async Task Read_refuses_a_length_above_the_ceiling_before_allocating()
     {
         using var stream = new MemoryStream();
         stream.Write(new byte[] { 0x7F, 0xFF, 0xFF, 0xFF });
         stream.Position = 0;
 
-        var (status, frame, error) = ConnectFrameCodec
-            .ReadAsync(stream, ConnectFrameCodec.MaxControlBytes, CancellationToken.None)
-            .GetAwaiter().GetResult();
+        var (status, frame, error) = await ConnectFrameCodec
+            .ReadAsync(stream, ConnectFrameCodec.MaxControlBytes, CancellationToken.None);
 
         Assert.Equal(ConnectFrameStatus.TooLarge, status);
         Assert.Null(frame);
@@ -211,27 +210,25 @@ public sealed class ConnectFrameTests
     }
 
     [Fact]
-    public void Read_reports_end_of_stream()
+    public async Task Read_reports_end_of_stream()
     {
         using var stream = new MemoryStream();
 
-        var (status, frame, _) = ConnectFrameCodec
-            .ReadAsync(stream, ConnectFrameCodec.MaxControlBytes, CancellationToken.None)
-            .GetAwaiter().GetResult();
+        var (status, frame, _) = await ConnectFrameCodec
+            .ReadAsync(stream, ConnectFrameCodec.MaxControlBytes, CancellationToken.None);
 
         Assert.Equal(ConnectFrameStatus.EndOfStream, status);
         Assert.Null(frame);
     }
 
     [Fact]
-    public void Read_reports_a_truncated_body()
+    public async Task Read_reports_a_truncated_body()
     {
         var bytes = ConnectFrameCodec.Encode(ConnectKinds.Ping);
         using var stream = new MemoryStream(bytes.AsSpan(0, bytes.Length - 3).ToArray());
 
-        var (status, _, _) = ConnectFrameCodec
-            .ReadAsync(stream, ConnectFrameCodec.MaxControlBytes, CancellationToken.None)
-            .GetAwaiter().GetResult();
+        var (status, _, _) = await ConnectFrameCodec
+            .ReadAsync(stream, ConnectFrameCodec.MaxControlBytes, CancellationToken.None);
 
         Assert.Equal(ConnectFrameStatus.Invalid, status);
     }
@@ -496,7 +493,7 @@ public sealed class ConnectSessionTests
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(20);
 
     [Fact]
-    public void Handshake_and_pairing_pin_both_sides()
+    public async Task Handshake_and_pairing_pin_both_sides()
     {
         var directoryA = TestPaths.NewDirectory();
         var directoryB = TestPaths.NewDirectory();
@@ -512,20 +509,25 @@ public sealed class ConnectSessionTests
             using var server = peer.Accepted();
 
             Assert.True(client.HandshakeOk, client.HandshakeError);
-            Assert.NotEqual(string.Empty, client.Session.RemoteId);
-            Assert.Equal(bob.Id, client.Session.RemoteId);
-            Assert.Equal(alice.Id, server.Session.RemoteId);
+            Assert.True(server.HandshakeOk, server.HandshakeError);
+            var clientSession = client.Session!;
+            var serverSession = server.Session!;
+            Assert.NotEqual(string.Empty, clientSession.RemoteId);
+            Assert.Equal(bob.Id, clientSession.RemoteId);
+            Assert.Equal(alice.Id, serverSession.RemoteId);
 
-            Assert.NotNull(client.Session.PairingSas);
-            Assert.Equal(client.Session.PairingSas, server.Session.PairingSas);
-            Assert.False(client.Session.IsPaired);
+            Assert.NotNull(clientSession.PairingSas);
+            Assert.Equal(clientSession.PairingSas, serverSession.PairingSas);
+            Assert.False(clientSession.IsPaired);
 
-            var clientPair = Task.Run(() => client.Session.PairAsync(true, CancellationToken.None));
-            var serverPair = Task.Run(() => server.Session.PairAsync(true, CancellationToken.None));
-            Task.WaitAll([clientPair, serverPair], TimeSpan.FromSeconds(25));
+            var clientPair = Task.Run(() => clientSession.PairAsync(true, CancellationToken.None));
+            var serverPair = Task.Run(() => serverSession.PairAsync(true, CancellationToken.None));
+            await TestWait.WhenAll(TimeSpan.FromSeconds(25), null, clientPair, serverPair);
 
-            Assert.True(clientPair.Result.Success, clientPair.Result.Error);
-            Assert.True(serverPair.Result.Success, serverPair.Result.Error);
+            var clientResult = await clientPair;
+            var serverResult = await serverPair;
+            Assert.True(clientResult.Success, clientResult.Error);
+            Assert.True(serverResult.Success, serverResult.Error);
             Assert.True(storeA.IsPaired(bob.Id));
             Assert.True(storeB.IsPaired(alice.Id));
             Assert.Equal(bob.Fingerprint, storeA.All()[0].Fingerprint);
@@ -558,7 +560,7 @@ public sealed class ConnectSessionTests
             using var server = peer.Accepted();
 
             Assert.True(client.HandshakeOk, client.HandshakeError);
-            Assert.True(client.Session.IsPaired);
+            Assert.True(client.Session!.IsPaired);
             Assert.Null(client.Session.PairingSas);
             Assert.Equal(string.Empty, client.Session.PairingSas ?? string.Empty);
         }
@@ -593,7 +595,7 @@ public sealed class ConnectSessionTests
     }
 
     [Fact]
-    public void Payload_before_pairing_is_refused()
+    public async Task Payload_before_pairing_is_refused()
     {
         var directoryA = TestPaths.NewDirectory();
         var directoryB = TestPaths.NewDirectory();
@@ -606,8 +608,8 @@ public sealed class ConnectSessionTests
             using var client = Connect(peer.Port, alice, new PeerStore(directoryA), pairingAllowed: true);
             using var server = peer.Accepted();
 
-            client.Session.SendAsync(ConnectKinds.Revoke, null, CancellationToken.None).GetAwaiter().GetResult();
-            var (status, frame, error) = server.Session.ReceiveAsync(CancellationToken.None).GetAwaiter().GetResult();
+            await client.Session!.SendAsync(ConnectKinds.Revoke, null, CancellationToken.None);
+            var (status, frame, error) = await server.Session!.ReceiveAsync(CancellationToken.None);
 
             Assert.Equal(ConnectFrameStatus.Invalid, status);
             Assert.Null(frame);
@@ -621,7 +623,7 @@ public sealed class ConnectSessionTests
     }
 
     [Fact]
-    public void Payload_is_accepted_after_pairing()
+    public async Task Payload_is_accepted_after_pairing()
     {
         var directoryA = TestPaths.NewDirectory();
         var directoryB = TestPaths.NewDirectory();
@@ -636,12 +638,14 @@ public sealed class ConnectSessionTests
             using var client = Connect(peer.Port, alice, storeA, pairingAllowed: true);
             using var server = peer.Accepted();
 
-            var clientPair = Task.Run(() => client.Session.PairAsync(true, CancellationToken.None));
-            var serverPair = Task.Run(() => server.Session.PairAsync(true, CancellationToken.None));
-            Task.WaitAll([clientPair, serverPair], TimeSpan.FromSeconds(25));
+            var clientSession = client.Session!;
+            var serverSession = server.Session!;
+            var clientPair = Task.Run(() => clientSession.PairAsync(true, CancellationToken.None));
+            var serverPair = Task.Run(() => serverSession.PairAsync(true, CancellationToken.None));
+            await TestWait.WhenAll(TimeSpan.FromSeconds(25), null, clientPair, serverPair);
 
-            client.Session.SendAsync(ConnectKinds.Ping, null, CancellationToken.None).GetAwaiter().GetResult();
-            var (status, frame, error) = server.Session.ReceiveAsync(CancellationToken.None).GetAwaiter().GetResult();
+            await clientSession.SendAsync(ConnectKinds.Ping, null, CancellationToken.None);
+            var (status, frame, error) = await serverSession.ReceiveAsync(CancellationToken.None);
 
             Assert.Equal(ConnectFrameStatus.Frame, status);
             Assert.Equal(ConnectKinds.Ping, frame!.Kind);
@@ -655,7 +659,7 @@ public sealed class ConnectSessionTests
     }
 
     [Fact]
-    public void A_server_that_cannot_prove_the_identity_is_rejected()
+    public async Task A_server_that_cannot_prove_the_identity_is_rejected()
     {
         // "Mallory" responde como se fosse Bob, mas assina com a própria chave.
         var directoryA = TestPaths.NewDirectory();
@@ -714,7 +718,7 @@ public sealed class ConnectSessionTests
 
             Assert.False(result.Ok);
             Assert.Contains("assinatura do servidor", result.Error ?? string.Empty, StringComparison.OrdinalIgnoreCase);
-            attacker.Wait(TimeSpan.FromSeconds(10));
+            await TestWait.WhenAll(TimeSpan.FromSeconds(10), null, attacker);
         }
         finally
         {
@@ -723,7 +727,7 @@ public sealed class ConnectSessionTests
     }
 
     [Fact]
-    public void Revoking_removes_the_pin()
+    public async Task Revoking_removes_the_pin()
     {
         var directoryA = TestPaths.NewDirectory();
         var directoryB = TestPaths.NewDirectory();
@@ -738,12 +742,14 @@ public sealed class ConnectSessionTests
             using var client = Connect(peer.Port, alice, storeA, pairingAllowed: true);
             using var server = peer.Accepted();
 
-            var clientPair = Task.Run(() => client.Session.PairAsync(true, CancellationToken.None));
-            var serverPair = Task.Run(() => server.Session.PairAsync(true, CancellationToken.None));
-            Task.WaitAll([clientPair, serverPair], TimeSpan.FromSeconds(25));
+            var clientSession = client.Session!;
+            var serverSession = server.Session!;
+            var clientPair = Task.Run(() => clientSession.PairAsync(true, CancellationToken.None));
+            var serverPair = Task.Run(() => serverSession.PairAsync(true, CancellationToken.None));
+            await TestWait.WhenAll(TimeSpan.FromSeconds(25), null, clientPair, serverPair);
             Assert.True(storeA.IsPaired(bob.Id));
 
-            Assert.True(client.Session.Revoke());
+            Assert.True(clientSession.Revoke());
             Assert.False(storeA.IsPaired(bob.Id));
             Assert.False(storeA.IsPaired(bob.Id));
         }
@@ -765,7 +771,7 @@ public sealed class ConnectSessionTests
         PairedAtUtc = DateTimeOffset.UtcNow,
     };
     [Fact]
-    public void Pairing_clipboard_and_a_file_work_over_real_tcp()
+    public async Task Pairing_clipboard_and_a_file_work_over_real_tcp()
     {
         var directoryA = TestPaths.NewDirectory();
         var directoryB = TestPaths.NewDirectory();
@@ -782,19 +788,21 @@ public sealed class ConnectSessionTests
             using var client = Connect(peer.Port, alice, storeA, pairingAllowed: true);
             using var server = peer.Accepted();
 
-            var clientPair = Task.Run(() => client.Session.PairAsync(true, CancellationToken.None));
-            var serverPair = Task.Run(() => server.Session.PairAsync(true, CancellationToken.None));
-            Task.WaitAll([clientPair, serverPair], TimeSpan.FromSeconds(25));
-            Assert.True(client.Session.IsPaired);
-            Assert.True(server.Session.IsPaired);
+            var clientSession = client.Session!;
+            var serverSession = server.Session!;
+            var clientPair = Task.Run(() => clientSession.PairAsync(true, CancellationToken.None));
+            var serverPair = Task.Run(() => serverSession.PairAsync(true, CancellationToken.None));
+            await TestWait.WhenAll(TimeSpan.FromSeconds(25), null, clientPair, serverPair);
+            Assert.True(clientSession.IsPaired);
+            Assert.True(serverSession.IsPaired);
 
             // Clipboard pela rede: uma mensagem de texto.
             const string text = "olá pela rede — acentuação";
             string payload = ClipboardProtocol.BuildInline(
                 new ClipboardText("abc123", text, ClipboardProtocol.HashText(text)));
 
-            client.Session.SendAsync(ConnectKinds.ClipInline, payload, CancellationToken.None).GetAwaiter().GetResult();
-            var (clipStatus, clipFrame, clipError) = server.Session.ReceiveAsync(CancellationToken.None).GetAwaiter().GetResult();
+            await clientSession.SendAsync(ConnectKinds.ClipInline, payload, CancellationToken.None);
+            var (clipStatus, clipFrame, clipError) = await serverSession.ReceiveAsync(CancellationToken.None);
 
             Assert.Equal(ConnectFrameStatus.Frame, clipStatus);
             Assert.True(ClipboardProtocol.TryParseInline(clipFrame!.PayloadJson, out var received, out var clipParseError), clipParseError);
@@ -810,12 +818,13 @@ public sealed class ConnectSessionTests
             Assert.True(FileSender.TryCreate(source, out var sender, out var senderError), senderError);
             using (sender)
             {
-                var send = Task.Run(() => FileTransferDriver.SendAsync(client.Session, sender!, "par"));
-                var receive = Task.Run(() => FileTransferDriver.ReceiveAsync(server.Session, targetDirectory, "par", accept: _ => true));
+                var send = Task.Run(() => FileTransferDriver.SendAsync(clientSession, sender!, "par"));
+                var receive = Task.Run(() => FileTransferDriver.ReceiveAsync(serverSession, targetDirectory, "par", accept: _ => true));
 
-                Assert.True(Task.WaitAll([send, receive], TimeSpan.FromMinutes(2)), "a transferência pela rede não terminou");
-                Assert.True(receive.Result.Ok, receive.Result.Error);
-                Assert.Equal(content, File.ReadAllBytes(receive.Result.LocalPath!));
+                await TestWait.WhenAll(TimeSpan.FromMinutes(2), "a transferência pela rede não terminou", send, receive);
+                var receivedFile = await receive;
+                Assert.True(receivedFile.Ok, receivedFile.Error);
+                Assert.Equal(content, File.ReadAllBytes(receivedFile.LocalPath!));
             }
         }
         finally
@@ -829,7 +838,7 @@ public sealed class ConnectSessionTests
 
 
     [Fact]
-    public void A_refused_pairing_over_tcp_leaves_neither_side_paired()
+    public async Task A_refused_pairing_over_tcp_leaves_neither_side_paired()
     {
         var directoryA = TestPaths.NewDirectory();
         var directoryB = TestPaths.NewDirectory();
@@ -845,12 +854,14 @@ public sealed class ConnectSessionTests
             using var server = peer.Accepted();
 
             // O usuário recusa dos dois lados: nada é pinado.
-            var clientPair = Task.Run(() => client.Session.PairAsync(false, CancellationToken.None));
-            var serverPair = Task.Run(() => server.Session.PairAsync(false, CancellationToken.None));
-            Task.WaitAll([clientPair, serverPair], TimeSpan.FromSeconds(25));
+            var clientSession = client.Session!;
+            var serverSession = server.Session!;
+            var clientPair = Task.Run(() => clientSession.PairAsync(false, CancellationToken.None));
+            var serverPair = Task.Run(() => serverSession.PairAsync(false, CancellationToken.None));
+            await TestWait.WhenAll(TimeSpan.FromSeconds(25), null, clientPair, serverPair);
 
-            Assert.False(client.Session.IsPaired);
-            Assert.False(server.Session.IsPaired);
+            Assert.False(clientSession.IsPaired);
+            Assert.False(serverSession.IsPaired);
             Assert.Empty(storeA.All());
             Assert.Empty(storeB.All());
 
@@ -863,7 +874,7 @@ public sealed class ConnectSessionTests
     }
 
     [Fact]
-    public void A_pinned_peer_reconnects_without_pairing_and_without_sas()
+    public async Task A_pinned_peer_reconnects_without_pairing_and_without_sas()
     {
         var directoryA = TestPaths.NewDirectory();
         var directoryB = TestPaths.NewDirectory();
@@ -879,9 +890,11 @@ public sealed class ConnectSessionTests
             using (var client = Connect(peer.Port, alice, storeA, pairingAllowed: true))
             using (var server = peer.Accepted())
             {
-                var clientPair = Task.Run(() => client.Session.PairAsync(true, CancellationToken.None));
-                var serverPair = Task.Run(() => server.Session.PairAsync(true, CancellationToken.None));
-                Task.WaitAll([clientPair, serverPair], TimeSpan.FromSeconds(25));
+                var clientSession = client.Session!;
+                var serverSession = server.Session!;
+                var clientPair = Task.Run(() => clientSession.PairAsync(true, CancellationToken.None));
+                var serverPair = Task.Run(() => serverSession.PairAsync(true, CancellationToken.None));
+                await TestWait.WhenAll(TimeSpan.FromSeconds(25), null, clientPair, serverPair);
                 Assert.True(storeB.IsPaired(alice.Id));
             }
 
@@ -890,12 +903,14 @@ public sealed class ConnectSessionTests
             using (var client = Connect(peer.Port, alice, storeA, pairingAllowed: false))
             using (var server = peer.Accepted())
             {
-                Assert.True(client.Session.IsPaired);
-                Assert.True(server.Session.IsPaired);
-                Assert.Null(client.Session.PairingSas);
+                var clientSession = client.Session!;
+                var serverSession = server.Session!;
+                Assert.True(clientSession.IsPaired);
+                Assert.True(serverSession.IsPaired);
+                Assert.Null(clientSession.PairingSas);
 
-                client.Session.SendAsync(ConnectKinds.Ping, null, CancellationToken.None).GetAwaiter().GetResult();
-                var (status, frame, error) = server.Session.ReceiveAsync(CancellationToken.None).GetAwaiter().GetResult();
+                await clientSession.SendAsync(ConnectKinds.Ping, null, CancellationToken.None);
+                var (status, frame, error) = await serverSession.ReceiveAsync(CancellationToken.None);
 
                 Assert.Equal(ConnectFrameStatus.Frame, status);
                 Assert.Equal(ConnectKinds.Ping, frame!.Kind);
@@ -1142,7 +1157,7 @@ public sealed class ConnectAgentTests
     }
 
     [Fact]
-    public void Two_agents_pair_over_loopback_when_the_keystore_allows()
+    public async Task Two_agents_pair_over_loopback_when_the_keystore_allows()
     {
         var directoryA = TestPaths.NewDirectory();
         var directoryB = TestPaths.NewDirectory();
@@ -1168,9 +1183,8 @@ public sealed class ConnectAgentTests
             agentA.PairingRequested += attempt => incoming = attempt;
             agentA.OpenPairingWindow(TimeSpan.FromSeconds(30));
 
-            var (outgoing, error) = agentB
-                .ConnectForPairingAsync("127.0.0.1", agentA.Port, TimeSpan.FromSeconds(15), CancellationToken.None)
-                .GetAwaiter().GetResult();
+            var (outgoing, error) = await agentB
+                .ConnectForPairingAsync("127.0.0.1", agentA.Port, TimeSpan.FromSeconds(15), CancellationToken.None);
 
             Assert.True(outgoing is not null, error);
 
@@ -1182,10 +1196,12 @@ public sealed class ConnectAgentTests
 
             var left = Task.Run(() => outgoing.Confirm(true));
             var right = Task.Run(() => incoming.Confirm(true));
-            Task.WaitAll([left, right], TimeSpan.FromSeconds(25));
+            await TestWait.WhenAll(TimeSpan.FromSeconds(25), null, left, right);
 
-            Assert.True(left.Result.Success, left.Result.Error);
-            Assert.True(right.Result.Success, right.Result.Error);
+            var leftResult = await left;
+            var rightResult = await right;
+            Assert.True(leftResult.Success, leftResult.Error);
+            Assert.True(rightResult.Success, rightResult.Error);
             Assert.True(storeA.IsPaired(bob.Id));
             Assert.True(storeB.IsPaired(alice.Id));
         }

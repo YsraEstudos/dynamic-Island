@@ -8,7 +8,7 @@
              AllowDrop="True"
              AutomationProperties.Name="Widget analisador de texto">
     <Grid>
-        <Border x:Name="Surface" Background="#161616" BorderBrush="#303033" BorderThickness="1" CornerRadius="16"/>
+        <Border x:Name="Surface" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="{StaticResource RadiusLg}"/>
 
         <Grid Margin="14,11,14,10">
             <Grid.RowDefinitions>
@@ -32,7 +32,7 @@
                 </StackPanel>
 
                 <wid:ShelfButton x:Name="PasteButton" HorizontalAlignment="Right" VerticalAlignment="Center"
-                                 Width="50" Height="22" CornerRadius="11" Background="#2C2C2E"
+                                 Width="50" Height="22" CornerRadius="11" Background="{StaticResource SurfaceControlBrush}"
                                  LabelText="Colar" LabelBrush="{StaticResource TextSecondaryBrush}"
                                  AutomationProperties.Name="Analisar o texto copiado"/>
             </Grid>

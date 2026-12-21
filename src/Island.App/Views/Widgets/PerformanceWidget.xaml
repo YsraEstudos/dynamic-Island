@@ -7,7 +7,7 @@
              Height="152"
              AutomationProperties.Name="Widget de desempenho">
     <Grid>
-        <Border Background="#161616" BorderBrush="#303033" BorderThickness="1" CornerRadius="16"/>
+        <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="{StaticResource RadiusLg}"/>
 
         <Grid Margin="14,10,14,9">
             <Grid.RowDefinitions>
@@ -21,7 +21,7 @@
                     <Viewbox Width="18" Height="18" Margin="0,0,8,0">
                         <Canvas Width="24" Height="24">
                             <Path Data="{StaticResource Icon.Widget.Performance}"
-                                  Stroke="#30D158" StrokeThickness="1.8"
+                                  Stroke="{StaticResource AccentGreenBrush}" StrokeThickness="1.8"
                                   StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                         </Canvas>
                     </Viewbox>
@@ -30,7 +30,7 @@
                 </StackPanel>
 
                 <wid:ShelfButton x:Name="AlertToggle" HorizontalAlignment="Right" VerticalAlignment="Center"
-                                 Width="62" Height="22" CornerRadius="11" Background="#2C2C2E"
+                                 Width="62" Height="22" CornerRadius="11" Background="{StaticResource SurfaceControlBrush}"
                                  LabelText="Alerta" LabelBrush="{StaticResource TextSecondaryBrush}"
                                  AutomationProperties.Name="Ligar ou desligar o alerta de temperatura"/>
             </Grid>
@@ -49,12 +49,12 @@
                 <StackPanel x:Name="CpuLimit" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
                     <TextBlock Text="CPU" FontSize="11" Foreground="{StaticResource TextTertiaryBrush}"
                                VerticalAlignment="Center" Margin="0,0,6,0"/>
-                    <wid:ShelfButton x:Name="CpuDown" Width="20" Height="20" CornerRadius="10" Background="#2C2C2E"
+                    <wid:ShelfButton x:Name="CpuDown" Width="20" Height="20" CornerRadius="10" Background="{StaticResource SurfaceControlBrush}"
                                      LabelText="‹" LabelBrush="{StaticResource TextSecondaryBrush}"
                                      AutomationProperties.Name="Reduzir limite da CPU"/>
                     <TextBlock x:Name="CpuLimitText" Width="46" TextAlignment="Center" FontSize="11"
                                Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center"/>
-                    <wid:ShelfButton x:Name="CpuUp" Width="20" Height="20" CornerRadius="10" Background="#2C2C2E"
+                    <wid:ShelfButton x:Name="CpuUp" Width="20" Height="20" CornerRadius="10" Background="{StaticResource SurfaceControlBrush}"
                                      LabelText="›" LabelBrush="{StaticResource TextSecondaryBrush}"
                                      AutomationProperties.Name="Aumentar limite da CPU"/>
                 </StackPanel>
@@ -62,12 +62,12 @@
                 <StackPanel x:Name="GpuLimit" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                     <TextBlock Text="GPU" FontSize="11" Foreground="{StaticResource TextTertiaryBrush}"
                                VerticalAlignment="Center" Margin="0,0,6,0"/>
-                    <wid:ShelfButton x:Name="GpuDown" Width="20" Height="20" CornerRadius="10" Background="#2C2C2E"
+                    <wid:ShelfButton x:Name="GpuDown" Width="20" Height="20" CornerRadius="10" Background="{StaticResource SurfaceControlBrush}"
                                      LabelText="‹" LabelBrush="{StaticResource TextSecondaryBrush}"
                                      AutomationProperties.Name="Reduzir limite da GPU"/>
                     <TextBlock x:Name="GpuLimitText" Width="46" TextAlignment="Center" FontSize="11"
                                Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center"/>
-                    <wid:ShelfButton x:Name="GpuUp" Width="20" Height="20" CornerRadius="10" Background="#2C2C2E"
+                    <wid:ShelfButton x:Name="GpuUp" Width="20" Height="20" CornerRadius="10" Background="{StaticResource SurfaceControlBrush}"
                                      LabelText="›" LabelBrush="{StaticResource TextSecondaryBrush}"
                                      AutomationProperties.Name="Aumentar limite da GPU"/>
                 </StackPanel>

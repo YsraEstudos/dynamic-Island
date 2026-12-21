@@ -29,24 +29,24 @@ public sealed class InputSessionTests
     }
 
     [Fact]
-    public void Enter_activates_only_after_the_ack()
+    public async Task Enter_activates_only_after_the_ack()
     {
         var (sender, receiver, _, run, remote) = CreateSession();
 
-        Assert.True(sender.TryEnterAsync(0.5, 0.5, TimeSpan.FromSeconds(5), CancellationToken.None).GetAwaiter().GetResult());
+        Assert.True(await sender.TryEnterAsync(0.5, 0.5, TimeSpan.FromSeconds(5), CancellationToken.None));
         Assert.True(sender.IsActive);
         Assert.True(receiver.IsControlling);
 
         remote.Dispose();
-        run.Wait(TimeSpan.FromSeconds(5));
+        await TestWait.WhenAll(TimeSpan.FromSeconds(5), null, run);
     }
 
     [Fact]
-    public void A_refused_enter_keeps_the_control_local()
+    public async Task A_refused_enter_keeps_the_control_local()
     {
         var (sender, receiver, sink, run, remote) = CreateSession(_ => false);
 
-        Assert.False(sender.TryEnterAsync(0.5, 0.5, TimeSpan.FromSeconds(5), CancellationToken.None).GetAwaiter().GetResult());
+        Assert.False(await sender.TryEnterAsync(0.5, 0.5, TimeSpan.FromSeconds(5), CancellationToken.None));
         Assert.False(sender.IsActive);
         Assert.False(receiver.IsControlling);
 
@@ -54,21 +54,21 @@ public sealed class InputSessionTests
         Assert.Empty(sink.Events);
 
         remote.Dispose();
-        run.Wait(TimeSpan.FromSeconds(5));
+        await TestWait.WhenAll(TimeSpan.FromSeconds(5), null, run);
     }
 
     [Fact]
-    public void Moves_keys_buttons_and_wheel_are_injected_in_order()
+    public async Task Moves_keys_buttons_and_wheel_are_injected_in_order()
     {
         var (sender, receiver, sink, run, remote) = CreateSession();
-        Assert.True(sender.TryEnterAsync(0.1, 0.2, TimeSpan.FromSeconds(5), CancellationToken.None).GetAwaiter().GetResult());
+        Assert.True(await sender.TryEnterAsync(0.1, 0.2, TimeSpan.FromSeconds(5), CancellationToken.None));
 
-        sender.SendMoveBatchAsync([new MovePoint(0.2, 0.3), new MovePoint(0.25, 0.35)], CancellationToken.None).GetAwaiter().GetResult();
-        sender.SendButtonAsync(InjectButton.Left, down: true, 0.25, 0.35, CancellationToken.None).GetAwaiter().GetResult();
-        sender.SendKeyAsync(0x1E, down: true, extended: false, CancellationToken.None).GetAwaiter().GetResult();
-        sender.SendKeyAsync(0x1E, down: false, extended: false, CancellationToken.None).GetAwaiter().GetResult();
-        sender.SendWheelAsync(-120, horizontal: false, CancellationToken.None).GetAwaiter().GetResult();
-        sender.SendButtonAsync(InjectButton.Left, down: false, 0.25, 0.35, CancellationToken.None).GetAwaiter().GetResult();
+        await sender.SendMoveBatchAsync([new MovePoint(0.2, 0.3), new MovePoint(0.25, 0.35)], CancellationToken.None);
+        await sender.SendButtonAsync(InjectButton.Left, down: true, 0.25, 0.35, CancellationToken.None);
+        await sender.SendKeyAsync(0x1E, down: true, extended: false, CancellationToken.None);
+        await sender.SendKeyAsync(0x1E, down: false, extended: false, CancellationToken.None);
+        await sender.SendWheelAsync(-120, horizontal: false, CancellationToken.None);
+        await sender.SendButtonAsync(InjectButton.Left, down: false, 0.25, 0.35, CancellationToken.None);
 
         Assert.True(SpinWait.SpinUntil(() => sink.Events.Count >= 8, TimeSpan.FromSeconds(5)), "eventos: " + string.Join(" | ", sink.Events));
 
@@ -82,92 +82,93 @@ public sealed class InputSessionTests
         Assert.Contains("button Left up", sink.Events);
 
         remote.Dispose();
-        run.Wait(TimeSpan.FromSeconds(5));
+        await TestWait.WhenAll(TimeSpan.FromSeconds(5), null, run);
     }
 
     [Fact]
-    public void Leaving_releases_what_was_injected()
+    public async Task Leaving_releases_what_was_injected()
     {
         var (sender, _, sink, run, remote) = CreateSession();
-        Assert.True(sender.TryEnterAsync(0.5, 0.5, TimeSpan.FromSeconds(5), CancellationToken.None).GetAwaiter().GetResult());
+        Assert.True(await sender.TryEnterAsync(0.5, 0.5, TimeSpan.FromSeconds(5), CancellationToken.None));
 
-        sender.SendKeyAsync(0x2A, down: true, extended: false, CancellationToken.None).GetAwaiter().GetResult();
+        await sender.SendKeyAsync(0x2A, down: true, extended: false, CancellationToken.None);
         Assert.True(SpinWait.SpinUntil(() => sink.Events.Any(e => e.StartsWith("key 42")), TimeSpan.FromSeconds(5)));
 
-        sender.LeaveAsync("voltou pela borda", CancellationToken.None).GetAwaiter().GetResult();
+        await sender.LeaveAsync("voltou pela borda", CancellationToken.None);
         Assert.True(SpinWait.SpinUntil(() => sink.ReleaseAllCount == 1, TimeSpan.FromSeconds(5)));
         Assert.False(sender.IsActive);
 
         remote.Dispose();
-        run.Wait(TimeSpan.FromSeconds(5));
+        await TestWait.WhenAll(TimeSpan.FromSeconds(5), null, run);
     }
 
     [Fact]
-    public void Emergency_release_lets_the_other_side_free_everything()
+    public async Task Emergency_release_lets_the_other_side_free_everything()
     {
         var (sender, receiver, sink, run, remote) = CreateSession();
-        Assert.True(sender.TryEnterAsync(0.5, 0.5, TimeSpan.FromSeconds(5), CancellationToken.None).GetAwaiter().GetResult());
+        Assert.True(await sender.TryEnterAsync(0.5, 0.5, TimeSpan.FromSeconds(5), CancellationToken.None));
 
-        sender.SendKeyAsync(0x1D, down: true, extended: false, CancellationToken.None).GetAwaiter().GetResult();
+        await sender.SendKeyAsync(0x1D, down: true, extended: false, CancellationToken.None);
         Assert.True(SpinWait.SpinUntil(() => sink.Events.Any(e => e.StartsWith("key 29")), TimeSpan.FromSeconds(5)));
 
-        sender.EmergencyReleaseAsync(CancellationToken.None).GetAwaiter().GetResult();
+        await sender.EmergencyReleaseAsync(CancellationToken.None);
 
         Assert.True(SpinWait.SpinUntil(() => sink.ReleaseAllCount >= 1, TimeSpan.FromSeconds(5)));
         Assert.False(sender.IsActive);
 
         remote.Dispose();
-        run.Wait(TimeSpan.FromSeconds(5));
+        await TestWait.WhenAll(TimeSpan.FromSeconds(5), null, run);
     }
 
     [Fact]
-    public void A_stale_epoch_is_not_injected()
+    public async Task A_stale_epoch_is_not_injected()
     {
         var (sender, receiver, sink, run, remote) = CreateSession();
-        Assert.True(sender.TryEnterAsync(0.5, 0.5, TimeSpan.FromSeconds(5), CancellationToken.None).GetAwaiter().GetResult());
+        Assert.True(await sender.TryEnterAsync(0.5, 0.5, TimeSpan.FromSeconds(5), CancellationToken.None));
         int epoch = sender.Epoch;
 
         // Bloco com epoch antigo: descartado sem mexer no cursor.
-        remote.SendAsync(ConnectKinds.MoveBatch,
-            InputProtocol.BuildMoveBatch(epoch - 1, 1, [new MovePoint(0.9, 0.9)]), CancellationToken.None).GetAwaiter().GetResult();
+        await remote.SendAsync(ConnectKinds.MoveBatch,
+            InputProtocol.BuildMoveBatch(epoch - 1, 1, [new MovePoint(0.9, 0.9)]), CancellationToken.None);
 
         // Bloco válido, para provar que o canal continua funcionando.
-        remote.SendAsync(ConnectKinds.MoveBatch,
-            InputProtocol.BuildMoveBatch(epoch, 2, [new MovePoint(0.7, 0.7)]), CancellationToken.None).GetAwaiter().GetResult();
+        await remote.SendAsync(ConnectKinds.MoveBatch,
+            InputProtocol.BuildMoveBatch(epoch, 2, [new MovePoint(0.7, 0.7)]), CancellationToken.None);
 
         Assert.True(SpinWait.SpinUntil(() => sink.Events.Contains("move 0.7,0.7"), TimeSpan.FromSeconds(5)));
         Assert.DoesNotContain("move 0.9,0.9", sink.Events);
 
         remote.Dispose();
-        run.Wait(TimeSpan.FromSeconds(5));
+        await TestWait.WhenAll(TimeSpan.FromSeconds(5), null, run);
     }
 
     [Fact]
-    public void A_malformed_key_ends_the_session_and_releases()
+    public async Task A_malformed_key_ends_the_session_and_releases()
     {
         var (sender, receiver, sink, run, remote) = CreateSession();
-        Assert.True(sender.TryEnterAsync(0.5, 0.5, TimeSpan.FromSeconds(5), CancellationToken.None).GetAwaiter().GetResult());
+        Assert.True(await sender.TryEnterAsync(0.5, 0.5, TimeSpan.FromSeconds(5), CancellationToken.None));
 
-        remote.SendAsync(ConnectKinds.Key, "{\"scanCode\":0,\"down\":true,\"extended\":false}", CancellationToken.None).GetAwaiter().GetResult();
+        await remote.SendAsync(ConnectKinds.Key, "{\"scanCode\":0,\"down\":true,\"extended\":false}", CancellationToken.None);
 
-        Assert.True(run.Wait(TimeSpan.FromSeconds(5)), "a sessão não terminou");
-        Assert.False(run.Result.Ok, "erro esperado: " + run.Result.Error);
+        Assert.True(await TestWait.Completes(run, TimeSpan.FromSeconds(5)), "a sessão não terminou");
+        var result = await run;
+        Assert.False(result.Ok, "erro esperado: " + result.Error);
         Assert.True(sink.ReleaseAllCount >= 1, "o receptor não soltou o que injetou");
         Assert.False(receiver.IsControlling);
     }
 
     [Fact]
-    public void Without_enter_nothing_is_sent()
+    public async Task Without_enter_nothing_is_sent()
     {
         var (sender, _, sink, run, remote) = CreateSession();
 
-        sender.SendKeyAsync(0x1E, down: true, extended: false, CancellationToken.None).GetAwaiter().GetResult();
-        sender.SendMoveAsync(0.5, 0.5, CancellationToken.None).GetAwaiter().GetResult();
+        await sender.SendKeyAsync(0x1E, down: true, extended: false, CancellationToken.None);
+        await sender.SendMoveAsync(0.5, 0.5, CancellationToken.None);
 
         Thread.Sleep(200);
         Assert.Empty(sink.Events);
 
         remote.Dispose();
-        run.Wait(TimeSpan.FromSeconds(5));
+        await TestWait.WhenAll(TimeSpan.FromSeconds(5), null, run);
     }
 }

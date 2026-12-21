@@ -7,7 +7,7 @@ using SysGuard.Connect;
 public sealed class TransferVolumeTests
 {
     [Fact]
-    public void A_20_megabyte_file_round_trips()
+    public async Task A_20_megabyte_file_round_trips()
     {
         var sourceDirectory = TestPaths.NewDirectory();
         var targetDirectory = TestPaths.NewDirectory();
@@ -29,13 +29,15 @@ public sealed class TransferVolumeTests
                 var send = FileTransferDriver.SendAsync(senderSide, sender!, "par");
                 var receive = FileTransferDriver.ReceiveAsync(receiverSide, targetDirectory, "par", accept: _ => true);
 
-                Assert.True(Task.WaitAll([send, receive], TimeSpan.FromMinutes(5)), "a transferência não terminou");
+                await TestWait.WhenAll(TimeSpan.FromMinutes(5), "a transferência não terminou", send, receive);
                 stopwatch.Stop();
 
-                Assert.True(send.Result.Ok, send.Result.Error);
-                Assert.True(receive.Result.Ok, receive.Result.Error);
+                var sent = await send;
+                var received = await receive;
+                Assert.True(sent.Ok, sent.Error);
+                Assert.True(received.Ok, received.Error);
 
-                string published = receive.Result.LocalPath!;
+                string published = received.LocalPath!;
                 Assert.True(File.Exists(published));
                 Assert.Equal(size, new FileInfo(published).Length);
 
@@ -59,7 +61,7 @@ public sealed class TransferVolumeTests
     }
 
     [Fact]
-    public void Many_small_transfers_leave_no_staging_and_no_errors()
+    public async Task Many_small_transfers_leave_no_staging_and_no_errors()
     {
         var sourceDirectory = TestPaths.NewDirectory();
         var targetDirectory = TestPaths.NewDirectory();
@@ -78,9 +80,11 @@ public sealed class TransferVolumeTests
                     var send = FileTransferDriver.SendAsync(senderSide, sender!, "par");
                     var receive = FileTransferDriver.ReceiveAsync(receiverSide, targetDirectory, "par", accept: _ => true);
 
-                    Assert.True(Task.WaitAll([send, receive], TimeSpan.FromSeconds(30)), $"transferência {index} não terminou");
-                    Assert.True(send.Result.Ok, "envio " + index + ": " + send.Result.Error);
-                    Assert.True(receive.Result.Ok, "recebimento " + index + ": " + receive.Result.Error);
+                    await TestWait.WhenAll(TimeSpan.FromSeconds(30), $"transferência {index} não terminou", send, receive);
+                    var sent = await send;
+                    var received = await receive;
+                    Assert.True(sent.Ok, "envio " + index + ": " + sent.Error);
+                    Assert.True(received.Ok, "recebimento " + index + ": " + received.Error);
                 }
             }
 
@@ -98,7 +102,7 @@ public sealed class TransferVolumeTests
     }
 
     [Fact]
-    public void A_file_with_a_duplicate_name_gets_a_suffix_without_overwriting()
+    public async Task A_file_with_a_duplicate_name_gets_a_suffix_without_overwriting()
     {
         var sourceDirectory = TestPaths.NewDirectory();
         var targetDirectory = TestPaths.NewDirectory();
@@ -113,9 +117,10 @@ public sealed class TransferVolumeTests
                 var (a1, b1) = MemoryTransportPair.Create();
                 var send1 = FileTransferDriver.SendAsync(a1, first!, "par");
                 var receive1 = FileTransferDriver.ReceiveAsync(b1, targetDirectory, "par", accept: _ => true);
-                Assert.True(Task.WaitAll([send1, receive1], TimeSpan.FromSeconds(30)));
-                Assert.True(receive1.Result.Ok, receive1.Result.Error);
-                Assert.EndsWith("mesmo (1).txt", receive1.Result.LocalPath);
+                await TestWait.WhenAll(TimeSpan.FromSeconds(30), null, send1, receive1);
+                var received1 = await receive1;
+                Assert.True(received1.Ok, received1.Error);
+                Assert.EndsWith("mesmo (1).txt", received1.LocalPath);
             }
 
             Assert.Equal("que já estava aqui", File.ReadAllText(Path.Combine(targetDirectory, "mesmo.txt")));
@@ -128,7 +133,7 @@ public sealed class TransferVolumeTests
         }
     }
     [Fact]
-    public void A_100_megabyte_file_round_trips()
+    public async Task A_100_megabyte_file_round_trips()
     {
         var sourceDirectory = TestPaths.NewDirectory();
         var targetDirectory = TestPaths.NewDirectory();
@@ -150,13 +155,15 @@ public sealed class TransferVolumeTests
                 var send = FileTransferDriver.SendAsync(senderSide, sender!, "par");
                 var receive = FileTransferDriver.ReceiveAsync(receiverSide, targetDirectory, "par", accept: _ => true);
 
-                Assert.True(Task.WaitAll([send, receive], TimeSpan.FromMinutes(5)), "a transferência de 100 MB não terminou");
+                await TestWait.WhenAll(TimeSpan.FromMinutes(5), "a transferência de 100 MB não terminou", send, receive);
                 stopwatch.Stop();
 
-                Assert.True(send.Result.Ok, send.Result.Error);
-                Assert.True(receive.Result.Ok, receive.Result.Error);
+                var sent = await send;
+                var received = await receive;
+                Assert.True(sent.Ok, sent.Error);
+                Assert.True(received.Ok, received.Error);
 
-                string published = receive.Result.LocalPath!;
+                string published = received.LocalPath!;
                 Assert.Equal(size, new FileInfo(published).Length);
 
                 using var sourceStream = File.OpenRead(source);
@@ -183,7 +190,7 @@ public sealed class TransferVolumeTests
     /// prova que o caminho de produção aguenta volume grande sem inflar o processo.
     /// </summary>
     [Fact]
-    public void A_512_megabyte_file_streams_through()
+    public async Task A_512_megabyte_file_streams_through()
     {
         var sourceDirectory = TestPaths.NewDirectory();
         var targetDirectory = TestPaths.NewDirectory();
@@ -215,13 +222,15 @@ public sealed class TransferVolumeTests
                 var send = FileTransferDriver.SendAsync(senderSide, sender!, "par");
                 var receive = FileTransferDriver.ReceiveAsync(receiverSide, targetDirectory, "par", accept: _ => true);
 
-                Assert.True(Task.WaitAll([send, receive], TimeSpan.FromMinutes(10)), "a transferência de 512 MB não terminou");
+                await TestWait.WhenAll(TimeSpan.FromMinutes(10), "a transferência de 512 MB não terminou", send, receive);
                 stopwatch.Stop();
 
-                Assert.True(send.Result.Ok, send.Result.Error);
-                Assert.True(receive.Result.Ok, receive.Result.Error);
+                var sent = await send;
+                var received = await receive;
+                Assert.True(sent.Ok, sent.Error);
+                Assert.True(received.Ok, received.Error);
 
-                string published = receive.Result.LocalPath!;
+                string published = received.LocalPath!;
                 Assert.Equal(total, new FileInfo(published).Length);
 
                 using var sourceStream = File.OpenRead(source);
@@ -248,7 +257,7 @@ public sealed class TransferVolumeTests
     /// dia a dia; roda em streaming, então a memória não acompanha o tamanho do arquivo.
     /// </summary>
     [Fact]
-    public void A_1_gigabyte_file_streams_through_when_asked()
+    public async Task A_1_gigabyte_file_streams_through_when_asked()
     {
         if (Environment.GetEnvironmentVariable("SYSGUARD_VOLUME_1GB") != "1")
         {
@@ -284,13 +293,15 @@ public sealed class TransferVolumeTests
                 var send = FileTransferDriver.SendAsync(senderSide, sender!, "par");
                 var receive = FileTransferDriver.ReceiveAsync(receiverSide, targetDirectory, "par", accept: _ => true);
 
-                Assert.True(Task.WaitAll([send, receive], TimeSpan.FromMinutes(20)), "a transferência de 1 GB não terminou");
+                await TestWait.WhenAll(TimeSpan.FromMinutes(20), "a transferência de 1 GB não terminou", send, receive);
                 stopwatch.Stop();
 
-                Assert.True(send.Result.Ok, send.Result.Error);
-                Assert.True(receive.Result.Ok, receive.Result.Error);
+                var sent = await send;
+                var received = await receive;
+                Assert.True(sent.Ok, sent.Error);
+                Assert.True(received.Ok, received.Error);
 
-                string published = receive.Result.LocalPath!;
+                string published = received.LocalPath!;
                 Assert.Equal(total, new FileInfo(published).Length);
 
                 using var sourceStream = File.OpenRead(source);
@@ -313,7 +324,7 @@ public sealed class TransferVolumeTests
     /// alguns minutos; roda em streaming, então a memória não acompanha o tamanho.
     /// </summary>
     [Fact]
-    public void A_5_gigabyte_file_streams_through_when_asked()
+    public async Task A_5_gigabyte_file_streams_through_when_asked()
     {
         if (Environment.GetEnvironmentVariable("SYSGUARD_VOLUME_5GB") != "1")
         {
@@ -351,13 +362,15 @@ public sealed class TransferVolumeTests
                 var send = FileTransferDriver.SendAsync(senderSide, sender!, "par");
                 var receive = FileTransferDriver.ReceiveAsync(receiverSide, targetDirectory, "par", accept: _ => true);
 
-                Assert.True(Task.WaitAll([send, receive], TimeSpan.FromMinutes(30)), "a transferência de 5 GB não terminou");
+                await TestWait.WhenAll(TimeSpan.FromMinutes(30), "a transferência de 5 GB não terminou", send, receive);
                 stopwatch.Stop();
 
-                Assert.True(send.Result.Ok, send.Result.Error);
-                Assert.True(receive.Result.Ok, receive.Result.Error);
+                var sent = await send;
+                var received = await receive;
+                Assert.True(sent.Ok, sent.Error);
+                Assert.True(received.Ok, received.Error);
 
-                string published = receive.Result.LocalPath!;
+                string published = received.LocalPath!;
                 Assert.Equal(total, new FileInfo(published).Length);
 
                 using var sourceStream = File.OpenRead(source);

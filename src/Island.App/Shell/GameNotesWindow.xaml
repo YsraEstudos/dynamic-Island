@@ -6,26 +6,26 @@
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         ResizeMode="NoResize" ShowInTaskbar="False" Topmost="True"
         WindowStartupLocation="CenterScreen"
-        FontFamily="Segoe UI">
-    <Border x:Name="Surface" Background="#161616" BorderBrush="#303033" BorderThickness="1"
-            CornerRadius="16" Padding="16,13,16,12">
+        FontFamily="{StaticResource IslandTextFontFamily}">
+    <Border x:Name="Surface" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+            CornerRadius="{StaticResource RadiusLg}" Padding="16,13,16,12">
         <StackPanel>
-            <TextBlock x:Name="GameText" FontSize="11" Foreground="#A1A1A6"
+            <TextBlock x:Name="GameText" FontSize="{StaticResource FontSizeCaption}" Foreground="{StaticResource TextSecondaryBrush}"
                        TextTrimming="CharacterEllipsis"/>
 
             <Grid Margin="0,6,0,0">
                 <TextBox x:Name="NoteBox" Background="Transparent" BorderThickness="0"
-                         Foreground="#F5F5F7" CaretBrush="#F5F5F7" FontSize="14"
+                         Foreground="{StaticResource TextStrongBrush}" CaretBrush="{StaticResource TextStrongBrush}" FontSize="{StaticResource FontSizeHeading}"
                          MaxLength="500" KeyDown="OnNoteKeyDown"
                          AutomationProperties.Name="Texto da nova nota do jogo"/>
                 <TextBlock x:Name="Placeholder" Text="Escreva uma nota e tecle Enter"
-                           Foreground="#8E8E93" FontSize="14" IsHitTestVisible="False"
+                           Foreground="{StaticResource TextMutedBrush}" FontSize="{StaticResource FontSizeHeading}" IsHitTestVisible="False"
                            VerticalAlignment="Center" Margin="2,0,0,0"/>
             </Grid>
 
-            <TextBlock x:Name="StatusText" Margin="0,6,0,0" FontSize="11" Foreground="#FFD4D7"
+            <TextBlock x:Name="StatusText" Margin="0,6,0,0" FontSize="{StaticResource FontSizeCaption}" Foreground="{StaticResource ErrorTextBrush}"
                        Visibility="Collapsed"/>
-            <TextBlock Margin="0,8,0,0" FontSize="10" Foreground="#8E8E93"
+            <TextBlock Margin="0,8,0,0" FontSize="{StaticResource FontSizeMicro}" Foreground="{StaticResource TextMutedBrush}"
                        Text="Enter adiciona  ·  Esc fecha"/>
         </StackPanel>
     </Border>

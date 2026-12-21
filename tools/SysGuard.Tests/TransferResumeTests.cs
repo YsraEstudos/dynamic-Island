@@ -103,7 +103,7 @@ public sealed class TransferResumeTests
     private static string HashOf(byte[] data) => Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
 
     [Fact]
-    public void An_interrupted_transfer_resumes_from_the_verified_offset()
+    public async Task An_interrupted_transfer_resumes_from_the_verified_offset()
     {
         var sourceDirectory = TestPaths.NewDirectory();
         var targetDirectory = TestPaths.NewDirectory();
@@ -120,19 +120,20 @@ public sealed class TransferResumeTests
             var (firstSender, firstReceiver) = MemoryTransportPair.Create();
             var firstReceive = FileTransferDriver.ReceiveAsync(firstReceiver, targetDirectory, "par", _ => true, partials: store);
 
-            firstSender.SendAsync(ConnectKinds.TransferOffer, FileTransferProtocol.BuildOffer(offer), CancellationToken.None).GetAwaiter().GetResult();
-            firstSender.ReceiveAsync(CancellationToken.None).GetAwaiter().GetResult();
+            await firstSender.SendAsync(ConnectKinds.TransferOffer, FileTransferProtocol.BuildOffer(offer), CancellationToken.None);
+            await firstSender.ReceiveAsync(CancellationToken.None);
 
             // O receptor anuncia o canal cru: os blocos vão sem JSON.
             int chunkBytes = FileSender.DefaultChunkBytes;
             var bulkSender = (IBulkTransport)firstSender;
-            bulkSender.WriteBulkAsync(content[..chunkBytes], CancellationToken.None).AsTask().GetAwaiter().GetResult();
-            bulkSender.WriteBulkAsync(content[chunkBytes..(chunkBytes * 2)], CancellationToken.None).AsTask().GetAwaiter().GetResult();
+            await bulkSender.WriteBulkAsync(content[..chunkBytes], CancellationToken.None);
+            await bulkSender.WriteBulkAsync(content[chunkBytes..(chunkBytes * 2)], CancellationToken.None);
             firstSender.Dispose();
 
-            Assert.True(firstReceive.Wait(TimeSpan.FromSeconds(10)), "a primeira tentativa não terminou");
-            Assert.Equal(TransferOutcome.Interrupted, firstReceive.Result.Outcome);
-            Assert.Equal(chunkBytes * 2, firstReceive.Result.Bytes);
+            Assert.True(await TestWait.Completes(firstReceive, TimeSpan.FromSeconds(10)), "a primeira tentativa não terminou");
+            var firstResult = await firstReceive;
+            Assert.Equal(TransferOutcome.Interrupted, firstResult.Outcome);
+            Assert.Equal(chunkBytes * 2, firstResult.Bytes);
 
             string key = PartialTransferStore.ComputeKey("par", offer.FileName, offer.Size, offer.Sha256);
             var partial = store.Find(key);
@@ -147,10 +148,11 @@ public sealed class TransferResumeTests
                 var send = FileTransferDriver.SendAsync(secondSender, sender!, "par");
                 var receive = FileTransferDriver.ReceiveAsync(secondReceiver, targetDirectory, "par", _ => true, partials: store);
 
-                Task.WaitAll([send, receive], TimeSpan.FromSeconds(30));
+                await TestWait.WhenAll(TimeSpan.FromSeconds(30), null, send, receive);
 
-                Assert.True(receive.Result.Ok, receive.Result.Error);
-                Assert.Equal(content, File.ReadAllBytes(receive.Result.LocalPath!));
+                var received = await receive;
+                Assert.True(received.Ok, received.Error);
+                Assert.Equal(content, File.ReadAllBytes(received.LocalPath!));
                 Assert.Null(store.Find(key));
             }
         }
@@ -184,7 +186,7 @@ public sealed class TransferResumeTests
     }
 
     [Fact]
-    public void A_hash_failure_deletes_the_partial()
+    public async Task A_hash_failure_deletes_the_partial()
     {
         var directory = TestPaths.NewDirectory();
         try
@@ -199,15 +201,15 @@ public sealed class TransferResumeTests
             var receive = FileTransferDriver.ReceiveAsync(receiverSide, directory, "par", _ => true, partials: store);
 
             var offer = new TransferOffer("bbbb2222", "errado.bin", content.Length, new string('f', 64));
-            senderSide.SendAsync(ConnectKinds.TransferOffer, FileTransferProtocol.BuildOffer(offer), CancellationToken.None).GetAwaiter().GetResult();
-            senderSide.ReceiveAsync(CancellationToken.None).GetAwaiter().GetResult();
+            await senderSide.SendAsync(ConnectKinds.TransferOffer, FileTransferProtocol.BuildOffer(offer), CancellationToken.None);
+            await senderSide.ReceiveAsync(CancellationToken.None);
             var bulkSender2 = (IBulkTransport)senderSide;
-            bulkSender2.WriteBulkAsync(content, CancellationToken.None).AsTask().GetAwaiter().GetResult();
-            bulkSender2.WriteBulkEndAsync(CancellationToken.None).AsTask().GetAwaiter().GetResult();
-            senderSide.SendAsync(ConnectKinds.FileEnd, FileTransferProtocol.BuildFileEnd(offer.TransferId, content.Length, new string('f', 64)), CancellationToken.None).GetAwaiter().GetResult();
+            await bulkSender2.WriteBulkAsync(content, CancellationToken.None);
+            await bulkSender2.WriteBulkEndAsync(CancellationToken.None);
+            await senderSide.SendAsync(ConnectKinds.FileEnd, FileTransferProtocol.BuildFileEnd(offer.TransferId, content.Length, new string('f', 64)), CancellationToken.None);
 
-            Assert.True(receive.Wait(TimeSpan.FromSeconds(10)));
-            Assert.Equal(TransferOutcome.Failed, receive.Result.Outcome);
+            Assert.True(await TestWait.Completes(receive, TimeSpan.FromSeconds(10)));
+            Assert.Equal(TransferOutcome.Failed, (await receive).Outcome);
             Assert.Null(store.Find(key));
         }
         finally

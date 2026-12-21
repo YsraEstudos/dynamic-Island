@@ -31,7 +31,7 @@ public sealed class TransferRetryTests
     }
 
     [Fact]
-    public void A_dropped_send_is_retried_and_resumes_from_the_partial()
+    public async Task A_dropped_send_is_retried_and_resumes_from_the_partial()
     {
         var sourceDirectory = TestPaths.NewDirectory();
         var targetDirectory = TestPaths.NewDirectory();
@@ -76,12 +76,12 @@ public sealed class TransferRetryTests
                 return sendSide;
             }
 
-            var result = FileTransferDriver.SendWithRetryAsync(
+            var result = await FileTransferDriver.SendWithRetryAsync(
                 Connect, sender!, "par", history: null, progress: null,
                 options: new FileTransferDriver.RetryOptions { MaxAttempts = 3, Backoff = TimeSpan.FromMilliseconds(50) },
-                token: CancellationToken.None).GetAwaiter().GetResult();
+                token: CancellationToken.None);
 
-            if (receiverTask is not null) Task.WaitAll([receiverTask], TimeSpan.FromSeconds(30));
+            if (receiverTask is not null) await TestWait.WhenAll(TimeSpan.FromSeconds(30), null, receiverTask);
 
             Assert.True(result.Ok, "envio não concluiu: " + result.Outcome + " / " + result.Error);
             Assert.True(connections >= 2, "não houve segunda tentativa");
@@ -96,7 +96,7 @@ public sealed class TransferRetryTests
     }
 
     [Fact]
-    public void A_rejection_is_not_retried()
+    public async Task A_rejection_is_not_retried()
     {
         var sourceDirectory = TestPaths.NewDirectory();
         try
@@ -121,10 +121,10 @@ public sealed class TransferRetryTests
                 return Task.FromResult<IPeerTransport?>(sendSide);
             }
 
-            var result = FileTransferDriver.SendWithRetryAsync(
+            var result = await FileTransferDriver.SendWithRetryAsync(
                 Connect, sender!, "par", history: null, progress: null,
                 options: new FileTransferDriver.RetryOptions { MaxAttempts = 3, Backoff = TimeSpan.FromMilliseconds(10) },
-                token: CancellationToken.None).GetAwaiter().GetResult();
+                token: CancellationToken.None);
 
             Assert.Equal(TransferOutcome.Rejected, result.Outcome);
             Assert.Equal(1, connections);
@@ -136,7 +136,7 @@ public sealed class TransferRetryTests
     }
 
     [Fact]
-    public void A_single_attempt_is_honoured()
+    public async Task A_single_attempt_is_honoured()
     {
         var sourceDirectory = TestPaths.NewDirectory();
         try
@@ -161,10 +161,10 @@ public sealed class TransferRetryTests
                 return Task.FromResult<IPeerTransport?>(sendSide);
             }
 
-            var result = FileTransferDriver.SendWithRetryAsync(
+            var result = await FileTransferDriver.SendWithRetryAsync(
                 Connect, sender!, "par", history: null, progress: null,
                 options: new FileTransferDriver.RetryOptions { MaxAttempts = 1 },
-                token: CancellationToken.None).GetAwaiter().GetResult();
+                token: CancellationToken.None);
 
             Assert.Equal(TransferOutcome.Interrupted, result.Outcome);
             Assert.Equal(1, connections);
@@ -176,7 +176,7 @@ public sealed class TransferRetryTests
     }
 
     [Fact]
-    public void No_channel_is_reported_as_interrupted()
+    public async Task No_channel_is_reported_as_interrupted()
     {
         var sourceDirectory = TestPaths.NewDirectory();
         try
@@ -188,11 +188,11 @@ public sealed class TransferRetryTests
             using var senderScope = sender;
 
             int connections = 0;
-            var result = FileTransferDriver.SendWithRetryAsync(
+            var result = await FileTransferDriver.SendWithRetryAsync(
                 (_, _) => { connections++; return Task.FromResult<IPeerTransport?>(null); },
                 sender!, "par", history: null, progress: null,
                 options: new FileTransferDriver.RetryOptions { MaxAttempts = 2, Backoff = TimeSpan.FromMilliseconds(10) },
-                token: CancellationToken.None).GetAwaiter().GetResult();
+                token: CancellationToken.None);
 
             Assert.Equal(TransferOutcome.Interrupted, result.Outcome);
             Assert.Equal(2, connections);

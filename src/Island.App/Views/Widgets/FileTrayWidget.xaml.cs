@@ -92,7 +92,7 @@ public partial class FileTrayWidget : UserControl
 
         EmptyPanel.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
         FilesPanel.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
-        CountText.Text = paths.Count == 1 ? "1 file" : $"{paths.Count} files";
+        CountText.Text = paths.Count == 1 ? "1 arquivo" : $"{paths.Count} arquivos";
 
         Chips.Children.Clear();
         foreach (string path in paths)

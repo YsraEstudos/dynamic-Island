@@ -1,12 +1,19 @@
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using Island.App.Animations;
+using Binding = System.Windows.Data.Binding;
 using Brush = System.Windows.Media.Brush;
 using Brushes = System.Windows.Media.Brushes;
+using Color = System.Windows.Media.Color;
 using Cursors = System.Windows.Input.Cursors;
 using HorizontalAlignment = System.Windows.HorizontalAlignment;
+using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 using Orientation = System.Windows.Controls.Orientation;
 using VerticalAlignment = System.Windows.VerticalAlignment;
 
@@ -51,11 +58,15 @@ public sealed class ShelfButton : Border, IFrameClient
     private readonly Path _altPath = new();
     private readonly Viewbox _iconBox;
     private readonly TextBlock _label;
+    private readonly Border _hoverOverlay;
+    private readonly Border _focusRing;
 
     public ShelfButton()
     {
         Background = Brushes.Transparent;
         Cursor = Cursors.Hand;
+        Focusable = true;
+        KeyboardNavigation.SetIsTabStop(this, true);
 
         var canvas = new Canvas { Width = 24, Height = 24 };
         canvas.Children.Add(_mainPath);
@@ -73,6 +84,7 @@ public sealed class ShelfButton : Border, IFrameClient
             FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
             TextWrapping = TextWrapping.NoWrap,
+            TextTrimming = TextTrimming.CharacterEllipsis,
         };
         _label.SetResourceReference(TextBlock.FontFamilyProperty, "IslandFontFamily");
 
@@ -84,12 +96,43 @@ public sealed class ShelfButton : Border, IFrameClient
         };
         panel.Children.Add(_iconBox);
         panel.Children.Add(_label);
-        Child = panel;
+
+        _hoverOverlay = new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF)),
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
+        };
+        _hoverOverlay.SetBinding(Border.CornerRadiusProperty, new Binding(nameof(CornerRadius)) { Source = this });
+        _focusRing = new Border
+        {
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0xE6, 0xFF, 0xFF, 0xFF)),
+            BorderThickness = new Thickness(1.5),
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
+        };
+        _focusRing.SetBinding(Border.CornerRadiusProperty, new Binding(nameof(CornerRadius)) { Source = this });
+
+        var root = new Grid();
+        root.Children.Add(panel);
+        root.Children.Add(_hoverOverlay);
+        root.Children.Add(_focusRing);
+        Child = root;
+
+        PreviewMouseLeftButtonDown += (_, _) =>
+        {
+            if (IsEnabled) Focus();
+        };
+        MouseEnter += (_, _) => UpdateVisualState();
+        MouseLeave += (_, _) => UpdateVisualState();
+        GotKeyboardFocus += (_, _) => UpdateVisualState();
+        LostKeyboardFocus += (_, _) => UpdateVisualState();
+        IsEnabledChanged += (_, _) => UpdateVisualState();
 
         _press = new PressFeedback(this, 0.9);
         _press.Clicked += () => Click?.Invoke();
 
-        IsEnabledChanged += (_, _) => Opacity = IsEnabled ? 1.0 : 0.4;
+        UpdateVisualState();
         ApplyVisuals();
     }
 
@@ -155,6 +198,32 @@ public sealed class ShelfButton : Border, IFrameClient
         return !settled;
     }
 
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.Handled || !IsEnabled) return;
+        if (e.Key != Key.Enter && e.Key != Key.Space) return;
+
+        e.Handled = true;
+        if (e.IsRepeat) return;
+        Click?.Invoke();
+    }
+
+    protected override AutomationPeer OnCreateAutomationPeer() => new ShelfButtonAutomationPeer(this);
+
+    private void InvokeFromAutomation()
+    {
+        if (IsEnabled) Click?.Invoke();
+    }
+
+    private void UpdateVisualState()
+    {
+        Opacity = IsEnabled ? 1.0 : 0.4;
+        Cursor = IsEnabled ? Cursors.Hand : Cursors.Arrow;
+        _hoverOverlay.Visibility = IsEnabled && IsMouseOver ? Visibility.Visible : Visibility.Collapsed;
+        _focusRing.Visibility = IsEnabled && IsKeyboardFocused ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private static void OnVisualChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) =>
         ((ShelfButton)d).ApplyVisuals();
 
@@ -201,6 +270,7 @@ public sealed class ShelfButton : Border, IFrameClient
 
         _label.Text = LabelText ?? string.Empty;
         _label.Foreground = LabelBrush;
+        _label.ToolTip = string.IsNullOrEmpty(LabelText) ? null : LabelText;
         _label.Visibility = hasLabel ? Visibility.Visible : Visibility.Collapsed;
         _label.Margin = hasIcon && hasLabel ? new Thickness(6, 0, 0, 0) : new Thickness(0);
 
@@ -212,5 +282,39 @@ public sealed class ShelfButton : Border, IFrameClient
         double f = Math.Clamp(_fade.Current, 0.0, 1.0);
         _mainPath.Opacity = 1.0 - f;
         _altPath.Opacity = f;
+    }
+
+    private sealed class ShelfButtonAutomationPeer : FrameworkElementAutomationPeer, IInvokeProvider
+    {
+        private readonly ShelfButton _owner;
+
+        public ShelfButtonAutomationPeer(ShelfButton owner) : base(owner) => _owner = owner;
+
+        protected override string GetClassNameCore() => nameof(ShelfButton);
+
+        protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Button;
+
+        protected override bool IsControlElementCore() => true;
+
+        protected override string GetNameCore()
+        {
+            string name = base.GetNameCore();
+            return string.IsNullOrEmpty(name) ? _owner.LabelText ?? string.Empty : name;
+        }
+
+        public override object? GetPattern(PatternInterface patternInterface) =>
+            patternInterface == PatternInterface.Invoke ? this : base.GetPattern(patternInterface);
+
+        public void Invoke()
+        {
+            if (!_owner.IsEnabled) throw new ElementNotEnabledException();
+            if (!_owner.Dispatcher.CheckAccess())
+            {
+                _owner.Dispatcher.BeginInvoke(new Action(Invoke));
+                return;
+            }
+
+            _owner.InvokeFromAutomation();
+        }
     }
 }

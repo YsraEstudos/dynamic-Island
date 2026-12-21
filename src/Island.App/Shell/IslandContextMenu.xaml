@@ -31,7 +31,7 @@
                         <Border x:Name="PART_Row"
                                 Height="36"
                                 Padding="8,0,12,0"
-                                CornerRadius="8"
+                                CornerRadius="{StaticResource RadiusMd}"
                                 Background="Transparent">
                             <Grid>
                                 <Grid.ColumnDefinitions>
@@ -64,7 +64,7 @@
     <ContextMenu.Template>
         <ControlTemplate TargetType="ContextMenu">
             <Border Background="{StaticResource MenuBackgroundBrush}"
-                    CornerRadius="12"
+                    CornerRadius="{StaticResource RadiusMd}"
                     Padding="6"
                     BorderThickness="1"
                     BorderBrush="{StaticResource ShelfButtonBrush}">
@@ -108,7 +108,7 @@
             <Viewbox Width="18" Height="18">
                 <Canvas Width="24" Height="24">
                     <Path Data="{StaticResource Icon.Widget.FocusTasks}"
-                          Stroke="#FF9F0A"
+                          Stroke="{StaticResource AccentOrangeBrush}"
                           StrokeThickness="1.8"
                           StrokeLineJoin="Round"
                           StrokeStartLineCap="Round"
@@ -123,7 +123,7 @@
             <Viewbox Width="18" Height="18">
                 <Canvas Width="24" Height="24">
                     <Path Data="M12,3 L4,7 V12 C4,17 7.5,20.5 12,22 C16.5,20.5 20,17 20,12 V7 Z"
-                          Stroke="#34D399"
+                          Stroke="{StaticResource AccentTealBrush}"
                           StrokeThickness="1.8"
                           StrokeLineJoin="Round"
                           StrokeStartLineCap="Round"
@@ -138,7 +138,7 @@
             <Viewbox Width="18" Height="18">
                 <Canvas Width="24" Height="24">
                     <Path Data="M7,7 H17 V17 H7 Z"
-                          Stroke="#F87171"
+                          Stroke="{StaticResource AccentRedSoftBrush}"
                           StrokeThickness="1.8"
                           StrokeLineJoin="Round" />
                 </Canvas>

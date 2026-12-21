@@ -13,20 +13,30 @@
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
-        <!-- Decorative (no command yet). -->
+        <!-- Decorative (no command yet): disabled for real so they do not look clickable. -->
         <controls:IconButton Grid.Column="0" Width="30" Height="30"
                              Icon="{StaticResource IconShuffle}" IsOutline="True"
                              Foreground="{StaticResource TextSecondaryBrush}"
+                             IsEnabled="False"
+                             ToolTipService.ShowOnDisabled="True"
+                             ToolTip="Aleatório (em breve)"
+                             AutomationProperties.Name="Aleatório (em breve)"
                              HorizontalAlignment="Center" VerticalAlignment="Center" />
 
         <controls:IconButton Grid.Column="1" Width="30" Height="30"
                              Icon="{StaticResource IconStar}" IsOutline="True"
                              Foreground="{StaticResource TextSecondaryBrush}"
+                             IsEnabled="False"
+                             ToolTipService.ShowOnDisabled="True"
+                             ToolTip="Favoritar (em breve)"
+                             AutomationProperties.Name="Favoritar (em breve)"
                              HorizontalAlignment="Center" VerticalAlignment="Center" />
 
         <controls:IconButton Grid.Column="2" Width="32" Height="32"
                              Icon="{StaticResource IconPrevious}"
                              Command="{Binding PreviousCommand}"
+                             ToolTip="Faixa anterior"
+                             AutomationProperties.Name="Faixa anterior"
                              HorizontalAlignment="Center" VerticalAlignment="Center" />
 
         <controls:IconButton Grid.Column="3" Width="34" Height="34"
@@ -34,22 +44,34 @@
                              AltIcon="{StaticResource IconPause}"
                              IsAltShown="{Binding IsPlaying}"
                              Command="{Binding PlayPauseCommand}"
+                             ToolTip="Reproduzir ou pausar"
+                             AutomationProperties.Name="Reproduzir ou pausar"
                              HorizontalAlignment="Center" VerticalAlignment="Center" />
 
         <controls:IconButton Grid.Column="4" Width="32" Height="32"
                              Icon="{StaticResource IconNext}"
                              Command="{Binding NextCommand}"
+                             ToolTip="Próxima faixa"
+                             AutomationProperties.Name="Próxima faixa"
                              HorizontalAlignment="Center" VerticalAlignment="Center" />
 
-        <!-- Decorative (no command yet). -->
+        <!-- Decorative (no command yet): disabled for real so they do not look clickable. -->
         <controls:IconButton Grid.Column="5" Width="30" Height="30"
                              Icon="{StaticResource IconRepeat}" IsOutline="True"
                              Foreground="{StaticResource TextSecondaryBrush}"
+                             IsEnabled="False"
+                             ToolTipService.ShowOnDisabled="True"
+                             ToolTip="Repetir (em breve)"
+                             AutomationProperties.Name="Repetir (em breve)"
                              HorizontalAlignment="Center" VerticalAlignment="Center" />
 
         <controls:IconButton Grid.Column="6" Width="30" Height="30"
                              Icon="{StaticResource IconDevice}" IsOutline="True"
                              Foreground="{StaticResource TextSecondaryBrush}"
+                             IsEnabled="False"
+                             ToolTipService.ShowOnDisabled="True"
+                             ToolTip="Dispositivo de saída (em breve)"
+                             AutomationProperties.Name="Dispositivo de saída (em breve)"
                              HorizontalAlignment="Center" VerticalAlignment="Center" />
     </Grid>
 </UserControl>

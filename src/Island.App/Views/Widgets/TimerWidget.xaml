@@ -7,13 +7,12 @@
              Height="152"
              AutomationProperties.Name="Widget de temporizador e cronômetro">
     <UserControl.Resources>
-        <SolidColorBrush x:Key="OrangeSoftBrush" Color="#33FF9F0A" />
         <StreamGeometry x:Key="Timer.Minus">M5,12 H19</StreamGeometry>
         <StreamGeometry x:Key="Timer.Flag">M6,20.5 V4 M6,4.5 H17.5 L14.5,8.5 L17.5,12.5 H6</StreamGeometry>
     </UserControl.Resources>
 
     <Grid>
-        <Border Background="#161616" BorderBrush="#303033" BorderThickness="1" CornerRadius="16" />
+        <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="{StaticResource RadiusLg}" />
 
         <Grid Margin="14,11,14,11">
             <Grid.RowDefinitions>
@@ -87,7 +86,7 @@
 
                         <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Left">
                             <wid:ShelfButton x:Name="CountdownPlayButton" Width="44" Height="44" CornerRadius="22"
-                                             Background="{StaticResource OrangeSoftBrush}"
+                                             Background="{StaticResource AccentOrangeSoftBrush}"
                                              IconBrush="{StaticResource AccentOrangeBrush}"
                                              Icon="{StaticResource IconPlay}" AltIcon="{StaticResource IconPause}"
                                              IsFilled="True" IconSize="20" />
@@ -126,7 +125,7 @@
 
                     <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Center">
                         <wid:ShelfButton x:Name="StopwatchPlayButton" Width="30" Height="30" CornerRadius="15"
-                                         Background="{StaticResource OrangeSoftBrush}"
+                                         Background="{StaticResource AccentOrangeSoftBrush}"
                                          IconBrush="{StaticResource AccentOrangeBrush}"
                                          Icon="{StaticResource IconPlay}" AltIcon="{StaticResource IconPause}"
                                          IsFilled="True" IconSize="14" />

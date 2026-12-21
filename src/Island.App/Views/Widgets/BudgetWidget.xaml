@@ -6,7 +6,7 @@
              Height="152"
              AutomationProperties.Name="Widget de orçamento das IAs">
     <Grid>
-        <Border Background="#161616" BorderBrush="#303033" BorderThickness="1" CornerRadius="16"/>
+        <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="{StaticResource RadiusLg}"/>
 
         <Grid Margin="14,11,14,10">
             <Grid.RowDefinitions>
@@ -30,17 +30,17 @@
                 </StackPanel>
 
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <wid:ShelfButton x:Name="PrevButton" Width="24" Height="24" CornerRadius="12"
-                                     Background="#2C2C2E" LabelText="‹"
+                    <wid:ShelfButton x:Name="PrevButton" Width="24" Height="24" CornerRadius="{StaticResource RadiusMd}"
+                                     Background="{StaticResource SurfaceControlBrush}" LabelText="‹"
                                      LabelBrush="{StaticResource TextSecondaryBrush}"
                                      AutomationProperties.Name="IA anterior"/>
-                    <wid:ShelfButton x:Name="NextButton" Width="24" Height="24" CornerRadius="12"
-                                     Margin="4,0,0,0" Background="#2C2C2E" LabelText="›"
+                    <wid:ShelfButton x:Name="NextButton" Width="24" Height="24" CornerRadius="{StaticResource RadiusMd}"
+                                     Margin="4,0,0,0" Background="{StaticResource SurfaceControlBrush}" LabelText="›"
                                      LabelBrush="{StaticResource TextSecondaryBrush}"
                                      AutomationProperties.Name="Próxima IA"/>
-                    <wid:ShelfButton x:Name="OpenButton" Width="52" Height="24" CornerRadius="12"
+                    <wid:ShelfButton x:Name="OpenButton" Width="52" Height="24" CornerRadius="{StaticResource RadiusMd}"
                                      Margin="6,0,0,0" Background="#1F3A2A" LabelText="Abrir"
-                                     LabelBrush="#22C55E"
+                                     LabelBrush="{StaticResource Budget.AccentBrush}"
                                      AutomationProperties.Name="Abrir orçamento das IAs"/>
                 </StackPanel>
             </Grid>
@@ -59,11 +59,11 @@
                     <TextBlock Text="Usei" FontSize="11" VerticalAlignment="Center"
                                Foreground="{StaticResource TextTertiaryBrush}" Margin="0,0,6,0"/>
                     <wid:ShelfButton x:Name="Use1Button" Width="40" Height="22" CornerRadius="11"
-                                     Background="#2C2C2E" LabelText="+1%"
+                                     Background="{StaticResource SurfaceControlBrush}" LabelText="+1%"
                                      LabelBrush="{StaticResource TextSecondaryBrush}"
                                      AutomationProperties.Name="Registrar 1 por cento usado"/>
                     <wid:ShelfButton x:Name="Use5Button" Width="40" Height="22" CornerRadius="11"
-                                     Margin="4,0,0,0" Background="#2C2C2E" LabelText="+5%"
+                                     Margin="4,0,0,0" Background="{StaticResource SurfaceControlBrush}" LabelText="+5%"
                                      LabelBrush="{StaticResource TextSecondaryBrush}"
                                      AutomationProperties.Name="Registrar 5 por cento usado"/>
                 </StackPanel>

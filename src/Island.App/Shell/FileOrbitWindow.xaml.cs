@@ -268,8 +268,16 @@ public partial class FileOrbitWindow : Window
                 ? Path.GetFileName(p) + "  →  " + FileActionService.RenamePreview(p, i + 1, NameInput.Text) : p))
                 + (_paths.Count > 4 ? $"\n+ {_paths.Count - 4} itens" : "");
         }
-        catch (IOException ex) { InputPreview.Text = ex.Message; }
-        catch (UnauthorizedAccessException ex) { InputPreview.Text = ex.Message; }
+        catch (IOException ex)
+        {
+            Serilog.Log.Warning(ex, "File orbit preview failed for {Action}", _selected);
+            InputPreview.Text = DescribeFileError(ex);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            Serilog.Log.Warning(ex, "File orbit preview was denied for {Action}", _selected);
+            InputPreview.Text = DescribeFileError(ex);
+        }
     }
 
     private void ChooseDestination()
@@ -329,8 +337,10 @@ public partial class FileOrbitWindow : Window
         }
         catch (Exception ex)
         {
-            StatusLabel.Text = "Não foi possível concluir: " + ex.Message;
-            FinishWork("Não foi possível concluir", "!", ex.Message);
+            Serilog.Log.Error(ex, "File orbit action {Action} failed", action);
+            string message = DescribeFileError(ex);
+            StatusLabel.Text = "Não foi possível concluir: " + message;
+            FinishWork("Não foi possível concluir", "!", message);
             if (Directory.Exists(output)) { _results = output; OpenButton.Visibility = Visibility.Visible; }
         }
         finally
@@ -346,6 +356,24 @@ public partial class FileOrbitWindow : Window
     private void OpenFolder(string folder)
     {
         try { Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true }); }
-        catch (Exception ex) { StatusLabel.Text = "Não foi possível abrir a pasta: " + ex.Message; }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "Could not open file orbit result folder {Folder}", folder);
+            StatusLabel.Text = "Não foi possível abrir a pasta: " + DescribeFileError(ex);
+        }
     }
+
+    /// <summary>Actionable pt-BR message for a file-system failure; the technical detail stays in the log.</summary>
+    private static string DescribeFileError(Exception ex) => ex switch
+    {
+        UnauthorizedAccessException => "Sem permissão para acessar esse arquivo ou pasta. Escolha outro local ou ajuste as permissões.",
+        DirectoryNotFoundException or FileNotFoundException => "O arquivo ou a pasta não foi encontrado. Ele pode ter sido movido ou excluído.",
+        PathTooLongException => "O caminho é longo demais. Use uma pasta com um caminho mais curto.",
+        IOException io when IsSharingViolation(io) => "O arquivo está em uso por outro aplicativo. Feche-o e tente de novo.",
+        IOException => "Não foi possível ler ou gravar o arquivo. Verifique se ele está em uso e se há espaço em disco.",
+        ArgumentException or NotSupportedException => "O caminho ou nome informado não é válido. Ajuste e tente de novo.",
+        _ => "Ocorreu um erro inesperado. Tente de novo ou escolha outro local."
+    };
+
+    private static bool IsSharingViolation(IOException ex) => (ex.HResult & 0xFFFF) is 32 or 33;
 }

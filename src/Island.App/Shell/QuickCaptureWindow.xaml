@@ -6,18 +6,17 @@
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         ResizeMode="NoResize" ShowInTaskbar="False" Topmost="True"
         WindowStartupLocation="Manual"
-        FontFamily="Segoe UI Variable Text, Segoe UI"
+        FontFamily="{StaticResource IslandTextFontFamily}"
         TextOptions.TextFormattingMode="Display"
         UseLayoutRounding="True"
         PreviewKeyDown="OnWindowPreviewKeyDown"
         Closing="OnWindowClosing">
 
     <Window.Resources>
-        <SolidColorBrush x:Key="MutedBrush" Color="#8E8E93"/>
-        <SolidColorBrush x:Key="AccentBrush" Color="#65B6FF"/>
+        <!-- Palette lives in Styles/Tokens.xaml (TextMutedBrush, NotesAccentBrush, SurfaceBrush, ...). -->
 
         <Style x:Key="GhostButton" TargetType="Button">
-            <Setter Property="Foreground" Value="#A1A1A6"/>
+            <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
@@ -25,17 +24,17 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="9"
+                        <Border x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="{StaticResource RadiusSm}"
                                 Padding="{TemplateBinding Padding}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Chrome" Property="Background" Value="#2C2C2E"/>
-                                <Setter Property="Foreground" Value="#F5F5F7"/>
+                                <Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceControlBrush}"/>
+                                <Setter Property="Foreground" Value="{StaticResource TextStrongBrush}"/>
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="Chrome" Property="Background" Value="#2C2C2E"/>
+                                <Setter TargetName="Chrome" Property="Background" Value="{StaticResource SurfaceControlBrush}"/>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="Chrome" Property="Opacity" Value="0.45"/>
@@ -47,26 +46,26 @@
         </Style>
 
         <Style x:Key="SaveButton" TargetType="Button" BasedOn="{StaticResource GhostButton}">
-            <Setter Property="Foreground" Value="#0B1B2B"/>
-            <Setter Property="Background" Value="#65B6FF"/>
+            <Setter Property="Foreground" Value="{StaticResource AccentInkBrush}"/>
+            <Setter Property="Background" Value="{StaticResource NotesAccentBrush}"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Padding" Value="14,6"/>
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Foreground" Value="#0B1B2B"/>
+                    <Setter Property="Foreground" Value="{StaticResource AccentInkBrush}"/>
                 </Trigger>
             </Style.Triggers>
         </Style>
     </Window.Resources>
 
     <Grid Margin="10">
-        <Border x:Name="Shadow" Background="#161616" CornerRadius="18" Opacity="0">
+        <Border x:Name="Shadow" Background="{StaticResource SurfaceBrush}" CornerRadius="{StaticResource RadiusXl}" Opacity="0">
             <Border.Effect>
                 <DropShadowEffect BlurRadius="18" ShadowDepth="3" Opacity="0.5" Color="#000000"/>
             </Border.Effect>
         </Border>
 
-        <Border x:Name="Card" BorderBrush="#303033" BorderThickness="1" CornerRadius="18">
+        <Border x:Name="Card" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="{StaticResource RadiusXl}">
             <Grid x:Name="CardContent" Margin="16,12,16,12">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
@@ -76,8 +75,8 @@
 
                 <Grid Grid.Row="0">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="✎" FontSize="14" Foreground="{StaticResource AccentBrush}" Margin="0,0,7,0"/>
-                        <TextBlock Text="Nota rápida" FontSize="12.5" FontWeight="SemiBold" Foreground="#F5F5F7"/>
+                        <TextBlock Text="✎" FontSize="14" Foreground="{StaticResource NotesAccentBrush}" Margin="0,0,7,0"/>
+                        <TextBlock Text="Nota rápida" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource TextStrongBrush}"/>
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                         <Button x:Name="PinButton" Style="{StaticResource GhostButton}" Padding="8,3"
@@ -100,14 +99,14 @@
 
                 <Grid Grid.Row="1" Margin="0,8,0,8">
                     <TextBox x:Name="NoteBox" Background="Transparent" BorderThickness="0"
-                             Foreground="#F5F5F7" CaretBrush="#65B6FF" FontSize="14"
+                             Foreground="{StaticResource TextStrongBrush}" CaretBrush="{StaticResource NotesAccentBrush}" FontSize="14"
                              AcceptsReturn="True" TextWrapping="Wrap" MaxLength="4000"
                              VerticalScrollBarVisibility="Auto" Padding="0,2"
-                             SelectionBrush="#5572B8E8"
+                             SelectionBrush="{StaticResource NotesSelectionBrush}"
                              PreviewKeyDown="OnNoteKeyDown"
                              AutomationProperties.Name="Texto da nota rápida"/>
                     <TextBlock x:Name="Placeholder" Text="Escreva uma ideia, lembrete ou link…"
-                               Foreground="#6E6E73" FontSize="14" IsHitTestVisible="False"
+                               Foreground="{StaticResource TextMutedBrush}" FontSize="14" IsHitTestVisible="False"
                                Margin="2,2,0,0" VerticalAlignment="Top"/>
                 </Grid>
 
@@ -119,7 +118,7 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel x:Name="ColorDots" Orientation="Horizontal" VerticalAlignment="Center"/>
                     <TextBlock x:Name="StatusText" Grid.Column="1" Margin="12,0,8,0" FontSize="11"
-                               Foreground="#6E6E73" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                               Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                Text="Enter salva  ·  Ctrl+Enter abre no app"/>
                     <Button x:Name="SaveButton" Grid.Column="2" Style="{StaticResource SaveButton}"
                             Content="Salvar" Click="OnSaveClick"

@@ -26,12 +26,16 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Border x:Name="Root" Background="{TemplateBinding Background}"
-                                Padding="{TemplateBinding Padding}" CornerRadius="10">
+                                BorderBrush="Transparent" BorderThickness="1"
+                                Padding="{TemplateBinding Padding}" CornerRadius="{StaticResource RadiusMd}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Root" Property="Opacity" Value="0.84" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Root" Property="BorderBrush" Value="{StaticResource TextPrimaryBrush}" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="Root" Property="Opacity" Value="0.45" />
@@ -66,7 +70,7 @@
                    Foreground="{StaticResource TextSecondaryBrush}" />
         <Border Grid.Row="3" Margin="0,6,0,0" Padding="12,9"
                 Background="{StaticResource ShelfTileBrush}"
-                BorderBrush="{StaticResource MenuSeparatorBrush}" BorderThickness="1" CornerRadius="10">
+                BorderBrush="{StaticResource MenuSeparatorBrush}" BorderThickness="1" CornerRadius="{StaticResource RadiusMd}">
             <TextBox x:Name="NameBox" Padding="0" Background="Transparent" BorderThickness="0"
                      Foreground="{StaticResource TextPrimaryBrush}" CaretBrush="{StaticResource TextPrimaryBrush}"
                      FontSize="15" MaxLength="100" SpellCheck.IsEnabled="False"
@@ -80,7 +84,7 @@
             <TextBlock Text="Horário (opcional)" Foreground="{StaticResource TextSecondaryBrush}" />
             <Border Margin="0,6,0,0" Padding="12,9" Width="124" HorizontalAlignment="Left"
                     Background="{StaticResource ShelfTileBrush}"
-                    BorderBrush="{StaticResource MenuSeparatorBrush}" BorderThickness="1" CornerRadius="10">
+                    BorderBrush="{StaticResource MenuSeparatorBrush}" BorderThickness="1" CornerRadius="{StaticResource RadiusMd}">
                 <TextBox x:Name="TimeBox" Padding="0" Background="Transparent" BorderThickness="0"
                          Foreground="{StaticResource TextPrimaryBrush}" CaretBrush="{StaticResource TextPrimaryBrush}"
                          FontSize="16" MaxLength="5" SpellCheck.IsEnabled="False"
@@ -92,7 +96,7 @@
         </StackPanel>
 
         <Border x:Name="BirthdayInfo" Grid.Row="5" Margin="0,16,0,0" Padding="12,10"
-                Background="{StaticResource ShelfTileBrush}" CornerRadius="10" Visibility="Collapsed">
+                Background="{StaticResource ShelfTileBrush}" CornerRadius="{StaticResource RadiusMd}" Visibility="Collapsed">
             <TextBlock Text="Este aniversário se repete todos os anos. 29 de fevereiro aparece apenas em anos bissextos."
                        TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}" />
         </Border>

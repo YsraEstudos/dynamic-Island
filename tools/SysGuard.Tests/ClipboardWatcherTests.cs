@@ -93,7 +93,7 @@ public sealed class WindowsClipboardWatcherTests
     }
 
     [Fact]
-    public void A_forced_update_reaches_the_handler_without_writing_the_clipboard()
+    public async Task A_forced_update_reaches_the_handler_without_writing_the_clipboard()
     {
         using var watcher = new WindowsClipboardWatcher();
         if (!watcher.Start(out var error))
@@ -108,10 +108,10 @@ public sealed class WindowsClipboardWatcherTests
         int before = ReadSequenceNumber();
         Assert.True(watcher.ForceUpdate(), "não conseguiu postar a atualização de teste");
 
-        Assert.True(received.Task.Wait(TimeSpan.FromSeconds(5)), "o evento de clipboard não chegou");
+        Assert.True(await TestWait.Completes(received.Task, TimeSpan.FromSeconds(5)), "o evento de clipboard não chegou");
         int after = ReadSequenceNumber();
 
-        var capture = received.Task.Result;
+        var capture = await received.Task;
 
         // O watcher só lê: o número de sequência do clipboard não pode ter mudado por nossa causa.
         Assert.Equal(before, after);

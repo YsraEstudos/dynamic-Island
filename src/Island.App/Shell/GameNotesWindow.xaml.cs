@@ -47,7 +47,7 @@ public partial class GameNotesWindow : Window
         }
 
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
-        Activate();
+        WindowActivation.BringToFront(this);
         NoteBox.Focus();
         Keyboard.Focus(NoteBox);
     }

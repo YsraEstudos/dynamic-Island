@@ -6,7 +6,7 @@
              Height="152"
              AllowDrop="True">
     <Grid>
-        <Border x:Name="Surface" CornerRadius="16" Background="#161616" />
+        <Border x:Name="Surface" CornerRadius="{StaticResource RadiusLg}" Background="{StaticResource SurfaceBrush}" />
 
         <!-- Dashed drop frame. -->
         <Rectangle x:Name="DropFrame"
@@ -57,7 +57,7 @@
                 <wid:ShelfButton x:Name="ClearButton"
                                  Width="62" Height="22" CornerRadius="11"
                                  HorizontalAlignment="Right"
-                                 Background="#2C2C2E"
+                                 Background="{StaticResource SurfaceControlBrush}"
                                  LabelText="Limpar"
                                  LabelBrush="{StaticResource TextSecondaryBrush}" />
             </Grid>

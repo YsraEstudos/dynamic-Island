@@ -72,7 +72,7 @@ public partial class WeeklyPomodoroScheduleWindow : Window
         ArgumentNullException.ThrowIfNull(schedule);
         if (_open is not null)
         {
-            _open.Activate();
+            WindowActivation.BringToFront(_open);
             return;
         }
 
@@ -96,7 +96,7 @@ public partial class WeeklyPomodoroScheduleWindow : Window
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        Activate();
+        WindowActivation.BringToFront(this);
         NameBox.Focus();
     }
 
