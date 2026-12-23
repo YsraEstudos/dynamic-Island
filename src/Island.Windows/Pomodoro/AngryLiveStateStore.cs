@@ -36,7 +36,7 @@ public sealed class AngryLiveStateStore
         _log = log;
     }
 
-    /// <summary>The canonical location both the island and SysGuard read.</summary>
+    /// <summary>The canonical location the island and the guardian read.</summary>
     public static string DefaultPath { get; } = System.IO.Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DynamicIsland", "angry-live.json");
 
@@ -182,7 +182,7 @@ public sealed class AngryLiveStateStore
                 file.PhoneBlockEnabled);
         }
 
-        // The session end is the authority (SysGuard reads endMs); derive the remaining from it so both agree.
+        // The session end is the authority (endMs); derive the remaining from it so both agree.
         TimeSpan remaining = TimeSpan.Zero;
         if (file.EndUtc is { } end)
         {
@@ -213,7 +213,7 @@ public sealed class AngryLiveStateStore
             : milliseconds);
     }
 
-    /// <summary>On-disk shape (version 1). Kept separate from the in-memory record so the JSON stays SysGuard-friendly.</summary>
+    /// <summary>On-disk shape (version 1). Kept separate from the in-memory record so the JSON stays flat.</summary>
     private sealed class StoreFile
     {
         public int Version { get; set; } = 1;

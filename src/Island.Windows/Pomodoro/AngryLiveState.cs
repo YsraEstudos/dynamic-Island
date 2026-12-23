@@ -6,8 +6,7 @@ namespace Island.Windows.Pomodoro;
 /// The live Angry state mirrored to disk (<c>%LocalAppData%\DynamicIsland\angry-live.json</c>). It is written on every
 /// lock/session change and every 5 s while a session is active, so other processes can take over when the island dies:
 /// the guardian (<c>DynamicIsland.exe --guardian &lt;pid&gt; &lt;stateFile&gt;</c>) reopens the island and keeps the
-/// browser title guard running, and SysGuard reads it to keep the distracting sites in the hosts file while the
-/// session runs. The JSON has flat, self-describing fields on purpose; SysGuard parses it without sharing code.
+/// browser title guard running. The JSON has flat, self-describing fields on purpose.
 /// <para>
 /// Format (version 1, camelCase):
 /// <code>
@@ -37,7 +36,7 @@ namespace Island.Windows.Pomodoro;
 /// recompute it from the timer block so a stale file cannot release them for longer than that minute). <c>phoneBlockEnabled</c> records
 /// that the phone block was on when the session started, so disabling it in settings.json and killing the island cannot
 /// quietly turn the phone block off for the next focus: the resume path restores it. When the session ends the file is
-/// rewritten once with <c>active=false</c> because SysGuard uses its existence and flags to apply the extra blocking.
+/// rewritten once with <c>active=false</c> so readers see that the session ended.
 /// </para>
 /// </summary>
 public sealed record AngryLiveState(
@@ -56,10 +55,10 @@ public sealed record AngryLiveState(
     /// <summary>Estimated end of the whole Angry session, as an absolute time. Never before <see cref="SavedAtUtc"/>.</summary>
     public DateTimeOffset SessionEndUtc => SavedAtUtc + (SessionRemaining > TimeSpan.Zero ? SessionRemaining : TimeSpan.Zero);
 
-    /// <summary>Epoch milliseconds UTC, the unit SysGuard reads.</summary>
+    /// <summary>Epoch milliseconds UTC, as stored in the file.</summary>
     public long SavedAtMs => SavedAtUtc.ToUnixTimeMilliseconds();
 
-    /// <summary>Epoch milliseconds UTC, the unit SysGuard reads.</summary>
+    /// <summary>Epoch milliseconds UTC, as stored in the file.</summary>
     public long EndMs => SessionEndUtc.ToUnixTimeMilliseconds();
 
     /// <summary>The final minute of a running break is the only window in which Twitter/X and Instagram are released.</summary>

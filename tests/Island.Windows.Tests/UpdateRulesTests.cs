@@ -199,20 +199,9 @@ public sealed class UpdateRulesTests
     }
 
     [Fact]
-    public void The_update_script_refreshes_a_legacy_sysguard_once_before_relaunching()
+    public void The_update_script_never_touches_sysguard()
     {
-        string script = Script();
-
-        int installed = script.IndexOf("Log 'installed'", StringComparison.Ordinal);
-        int refresh = script.IndexOf("Start-Process -FilePath 'C:/app/DynamicIsland.exe' -ArgumentList '--setup','--silent' -Verb RunAs -Wait -PassThru", StringComparison.Ordinal);
-        int relaunch = script.LastIndexOf("Start-Process -FilePath 'C:/app/DynamicIsland.exe'", StringComparison.Ordinal);
-
-        Assert.Contains("Get-Service -Name 'SysGuardSvc' -ErrorAction SilentlyContinue", script);
-        Assert.Contains("Join-Path $env:ProgramData 'SysGuard\\component.dat'", script);
-        Assert.Contains("if (-not (Test-Path -LiteralPath $comp))", script);
-        Assert.Contains("Log ('sysguard refresh: ' + $_.Exception.Message)", script);
-        Assert.True(refresh > installed, "the legacy SysGuard refresh runs after the copy");
-        Assert.True(relaunch > refresh, "the app is still relaunched after the SysGuard refresh");
+        Assert.DoesNotContain("SysGuard", Script(), StringComparison.OrdinalIgnoreCase);
     }
     private static readonly UpdateHandshake Handshake = new("C:/state");
 

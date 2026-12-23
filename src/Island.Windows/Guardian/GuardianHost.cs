@@ -13,7 +13,6 @@ namespace Island.Windows.Guardian;
 /// the file changed. When the island process is gone and the
 /// session is still running, it (a) reopens the island and (b) meanwhile minimizes browsers on blocked sites itself,
 /// using only the window title (no UI Automation). It exits when the state says inactive or the session end passed.
-/// If the guardian is killed too, only SysGuard remains as a second line of defense.
 /// </para>
 /// </summary>
 public static class GuardianHost

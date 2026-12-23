@@ -85,7 +85,7 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        // Fusão com o SysGuard: os modos de serviço/Connect/setup rodam no mesmo exe, sem janela da ilha.
+        // Fusão com o SysGuard: os modos do Connect e a limpeza do bloqueio antigo rodam no mesmo exe, sem janela da ilha.
         if (SysGuard.SysGuardEntry.HasMode(e.Args))
         {
             Environment.Exit(SysGuard.SysGuardEntry.Run(e.Args));
@@ -223,6 +223,10 @@ public partial class App : System.Windows.Application
         {
             // Reconcile the Run key with the saved setting off the UI thread: the key can be deleted (msconfig)
             // or point at an old install folder after the app is moved.
+            // Old installs start the island through the blocker's machine-wide Run entry, which the cleanup deletes:
+            // keep the island starting with Windows through its own per-user entry.
+            if (!holder.Current.StartWithWindows && SysGuard.LegacySysGuardRemoval.HasLegacyAutostart())
+                sp.GetRequiredService<SettingsApplier>().Apply(holder.Current with { StartWithWindows = true });
             bool startWithWindows = holder.Current.StartWithWindows;
             StartupRegistrationReconciler startupReconciler =
                 StartupRegistrationReconciler.Real(loggerFactory.CreateLogger<StartupRegistrationReconciler>());
@@ -359,7 +363,7 @@ public partial class App : System.Windows.Application
         siteGuard.SiteBlocked += site => coordinator.Post(new IslandEvent.NoticeRaised(
             new Notice($"{BlockedSites.DisplayName(site)} bloqueado", "Pomodoro raivoso ativo", NoticeGlyphs.Timer)));
 
-        // Event-driven WM_CLOSE enforcer (zero idle polling, zero SysGuard blocking).
+        // Event-driven WM_CLOSE enforcer (zero idle polling).
         mentalBridge.RunningChanged += running => Dispatcher.BeginInvoke(() =>
         {
             _window?.SetMentalSiteRunning(running);
@@ -584,15 +588,9 @@ public partial class App : System.Windows.Application
             openConnectDevices: () => _sysGuard?.OpenDevices(),
             openConnectPreview: () => _sysGuard?.OpenPreview(),
             openConnectDoctor: () => _sysGuard?.OpenDoctor(),
-            toggleProtection: () => _sysGuard?.ToggleProtection(),
-            changePassword: () => _sysGuard?.ChangePassword(),
-            uninstallProtection: () => _sysGuard?.UninstallProtection(),
-            repairProtection: () => _sysGuard?.RepairProtection(),
-            protectionMenuOpening: () => _sysGuard?.RefreshProtectionStatus(),
             restartAsAdmin: RestartAsAdministrator,
             openMentalSite: OpenMentalSite,
             stopMentalSite: StopMentalSite);
-        _sysGuard.AttachTray(_tray);
         _ = _sysGuard.StartAsync();
 
         SystemEvents.DisplaySettingsChanged += OnDisplayChanged;

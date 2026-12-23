@@ -248,12 +248,12 @@ public static class ServiceRegistration
             reconcileOnCreate: false));
         s.AddSingleton(_ => new Island.Windows.Pomodoro.JsonAngryResumeStore(DataFile("angry-resume.json")));
         // Live Angry state: %LocalAppData%\DynamicIsland\angry-live.json, written every 5 s while a session runs and read
-        // by the startup resume and by SysGuard (format documented in Island.Windows.Pomodoro.AngryLiveState).
+        // by the startup resume and by the guardian (format documented in Island.Windows.Pomodoro.AngryLiveState).
         s.AddSingleton(sp => new Island.Windows.Pomodoro.AngryLiveStateStore(
             path: DataFile("angry-live.json"),
             log: sp.GetService<ILogger<Island.Windows.Pomodoro.AngryLiveStateStore>>()));
         s.AddSingleton(sp => new ForegroundSiteGuard(sp.GetService<ILogger<ForegroundSiteGuard>>()));
-        // Mental bridge (Rotina Blindada): replaces SysGuard network/hosts blocking with loopback HTTP API,
+        // Mental bridge (Rotina Blindada): does the blocking with loopback HTTP API,
         // live Twitter time tracking and WM_CLOSE window enforcement.
         s.AddSingleton(sp => new MentalStateStore(path: DataFile("mental-state.json"), log: sp.GetService<ILogger<MentalStateStore>>()));
         s.AddSingleton(sp =>

@@ -10,7 +10,7 @@
     <RootNamespace>SysGuard</RootNamespace>
     <AssemblyTitle>SysGuard</AssemblyTitle>
     <Product>SysGuard</Product>
-    <Description>System protection service.</Description>
+    <Description>Guardion Connect (LAN file, clipboard and input sharing).</Description>
     <InvariantGlobalization>true</InvariantGlobalization>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
@@ -20,7 +20,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="blocklist-source.txt" LogicalName="SysGuard.Resources.blocklist.txt" Condition="Exists('blocklist-source.txt')" />
     <InternalsVisibleTo Include="SysGuard.Tests" />
     <InternalsVisibleTo Include="DynamicIsland" />
   </ItemGroup>

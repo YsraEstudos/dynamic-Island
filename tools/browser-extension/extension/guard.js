@@ -1,6 +1,6 @@
 // Dynamic Island Guard — content script da extensão (Edge/Chrome).
-// Mesma lógica do antigo userscript do Tampermonkey, sem heartbeat: a extensão é instalada à força
-// por política do navegador (gravada pelo SysGuard), então não pode ser desativada nem removida.
+// Mesma lógica do antigo userscript do Tampermonkey, sem heartbeat: quem cobra a extensão é o
+// vigia do Dynamic Island.
 (function () {
     'use strict';
 
@@ -9,7 +9,7 @@
 
     var X_HOSTS = ['x.com', 'twitter.com'];
 
-    // Domínios adultos conhecidos (mesma família da lista do Dynamic Island/SysGuard).
+    // Domínios adultos conhecidos (mesma família da lista do Dynamic Island).
     var ADULT_HOSTS = [
         'pornhub.com', 'pornhubpremium.com', 'xvideos.com', 'xnxx.com', 'xhamster.com',
         'redtube.com', 'youporn.com', 'tube8.com', 'spankbang.com', 'eporner.com',

@@ -13,7 +13,7 @@ public sealed class GuardExtensionFiles
 
     /// <summary>
     /// IDs of the store builds (Edge Add-ons / Chrome Web Store), once published. Keep in sync with
-    /// src/SysGuard/Core/GuardExtension.cs. An installed store build counts like the unpacked copy.
+    /// An installed store build counts like the unpacked copy.
     /// </summary>
     public static readonly IReadOnlyCollection<string> StoreIds = [];
 

@@ -307,21 +307,6 @@ internal static class UpdateRules
             "if (-not $installed) {",
             $"  try {{ if ($backedUp) {{ Restore $reason }} else {{ Result '{UpdateHandshake.Failed}' $reason }} }} catch {{ Log ('restore: ' + $_.Exception.Message) }}",
             "}",
-            // Refresh único do serviço SysGuard em instalação LEGADA (sem component.dat), antes do relaunch e em
-            // try/catch próprio: falha aqui jamais pode impedir o relaunch. Installs novos já nascem com
-            // component.dat; bumps futuros do componente são aplicados silenciosamente pelo host na subida
-            // seguinte (uma vez, via marcador) — este bloco existe só para carimbar o legado uma vez.
-            "if ($installed) {",
-            "try {",
-            "  if (Get-Service -Name 'SysGuardSvc' -ErrorAction SilentlyContinue) {",
-            "    $comp = Join-Path $env:ProgramData 'SysGuard\\component.dat'",
-            "    if (-not (Test-Path -LiteralPath $comp)) {",
-            $"      $sg = Start-Process -FilePath {exe} -ArgumentList '--setup','--silent' -Verb RunAs -Wait -PassThru",
-            "      Log ('sysguard refresh exit ' + $sg.ExitCode)",
-            "    }",
-            "  }",
-            "} catch { Log ('sysguard refresh: ' + $_.Exception.Message) }",
-            "}",
             "try {",
             $"  Remove-Item -LiteralPath {Quote(handshake.PendingPath)},{Quote(handshake.ConfirmedPath)} -Force -ErrorAction SilentlyContinue",
             "  if ($installed) {",

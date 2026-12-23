@@ -2,20 +2,6 @@ namespace SysGuard.Tests;
 
 using SysGuard;
 
-/// <summary>Executor falso: registra as chamadas e devolve o resultado configurado.</summary>
-internal sealed class RecordingCommandRunner : ICommandRunner
-{
-    public List<(string FileName, string Arguments)> Calls { get; } = [];
-
-    public CommandResult Result { get; set; } = new(0, string.Empty);
-
-    public CommandResult Run(string fileName, string arguments, int timeoutMs = 30_000)
-    {
-        Calls.Add((fileName, arguments));
-        return Result;
-    }
-}
-
 internal static class TestPaths
 {
     public static string NewDirectory()

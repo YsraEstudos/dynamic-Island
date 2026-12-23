@@ -14,11 +14,9 @@ using SysGuardLog = SysGuard.Log;
 namespace Island.App.Shell;
 
 /// <summary>
-/// Hosts the fused SysGuard inside the Dynamic Island process: the Guardion Connect agent (when consent was
-/// granted), the merged tray actions and island notices for pairing/transfer events, plus the legacy service
-/// control channel (the old network blocking was retired in favor of Mental/Rotina Blindada). The protection
-/// service itself still runs as the SysGuardSvc services (binaries copied to ProgramData by the installer) —
-/// it is the same exe, launched with --service.
+/// Hosts Guardion Connect inside the Dynamic Island process: the agent (when consent was granted), the tray
+/// actions and island notices for pairing/transfer events. The old SysGuard network blocking no longer exists;
+/// <see cref="LegacySysGuardRemoval"/> erases it from machines that still have it.
 /// </summary>
 public sealed partial class SysGuardHost : IDisposable
 {
@@ -27,7 +25,6 @@ public sealed partial class SysGuardHost : IDisposable
     private readonly ClipboardReader? _clipboardReader;
     private readonly object _formsLock = new();
 
-    private TrayIconService? _tray;
     private ConnectSettings? _settings;
     private ConnectIdentity? _identity;
     private PeerStore? _peers;
@@ -39,10 +36,6 @@ public sealed partial class SysGuardHost : IDisposable
     private WinForms.Form? _previewForm;
     private Thread? _previewThread;
     private bool _previewOpening;
-    private int _refreshing;
-    private int _protectionOperationRunning;
-    private bool _degradedNotified;
-    private bool _vpnNotified;
     private bool _logInitialized;
     private bool _disposed;
 
@@ -53,16 +46,22 @@ public sealed partial class SysGuardHost : IDisposable
         _clipboardReader = clipboardReader;
     }
 
-    /// <summary>Wires the merged tray so protection status can be pushed into it.</summary>
-    public void AttachTray(TrayIconService tray) => _tray = tray;
-
-    /// <summary>Startup path (real runs only): starts only the Connect agent (SysGuard blocking was retired in favor of Mental/Dynamic Island).</summary>
+    /// <summary>Startup path (real runs only): removes what the retired blocker left behind and starts the Connect agent.</summary>
     public Task StartAsync()
     {
         if (!_enabled || _disposed) return Task.CompletedTask;
         InitLog();
         StartConnectAgent();
-        return Task.CompletedTask;
+        return Task.Run(RemoveLegacyBlocker);
+    }
+
+    private void RemoveLegacyBlocker()
+    {
+        if (!LegacySysGuardRemoval.IsPresent()) return;
+        Notify("SysGuard", "Removendo o bloqueio antigo. Aceite o pedido de administrador.");
+        Notify("SysGuard", LegacySysGuardRemoval.RunElevated() == 0
+            ? "Bloqueio antigo removido."
+            : "O bloqueio antigo não foi removido. Tentarei na próxima abertura.");
     }
 
     private void InitLog()
@@ -420,344 +419,12 @@ public sealed partial class SysGuardHost : IDisposable
         });
     }
 
-    /// <summary>Refreshes the protection status line in the tray (called when the menu opens).</summary>
-    public void RefreshProtectionStatus()
-    {
-        if (!_enabled || _disposed) return;
-        _ = RefreshProtectionStatusAsync();
-    }
-
-    private async Task RefreshProtectionStatusAsync()
-    {
-        if (Interlocked.Exchange(ref _refreshing, 1) == 1) return;
-        try
-        {
-            string response;
-            try
-            {
-                response = await Task.Run(() => PipeClient.Send("STATUS", 2500));
-            }
-            catch (Exception ex)
-            {
-                SysGuardLog.Error("Falha ao consultar o serviço.", ex);
-                response = "ERR UNAVAILABLE";
-            }
-
-            ApplyStatus(response);
-        }
-        finally
-        {
-            Interlocked.Exchange(ref _refreshing, 0);
-        }
-    }
-
-    private void ApplyStatus(string response)
-    {
-        if (response == "ERR BUSY")
-        {
-            _tray?.SetProtectionStatus("Proteção do SysGuard: operação em andamento");
-            _tray?.SetProtectionActions(string.Empty, available: false, busy: true, canRepair: false);
-            return;
-        }
-
-        bool vpn = response.Contains(" VPN", StringComparison.Ordinal);
-        bool available;
-        bool prot = false;
-        bool degraded = false;
-        if (response.StartsWith("OK PROTECTED DEGRADED", StringComparison.Ordinal))
-        {
-            available = true;
-            prot = true;
-            degraded = true;
-        }
-        else if (response.StartsWith("OK PROTECTED", StringComparison.Ordinal))
-        {
-            available = true;
-            prot = true;
-        }
-        else if (response.StartsWith("OK UNPROTECTED", StringComparison.Ordinal))
-        {
-            available = true;
-        }
-        else
-        {
-            available = false;
-        }
-
-        if (degraded && !_degradedNotified)
-        {
-            _degradedNotified = true;
-            Notify("SysGuard", "Proteção ativa, mas uma camada não pôde ser aplicada. Abra o menu e verifique.");
-        }
-        if (!degraded) _degradedNotified = false;
-
-        if (prot && vpn && !_vpnNotified)
-        {
-            _vpnNotified = true;
-            Notify("SysGuard", "VPN/túnel ativo neste computador: o filtro de DNS pode não valer para o tráfego dela.");
-        }
-        else if (!vpn)
-        {
-            _vpnNotified = false;
-        }
-
-        if (!available)
-        {
-            _tray?.SetProtectionStatus("SysGuard: desativado (bloqueio agora via Mental/Dynamic Island)");
-            _tray?.SetProtectionActions(string.Empty, available: false, canRepair: false);
-            return;
-        }
-
-        if (!prot)
-        {
-            // Service answers but blocking is retired: there is nothing to toggle or repair; uninstall stays available.
-            _tray?.SetProtectionStatus("SysGuard: bloqueio desativado (Mental/Dynamic Island)");
-            _tray?.SetProtectionActions(string.Empty, available: true, canToggle: false, canRepair: false);
-            return;
-        }
-
-        string statusText = degraded
-            ? "Proteção legada do SysGuard: ativa (parcial)"
-            : vpn ? "Proteção legada do SysGuard: ativa — VPN ativa" : "Proteção legada do SysGuard: ativa (use Desinstalar)";
-        _tray?.SetProtectionStatus(statusText);
-        _tray?.SetProtectionActions("Desativar proteção do SysGuard...", available: true, degraded: degraded);
-    }
-
-    /// <summary>Lock/unlock the protection (password prompt on the UI thread, pipe call off it).</summary>
-    public void ToggleProtection() => _ = RunProtectionOperationAsync(ToggleProtectionAsync);
-
-    private async Task ToggleProtectionAsync()
-    {
-        if (_disposed) return;
-        InitLog();
-        string status = await Task.Run(() => PipeClient.Send("STATUS", 2500));
-        if (status == "ERR BUSY")
-        {
-            HandleResponse(status, null);
-            RefreshProtectionStatus();
-            return;
-        }
-
-        bool available = status.StartsWith("OK", StringComparison.Ordinal);
-        if (!available)
-        {
-            Notify("SysGuard", "Serviço de proteção indisponível.");
-            RefreshProtectionStatus();
-            return;
-        }
-
-        bool prot = status.StartsWith("OK PROTECTED", StringComparison.Ordinal);
-        string response;
-        if (prot)
-        {
-            var password = PasswordDialog.AskPassword(null, AppInfo.AppName, "Digite a senha para desativar a proteção:");
-            if (password is null) return;
-            response = await Task.Run(() => PipeClient.SendEncoded("UNLOCK", PipeClient.ProtectionOperationTimeoutMs, password));
-            HandleResponse(response, "Proteção desativada.", "Proteção desativada. O arquivo hosts está travado por outro programa (antivírus?) e será liberado assim que possível.");
-        }
-        else
-        {
-            response = await Task.Run(() => PipeClient.Send("LOCK", PipeClient.ProtectionOperationTimeoutMs));
-            HandleResponse(response, "Proteção ativada.", "Proteção parcial. O SysGuard vai tentar reaplicar a camada pendente.");
-        }
-
-        RefreshProtectionStatus();
-    }
-
-    /// <summary>Changes the protection password (prompts on the UI thread, pipe call off it).</summary>
-    public void ChangePassword() => _ = ChangePasswordAsync();
-
-    private async Task ChangePasswordAsync()
-    {
-        if (_disposed) return;
-        InitLog();
-        string status = await Task.Run(() => PipeClient.Send("STATUS", 2500));
-        if (!status.StartsWith("OK", StringComparison.Ordinal)) return;
-
-        var current = PasswordDialog.AskPassword(null, AppInfo.AppName, "Digite a senha atual:");
-        if (current is null) return;
-        var next = PasswordDialog.AskNewPassword(null, AppInfo.AppName, "Crie a nova senha:");
-        if (next is null) return;
-
-        string response = await Task.Run(() => PipeClient.SendEncoded("CHANGE", 8000, current, next));
-        HandleResponse(response, "Senha alterada.");
-    }
-
-    /// <summary>Removes the protection via the service. The island keeps running; only the SysGuard component goes away.</summary>
-    public void UninstallProtection() => _ = RunProtectionOperationAsync(UninstallProtectionAsync);
-
-    private async Task UninstallProtectionAsync()
-    {
-        if (_disposed) return;
-        InitLog();
-
-        if (WpfMessageBox.Show(
-                "Remover a proteção e desinstalar o SysGuard deste computador?",
-                "Dynamic Island", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
-        {
-            return;
-        }
-
-        var password = PasswordDialog.AskPassword(null, AppInfo.AppName, "Digite a senha para desinstalar:");
-        if (password is null) return;
-
-        int code = await Task.Run(() => InstallFlow.RunForceUninstallElevated(password));
-        if (code == 0)
-        {
-            Notify("SysGuard", "Proteção removida. O serviço será encerrado e a pasta de instalação será apagada. O computador pode ser reiniciado para concluir.");
-        }
-        else if (code == ForceUninstallGate.InvalidPasswordExitCode)
-        {
-            Notify("SysGuard", "Senha incorreta.");
-        }
-        else if (code != InstallFlow.Canceled)
-        {
-            Notify("SysGuard", "Não foi possível remover a proteção. Veja os logs do SysGuard.");
-        }
-        RefreshProtectionStatus();
-    }
-
-    /// <summary>Runs the elevated repair/setup off the UI thread.</summary>
-    public void RepairProtection() => _ = RunProtectionOperationAsync(RepairProtectionAsync);
-
-    private async Task RepairProtectionAsync()
-    {
-        if (_disposed) return;
-        InitLog();
-        string status = await Task.Run(() => PipeClient.Send("STATUS", 2500));
-        if (status == "ERR BUSY")
-        {
-            Notify("SysGuard", "Aguarde a operação de proteção em andamento.");
-            return;
-        }
-        if (status.StartsWith("OK PROTECTED DEGRADED", StringComparison.Ordinal))
-        {
-            string response = await Task.Run(() => PipeClient.Send("LOCK", PipeClient.ProtectionOperationTimeoutMs));
-            HandleResponse(response, "Proteção ativada.", "Proteção parcial. Veja os logs do SysGuard.");
-            RefreshProtectionStatus();
-            return;
-        }
-
-        int code = await Task.Run(() => InstallFlow.RunSetupElevated(repair: true));
-        if (code == 0)
-        {
-            Notify("SysGuard", "Instalação reparada.");
-        }
-        else if (code != InstallFlow.Canceled)
-        {
-            Notify("SysGuard", "Não foi possível reparar a instalação.");
-        }
-
-        RefreshProtectionStatus();
-    }
-
-    private async Task RunProtectionOperationAsync(Func<Task> operation)
-    {
-        if (_disposed) return;
-        if (Interlocked.Exchange(ref _protectionOperationRunning, 1) != 0)
-        {
-            Notify("SysGuard", "Aguarde a operação de proteção em andamento.");
-            return;
-        }
-
-        try { await operation(); }
-        catch (Exception ex)
-        {
-            Serilog.Log.Warning(ex, "Falha na operação de proteção do SysGuard");
-            Notify("SysGuard", "Não foi possível concluir a operação de proteção.");
-        }
-        finally { Interlocked.Exchange(ref _protectionOperationRunning, 0); }
-    }
-
     /// <summary>Shows a fused-app notice on the island. Safe to call from agent/background threads.</summary>
     private void Notify(string title, string subtitle)
     {
         if (_disposed) return;
         try { _coordinator.Post(new IslandEvent.NoticeRaised(new Notice(title, subtitle, NoticeGlyphs.Timer))); }
         catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException) { /* coordenador indo embora */ }
-    }
-
-    /// <summary>Old tray's response handling, with balloon tips replaced by island notices.</summary>
-    private bool HandleResponse(string response, string? successMessage, string? partialMessage = null)
-    {
-        if (response is "OK" or "OK PARTIAL")
-        {
-            if (response == "OK PARTIAL")
-                Notify("SysGuard", partialMessage ?? "Operação concluída parcialmente.");
-            else if (successMessage is not null)
-                Notify("SysGuard", successMessage);
-            return true;
-        }
-
-        if (response.StartsWith("ERR AUTH", StringComparison.Ordinal))
-        {
-            int remaining = ParseTrailingInt(response);
-            Notify("SysGuard", remaining > 0
-                ? $"Senha incorreta. Tentativas restantes: {remaining}."
-                : "Senha incorreta. Aguarde para tentar de novo.");
-            return false;
-        }
-
-        if (response.StartsWith("ERR LOCKOUT", StringComparison.Ordinal))
-        {
-            int seconds = Math.Max(1, ParseTrailingInt(response));
-            Notify("SysGuard", $"Muitas tentativas. Aguarde {seconds} segundos.");
-            return false;
-        }
-
-        if (response.StartsWith("ERR WEAK", StringComparison.Ordinal))
-        {
-            Notify("SysGuard", "A nova senha precisa ter pelo menos 6 caracteres.");
-            return false;
-        }
-
-        if (response.StartsWith("ERR UNAVAILABLE", StringComparison.Ordinal))
-        {
-            Notify("SysGuard", "Serviço de proteção indisponível.");
-            RefreshProtectionStatus();
-            return false;
-        }
-
-        if (response == "ERR BUSY")
-        {
-            Notify("SysGuard", "Aguarde a operação de proteção em andamento.");
-            return false;
-        }
-
-        if (response == "ERR RESTORE PARTIAL")
-        {
-            Notify("SysGuard", "A desativação falhou e a proteção ficou parcial. Verifique o status e os logs.");
-            return false;
-        }
-
-        if (response.StartsWith("ERR RESTORE", StringComparison.Ordinal))
-        {
-            Notify("SysGuard", "Não foi possível restaurar o sistema; a proteção foi mantida.");
-            RefreshProtectionStatus();
-            return false;
-        }
-
-        if (response.StartsWith("ERR CLEANUP", StringComparison.Ordinal))
-        {
-            Notify("SysGuard", "Sistema restaurado, mas a limpeza não pôde ser agendada. Reinicie e tente desinstalar de novo.");
-            return false;
-        }
-
-        if (response.StartsWith("ERR TIMEOUT", StringComparison.Ordinal))
-        {
-            Notify("SysGuard", "O serviço demorou para responder. Verifique o status no menu.");
-            RefreshProtectionStatus();
-            return false;
-        }
-
-        Notify("SysGuard", "Não foi possível concluir a operação.");
-        return false;
-    }
-
-    private static int ParseTrailingInt(string response)
-    {
-        var space = response.LastIndexOf(' ');
-        return space >= 0 && int.TryParse(response[(space + 1)..], out int value) ? value : 0;
     }
 
     public void Dispose()
