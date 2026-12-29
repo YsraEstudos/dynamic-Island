@@ -4,26 +4,73 @@
              xmlns:controls="clr-namespace:Island.App.Controls"
              xmlns:views="clr-namespace:Island.App.Views">
     <Grid>
-        <!-- Pomodoro countdown: shown only while a pomodoro runs (the capsule is then 150 DIPs wide). -->
+        <!-- Pomodoro and Mental Twitter countdowns share the left side without colliding. -->
         <StackPanel Orientation="Horizontal"
                     HorizontalAlignment="Left"
                     VerticalAlignment="Center"
-                    Margin="16,0,0,0"
-                    Visibility="{Binding PomodoroRunning, Converter={StaticResource BoolToVisibility}}">
-            <controls:PomodoroGlyph Width="14"
-                                    Height="14"
-                                    Margin="0,0,6,0"
-                                    VerticalAlignment="Center"
-                                    Phase="{Binding PomodoroPhase}"
-                                    IsAngry="{Binding PomodoroAngry}"
-                                    ReduceMotion="{Binding PomodoroReduceMotion}" />
-            <TextBlock Text="{Binding PomodoroText}"
-                       Style="{StaticResource CompactTimerTextStyle}"
-                       VerticalAlignment="Center" />
+                    Margin="16,0,0,0">
+            <StackPanel Orientation="Horizontal"
+                        VerticalAlignment="Center"
+                        Visibility="{Binding PomodoroRunning, Converter={StaticResource BoolToVisibility}}">
+                <controls:PomodoroGlyph Width="14"
+                                        Height="14"
+                                        Margin="0,0,6,0"
+                                        VerticalAlignment="Center"
+                                        Phase="{Binding PomodoroPhase}"
+                                        IsAngry="{Binding PomodoroAngry}"
+                                        ReduceMotion="{Binding PomodoroReduceMotion}" />
+                <TextBlock Text="{Binding PomodoroText}"
+                           Style="{StaticResource CompactTimerTextStyle}"
+                           VerticalAlignment="Center" />
+            </StackPanel>
+
+            <StackPanel Orientation="Horizontal"
+                        VerticalAlignment="Center"
+                        AutomationProperties.Name="Tempo restante no Twitter/X">
+                <StackPanel.Style>
+                    <Style TargetType="StackPanel">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Setter Property="Margin" Value="0,0,0,0" />
+                        <Setter Property="Opacity" Value="1.0" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding MentalTwitterRunning}" Value="True">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding PomodoroRunning}" Value="True">
+                                <Setter Property="Margin" Value="10,0,0,0" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding MentalTwitterInGrace}" Value="True">
+                                <Setter Property="Opacity" Value="0.65" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </StackPanel.Style>
+                <Path Data="M3,3 L11,11 M11,3 L3,11"
+                      Width="11" Height="11" Stretch="Uniform"
+                      Stroke="{StaticResource AccentBlueBrush}" StrokeThickness="1.8"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                      Margin="0,0,5,0"
+                      VerticalAlignment="Center" />
+                <TextBlock Text="{Binding MentalTwitterText}"
+                           Style="{StaticResource CompactTimerTextStyle}"
+                           VerticalAlignment="Center" />
+            </StackPanel>
         </StackPanel>
 
-        <!-- Idle content (weather, or the start of a scheduled pomodoro): empty unless the capsule is idle. -->
-        <views:IdleContentView DataContext="{Binding Idle}" />
+        <!-- Idle content (weather, or the start of a scheduled pomodoro): hidden while the Mental Twitter timer is active. -->
+        <Grid>
+            <Grid.Style>
+                <Style TargetType="Grid">
+                    <Setter Property="Visibility" Value="Visible" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding MentalTwitterRunning}" Value="True">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Grid.Style>
+            <views:IdleContentView DataContext="{Binding Idle}" />
+        </Grid>
 
         <!-- Static status glyphs share the right side of the capsule without replacing the equalizer. -->
         <StackPanel Orientation="Horizontal"
@@ -65,6 +112,7 @@
                             <MultiDataTrigger.Conditions>
                                 <Condition Binding="{Binding TaskProgress.HasPercentText}" Value="True" />
                                 <Condition Binding="{Binding PomodoroRunning}" Value="False" />
+                                <Condition Binding="{Binding MentalTwitterRunning}" Value="False" />
                                 <Condition Binding="{Binding Idle.HasContent}" Value="False" />
                             </MultiDataTrigger.Conditions>
                             <Setter Property="Visibility" Value="Visible" />

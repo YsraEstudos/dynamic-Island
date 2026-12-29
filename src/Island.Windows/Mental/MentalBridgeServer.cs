@@ -29,6 +29,7 @@ public sealed class MentalBridgeServer : IDisposable
     public static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(90);
     private static readonly TimeSpan ByeGracePeriod = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan IdleCheckPeriod = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan ClientTtl = TimeSpan.FromSeconds(30);
     private const int MaxHeaderBytes = 16 * 1024;
     private const int MaxBodyBytes = 64 * 1024;
 
@@ -43,9 +44,11 @@ public sealed class MentalBridgeServer : IDisposable
     private readonly int _port;
     private readonly string? _staticRoot;
     private readonly bool _trustCertificate;
+    private readonly Action? _openTwitterUrl;
     private readonly ILogger<MentalBridgeServer>? _log;
     private readonly object _gate = new();
     private readonly ConcurrentDictionary<string, CachedAsset> _assetCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, long> _activeClients = new(StringComparer.Ordinal);
 
     private TcpListener? _listener;
     private X509Certificate2? _certificate;
@@ -60,12 +63,14 @@ public sealed class MentalBridgeServer : IDisposable
         int port = MentalRules.DefaultBridgePort,
         string? staticRoot = null,
         ILogger<MentalBridgeServer>? log = null,
-        bool trustCertificate = true)
+        bool trustCertificate = true,
+        Action? openTwitterUrl = null)
     {
         _tracker = tracker ?? throw new ArgumentNullException(nameof(tracker));
         _port = port;
         _staticRoot = staticRoot ?? ResolveDefaultStaticRoot();
         _trustCertificate = trustCertificate;
+        _openTwitterUrl = openTwitterUrl;
         _log = log;
     }
 
@@ -179,14 +184,39 @@ public sealed class MentalBridgeServer : IDisposable
         _byeTimer = null;
     }
 
+    private bool HasActiveClients(DateTimeOffset now)
+    {
+        long cutoffTicks = (now - ClientTtl).Ticks;
+        bool any = false;
+        foreach (var kv in _activeClients)
+        {
+            if (kv.Value < cutoffTicks)
+            {
+                _activeClients.TryRemove(kv.Key, out _);
+            }
+            else
+            {
+                any = true;
+            }
+        }
+        return any;
+    }
+
+    private bool ShouldKeepAlive(DateTimeOffset now) =>
+        _tracker.IsTwitterSessionActive || HasActiveClients(now);
+
     private void ScheduleByeShutdown()
     {
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        if (ShouldKeepAlive(now)) return;
+
         lock (_gate)
         {
             if (_listener is null || _disposed) return;
             CancelByeTimerLocked();
             _byeTimer = new Timer(_ =>
             {
+                if (ShouldKeepAlive(DateTimeOffset.UtcNow)) return;
                 long lastTicks = Interlocked.Read(ref _lastRequestTicks);
                 if (DateTimeOffset.UtcNow - new DateTimeOffset(lastTicks, TimeSpan.Zero) >= ByeGracePeriod - TimeSpan.FromMilliseconds(250))
                 {
@@ -198,6 +228,7 @@ public sealed class MentalBridgeServer : IDisposable
 
     private void CheckIdle()
     {
+        if (_tracker.IsTwitterSessionActive) return;
         long lastTicks = Interlocked.Read(ref _lastRequestTicks);
         if (DateTimeOffset.UtcNow - new DateTimeOffset(lastTicks, TimeSpan.Zero) >= IdleTimeout)
         {
@@ -287,6 +318,7 @@ public sealed class MentalBridgeServer : IDisposable
     private sealed record HttpRequestData(
         string Method,
         string Path,
+        Dictionary<string, string> Query,
         Dictionary<string, string> Headers,
         byte[] Body);
 
@@ -320,6 +352,7 @@ public sealed class MentalBridgeServer : IDisposable
         string rawTarget = requestLine[1];
         int qIdx = rawTarget.IndexOf('?');
         string path = Uri.UnescapeDataString(qIdx >= 0 ? rawTarget[..qIdx] : rawTarget);
+        var query = ParseQueryString(qIdx >= 0 ? rawTarget[(qIdx + 1)..] : string.Empty);
 
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         for (int i = 1; i < lines.Length; i++)
@@ -352,7 +385,29 @@ public sealed class MentalBridgeServer : IDisposable
             }
         }
 
-        return new HttpRequestData(method, path, headers, body);
+        return new HttpRequestData(method, path, query, headers, body);
+    }
+
+    private static Dictionary<string, string> ParseQueryString(string queryString)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrEmpty(queryString)) return result;
+
+        foreach (string part in queryString.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            int eq = part.IndexOf('=');
+            if (eq <= 0)
+            {
+                result[Uri.UnescapeDataString(part)] = string.Empty;
+            }
+            else
+            {
+                string key = Uri.UnescapeDataString(part[..eq].Replace('+', ' '));
+                string value = Uri.UnescapeDataString(part[(eq + 1)..].Replace('+', ' '));
+                result[key] = value;
+            }
+        }
+        return result;
     }
 
     private static int FindHeaderEnd(byte[] buf, int length)
@@ -398,8 +453,23 @@ public sealed class MentalBridgeServer : IDisposable
     {
         if (req.Method == "GET" && path == "/api/mental/state")
         {
+            if (req.Query.TryGetValue("clientId", out string? clientId) && !string.IsNullOrWhiteSpace(clientId))
+            {
+                _activeClients[clientId.Trim()] = DateTimeOffset.UtcNow.Ticks;
+            }
+
             _tracker.CheckDespairExpired();
-            await WriteJsonAsync(stream, 200, "OK", _tracker.Snapshot, corsHeaders, ct).ConfigureAwait(false);
+            var snapshot = _tracker.Snapshot;
+
+            if (req.Query.TryGetValue("sinceVersion", out string? sinceStr)
+                && long.TryParse(sinceStr, out long sinceVersion)
+                && snapshot.Version == sinceVersion)
+            {
+                await WriteResponseAsync(stream, 204, "No Content", "text/plain", [], corsHeaders, "no-store", isGzip: false, ct).ConfigureAwait(false);
+                return;
+            }
+
+            await WriteJsonAsync(stream, 200, "OK", ToStateDto(snapshot), corsHeaders, ct).ConfigureAwait(false);
             return;
         }
 
@@ -409,15 +479,20 @@ public sealed class MentalBridgeServer : IDisposable
             return;
         }
 
+        using var doc = ParseJson(req.Body);
+        var root = doc?.RootElement ?? default;
+
         if (path == "/api/mental/bye")
         {
+            string? byeClientId = GetString(root, "clientId");
+            if (!string.IsNullOrWhiteSpace(byeClientId))
+            {
+                _activeClients.TryRemove(byeClientId.Trim(), out _);
+            }
             ScheduleByeShutdown();
             await WriteJsonAsync(stream, 200, "OK", new { ok = true }, corsHeaders, ct).ConfigureAwait(false);
             return;
         }
-
-        using var doc = ParseJson(req.Body);
-        var root = doc?.RootElement ?? default;
 
         switch (path)
         {
@@ -425,10 +500,11 @@ public sealed class MentalBridgeServer : IDisposable
             {
                 string choice = GetString(root, "choice") ?? string.Empty;
                 string? note = GetString(root, "note");
+                string? clientRequestId = GetString(root, "clientRequestId");
                 try
                 {
-                    var snapshot = _tracker.RecordDecision(choice, note);
-                    await WriteJsonAsync(stream, 200, "OK", snapshot, corsHeaders, ct).ConfigureAwait(false);
+                    var snapshot = _tracker.RecordDecision(choice, note, clientRequestId: clientRequestId);
+                    await WriteJsonAsync(stream, 200, "OK", ToStateDto(snapshot), corsHeaders, ct).ConfigureAwait(false);
                 }
                 catch (ArgumentException ex)
                 {
@@ -437,39 +513,101 @@ public sealed class MentalBridgeServer : IDisposable
                 return;
             }
 
+            case "/api/mental/session/start":
+            {
+                bool openBrowser = GetNullableBool(root, "openBrowser") ?? true;
+                string? clientRequestId = GetString(root, "clientRequestId");
+                string? previousSessionId = _tracker.CurrentSessionId;
+                var (started, error, snapshot) = _tracker.StartTwitterSession(clientRequestId: clientRequestId);
+                if (!started)
+                {
+                    await WriteJsonAsync(stream, 409, "Conflict", new { error = error ?? "cannot_start", state = ToStateDto(snapshot) }, corsHeaders, ct).ConfigureAwait(false);
+                    return;
+                }
+
+                bool isNewSession = !string.Equals(previousSessionId, snapshot.TwitterSession?.SessionId, StringComparison.Ordinal);
+                if (openBrowser && isNewSession && _openTwitterUrl is not null)
+                {
+                    try { _openTwitterUrl(); }
+                    catch (Exception ex) { _log?.LogWarning(ex, "Could not open Twitter/X URL."); }
+                }
+
+                await WriteJsonAsync(stream, 200, "OK", ToStateDto(snapshot), corsHeaders, ct).ConfigureAwait(false);
+                return;
+            }
+
+            case "/api/mental/session/pause":
+            {
+                string reason = GetString(root, "reason") ?? "manual";
+                string? sessionId = GetString(root, "sessionId");
+                var snapshot = _tracker.PauseTwitterSession(reason, expectedSessionId: sessionId);
+                await WriteJsonAsync(stream, 200, "OK", ToStateDto(snapshot), corsHeaders, ct).ConfigureAwait(false);
+                return;
+            }
+
+            case "/api/mental/session/seen":
+            {
+                string? sessionId = GetString(root, "sessionId");
+                var snapshot = _tracker.MarkTwitterSeen(sessionId: sessionId);
+                await WriteJsonAsync(stream, 200, "OK", ToStateDto(snapshot), corsHeaders, ct).ConfigureAwait(false);
+                return;
+            }
+
             case "/api/mental/wallet":
             {
                 string action = (GetString(root, "action") ?? string.Empty).ToLowerInvariant();
                 string? source = GetString(root, "source");
+                string? sessionId = GetString(root, "sessionId");
                 MentalStateSnapshot snapshot = action switch
                 {
-                    "consume" => _tracker.ConsumeTwitterSeconds(GetInt(root, "seconds"), source),
+                    "consume" => _tracker.ConsumeTwitterSeconds(GetInt(root, "seconds"), source, sessionId),
                     "deduct" => _tracker.DeductTwitterMinutes(GetInt(root, "minutes")),
                     "zero" => _tracker.ZeroWallet(),
                     "window" => _tracker.UpdateWindow(GetString(root, "windowStart") ?? string.Empty, GetString(root, "windowEnd") ?? string.Empty),
                     "seed" => _tracker.SeedIfEmpty(GetInt(root, "seconds"), GetString(root, "windowStart"), GetString(root, "windowEnd")),
                     _ => _tracker.Snapshot,
                 };
-                await WriteJsonAsync(stream, 200, "OK", snapshot, corsHeaders, ct).ConfigureAwait(false);
+                await WriteJsonAsync(stream, 200, "OK", ToStateDto(snapshot), corsHeaders, ct).ConfigureAwait(false);
                 return;
             }
 
             case "/api/mental/despair/start":
-                await WriteJsonAsync(stream, 200, "OK", _tracker.StartDespair(), corsHeaders, ct).ConfigureAwait(false);
+                await WriteJsonAsync(stream, 200, "OK", ToStateDto(_tracker.StartDespair()), corsHeaders, ct).ConfigureAwait(false);
                 return;
 
             case "/api/mental/despair/complete":
-                await WriteJsonAsync(stream, 200, "OK", _tracker.CompleteDespair(), corsHeaders, ct).ConfigureAwait(false);
+                await WriteJsonAsync(stream, 200, "OK", ToStateDto(_tracker.CompleteDespair()), corsHeaders, ct).ConfigureAwait(false);
                 return;
 
             case "/api/mental/debt/pay":
-                await WriteJsonAsync(stream, 200, "OK", _tracker.MarkDebtPaid(GetString(root, "id") ?? string.Empty), corsHeaders, ct).ConfigureAwait(false);
+                await WriteJsonAsync(stream, 200, "OK", ToStateDto(_tracker.MarkDebtPaid(GetString(root, "id") ?? string.Empty)), corsHeaders, ct).ConfigureAwait(false);
                 return;
 
             default:
                 await WriteJsonAsync(stream, 404, "Not Found", new { error = "not_found" }, corsHeaders, ct).ConfigureAwait(false);
                 return;
         }
+    }
+
+    private object ToStateDto(MentalStateSnapshot s)
+    {
+        bool banned = _tracker.IsTwitterBanned(DateTimeOffset.UtcNow);
+        return new
+        {
+            version = s.Version,
+            secondsRemaining = s.SecondsRemaining,
+            availableMinutes = s.AvailableMinutes,
+            windowStart = s.WindowStart,
+            windowEnd = s.WindowEnd,
+            brainHistory = s.BrainHistory,
+            debts = s.Debts,
+            despair = s.Despair,
+            lastExtensionReportUtc = s.LastExtensionReportUtc,
+            updatedAtUtc = s.UpdatedAtUtc,
+            twitterBannedUntilUtc = s.TwitterBannedUntilUtc,
+            isTwitterBanned = banned,
+            twitterSession = s.TwitterSession ?? TwitterSessionState.Inactive,
+        };
     }
 
     private async Task ServeStaticAsync(Stream stream, string requestPath, bool headOnly, bool acceptsGzip, CancellationToken ct)
@@ -627,6 +765,18 @@ public sealed class MentalBridgeServer : IDisposable
         root.ValueKind == JsonValueKind.Object && root.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.Number && prop.TryGetInt32(out int value)
             ? value
             : 0;
+
+    private static bool? GetNullableBool(JsonElement root, string name)
+    {
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty(name, out var prop))
+            return null;
+        return prop.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => null,
+        };
+    }
 
     public void Dispose()
     {

@@ -245,6 +245,8 @@ public partial class App : System.Windows.Application
         var updates = sp.GetRequiredService<IUpdateService>();
         var angryResume = sp.GetRequiredService<JsonAngryResumeStore>();
         _window = new IslandWindow(vm, monitors, sp.GetRequiredService<Func<IslandSettings>>(), applier.Apply, () => updates.Available);
+        if (sp.GetRequiredService<IDisplayService>() is Island.Windows.Display.FullscreenDetector detector)
+            _window.SourceInitialized += (_, _) => detector.OverlayWindow = new System.Windows.Interop.WindowInteropHelper(_window).Handle;
         applier.Applied = () => Dispatcher.BeginInvoke(() =>
         {
             _window?.ApplySettings();
@@ -386,14 +388,18 @@ public partial class App : System.Windows.Application
             mentalEnforcer.WindowClosed += label => coordinator.Post(new IslandEvent.NoticeRaised(
                 new Notice(
                     $"{label} fechado",
-                    label == "Twitter/X" ? "Sem saldo disponível no Rotina Blindada" : "Conteúdo bloqueado pelo Dynamic Island",
+                    label.StartsWith("Twitter/X", StringComparison.OrdinalIgnoreCase)
+                        ? label
+                        : "Conteúdo bloqueado pelo Dynamic Island",
                     NoticeGlyphs.Timer)));
 
             mentalEnforcer.Start();
-            // Let Twitter/X stay open during Angry Pomodoro while the Mental wallet still has seconds remaining.
+            // Let Twitter/X stay open during Angry Pomodoro only when not banned, balance > 0, and session active.
             siteGuard.SetAllowSitePredicate(siteName =>
                 string.Equals(siteName, "Twitter/X", StringComparison.OrdinalIgnoreCase)
-                && mentalTracker.SecondsRemaining > 0);
+                && !mentalTracker.IsTwitterBanned(DateTimeOffset.UtcNow)
+                && mentalTracker.SecondsRemaining > 0
+                && mentalTracker.IsTwitterSessionActive);
         }
 
         // The blocking extension must be enabled in every Edge/Chrome profile: otherwise sound off + inverted colors.

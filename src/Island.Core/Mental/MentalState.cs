@@ -14,15 +14,12 @@ public static class MentalRules
     public const string ChoiceNaoOuvi = "nao_ouvi";
     public const string ChoiceOuvi = "ouvi";
     public const string ChoiceOuviSupremo = "ouvi_supremo";
+    public const string ChoiceMentir = "mentir";
 
     public const string ReasonOuviSupremo = "ouvi_supremo";
     public const string ReasonDespairTimeout = "despair_timeout";
 
-    public static int AvailableMinutes(int secondsRemaining)
-    {
-        int safe = Math.Max(0, secondsRemaining);
-        return safe == 0 ? 0 : (int)Math.Ceiling(safe / 60.0);
-    }
+    public static int AvailableMinutes(int secondsRemaining) => Math.Max(0, secondsRemaining) / 60;
 }
 
 public sealed record BrainLogEntry(
@@ -52,6 +49,17 @@ public sealed record DespairState(
     public static DespairState Inactive { get; } = new(false, null, null, MentalRules.DespairDurationSeconds, false);
 }
 
+public sealed record TwitterSessionState(
+    [property: JsonPropertyName("active")] bool Active,
+    [property: JsonPropertyName("sessionId")] string? SessionId,
+    [property: JsonPropertyName("startedAtUtc")] string? StartedAtUtc,
+    [property: JsonPropertyName("graceEndsAtUtc")] string? GraceEndsAtUtc,
+    [property: JsonPropertyName("twitterSeen")] bool TwitterSeen,
+    [property: JsonPropertyName("pauseReason")] string? PauseReason)
+{
+    public static TwitterSessionState Inactive { get; } = new(false, null, null, null, false, null);
+}
+
 public sealed record MentalStateSnapshot(
     [property: JsonPropertyName("version")] long Version,
     [property: JsonPropertyName("secondsRemaining")] int SecondsRemaining,
@@ -62,7 +70,9 @@ public sealed record MentalStateSnapshot(
     [property: JsonPropertyName("debts")] IReadOnlyList<DebtEntry> Debts,
     [property: JsonPropertyName("despair")] DespairState Despair,
     [property: JsonPropertyName("lastExtensionReportUtc")] string? LastExtensionReportUtc,
-    [property: JsonPropertyName("updatedAtUtc")] string UpdatedAtUtc)
+    [property: JsonPropertyName("updatedAtUtc")] string UpdatedAtUtc,
+    [property: JsonPropertyName("twitterBannedUntilUtc")] string? TwitterBannedUntilUtc = null,
+    [property: JsonPropertyName("twitterSession")] TwitterSessionState? TwitterSession = null)
 {
     public static MentalStateSnapshot Empty(DateTimeOffset now) => new(
         Version: 0,
@@ -74,7 +84,9 @@ public sealed record MentalStateSnapshot(
         Debts: [],
         Despair: DespairState.Inactive,
         LastExtensionReportUtc: null,
-        UpdatedAtUtc: now.ToUniversalTime().ToString("O"));
+        UpdatedAtUtc: now.ToUniversalTime().ToString("O"),
+        TwitterBannedUntilUtc: null,
+        TwitterSession: TwitterSessionState.Inactive);
 }
 
 /// <summary>
@@ -83,8 +95,12 @@ public sealed record MentalStateSnapshot(
 /// </summary>
 public sealed class MentalTracker
 {
+    private const int MaxRecentRequestIds = 64;
+
     private readonly object _gate = new();
     private readonly Func<DateTimeOffset> _clock;
+    private readonly Queue<string> _recentRequestOrder = new();
+    private readonly HashSet<string> _recentRequestIds = new(StringComparer.Ordinal);
     private MentalStateSnapshot _state;
     private DateTimeOffset? _lastExtensionReport;
 
@@ -110,6 +126,21 @@ public sealed class MentalTracker
         get { lock (_gate) return _state.SecondsRemaining; }
     }
 
+    public bool IsTwitterSessionActive
+    {
+        get { lock (_gate) return _state.TwitterSession?.Active ?? false; }
+    }
+
+    public string? CurrentSessionId
+    {
+        get { lock (_gate) return _state.TwitterSession?.SessionId; }
+    }
+
+    public bool IsTwitterBanned(DateTimeOffset now)
+    {
+        lock (_gate) return IsTwitterBannedLocked(now.ToUniversalTime());
+    }
+
     public bool ExtensionReportedRecently(DateTimeOffset now, TimeSpan maxAge)
     {
         lock (_gate)
@@ -118,10 +149,10 @@ public sealed class MentalTracker
         }
     }
 
-    public MentalStateSnapshot RecordDecision(string choice, string? note = null, DateTimeOffset? now = null)
+    public MentalStateSnapshot RecordDecision(string choice, string? note = null, DateTimeOffset? now = null, string? clientRequestId = null)
     {
         string normalized = (choice ?? string.Empty).Trim().ToLowerInvariant();
-        if (normalized is not (MentalRules.ChoiceNaoOuvi or MentalRules.ChoiceOuvi or MentalRules.ChoiceOuviSupremo))
+        if (normalized is not (MentalRules.ChoiceNaoOuvi or MentalRules.ChoiceOuvi or MentalRules.ChoiceOuviSupremo or MentalRules.ChoiceMentir))
             throw new ArgumentException($"Unknown brain decision '{choice}'.", nameof(choice));
 
         DateTimeOffset ts = (now ?? _clock()).ToUniversalTime();
@@ -136,12 +167,17 @@ public sealed class MentalTracker
 
         lock (_gate)
         {
+            if (!TryRegisterRequestIdLocked(clientRequestId))
+                return _state;
+
             entry = new BrainLogEntry($"brain-{ts.ToUnixTimeMilliseconds()}-{_state.BrainHistory.Count}", normalized, cleanNote, iso, dateKey);
             var history = new List<BrainLogEntry>(_state.BrainHistory.Count + 1) { entry };
             history.AddRange(_state.BrainHistory);
 
             int seconds = _state.SecondsRemaining;
             var debts = _state.Debts;
+            string? bannedUntil = _state.TwitterBannedUntilUtc;
+            TwitterSessionState session = _state.TwitterSession ?? TwitterSessionState.Inactive;
 
             if (normalized == MentalRules.ChoiceNaoOuvi)
             {
@@ -149,7 +185,9 @@ public sealed class MentalTracker
             }
             else if (normalized == MentalRules.ChoiceOuvi)
             {
-                seconds = Math.Max(0, seconds - MentalRules.BrainDeltaSeconds);
+                seconds -= MentalRules.BrainDeltaSeconds;
+                if (seconds <= 0 && session.Active)
+                    session = PauseSessionLocked(session, "no_balance");
             }
             else if (normalized == MentalRules.ChoiceOuviSupremo)
             {
@@ -157,6 +195,15 @@ public sealed class MentalTracker
                 var nextDebts = new List<DebtEntry>(_state.Debts.Count + 1) { createdDebt };
                 nextDebts.AddRange(_state.Debts);
                 debts = nextDebts;
+            }
+            else if (normalized == MentalRules.ChoiceMentir)
+            {
+                DateTimeOffset baseTime = ts;
+                if (DateTimeOffset.TryParse(bannedUntil, out var currentBan) && currentBan.ToUniversalTime() > ts)
+                    baseTime = currentBan.ToUniversalTime();
+                bannedUntil = baseTime.AddDays(1).ToString("O");
+                if (session.Active)
+                    session = PauseSessionLocked(session, "banned");
             }
 
             next = _state with
@@ -166,6 +213,8 @@ public sealed class MentalTracker
                 AvailableMinutes = MentalRules.AvailableMinutes(seconds),
                 BrainHistory = history,
                 Debts = debts,
+                TwitterBannedUntilUtc = bannedUntil,
+                TwitterSession = session,
                 UpdatedAtUtc = iso,
             };
             _state = next;
@@ -177,7 +226,107 @@ public sealed class MentalTracker
         return next;
     }
 
-    public MentalStateSnapshot ConsumeTwitterSeconds(int seconds, string? source = null, DateTimeOffset? now = null)
+    public (bool Started, string? Error, MentalStateSnapshot Snapshot) StartTwitterSession(DateTimeOffset? now = null, string? clientRequestId = null)
+    {
+        DateTimeOffset ts = (now ?? _clock()).ToUniversalTime();
+        string iso = ts.ToString("O");
+        MentalStateSnapshot next;
+
+        lock (_gate)
+        {
+            if (IsTwitterBannedLocked(ts))
+                return (false, "banned", _state);
+
+            if (_state.SecondsRemaining <= 0)
+                return (false, "no_balance", _state);
+
+            var currentSession = _state.TwitterSession ?? TwitterSessionState.Inactive;
+            if (currentSession.Active)
+                return (true, null, _state);
+
+            if (!TryRegisterRequestIdLocked(clientRequestId))
+                return (false, "duplicate", _state);
+
+            var session = new TwitterSessionState(
+                Active: true,
+                SessionId: Guid.NewGuid().ToString("N")[..12],
+                StartedAtUtc: iso,
+                GraceEndsAtUtc: ts.AddSeconds(3).ToString("O"),
+                TwitterSeen: false,
+                PauseReason: null);
+
+            next = _state with
+            {
+                Version = _state.Version + 1,
+                TwitterSession = session,
+                UpdatedAtUtc = iso,
+            };
+            _state = next;
+        }
+
+        Changed?.Invoke(next);
+        return (true, null, next);
+    }
+
+    public MentalStateSnapshot MarkTwitterSeen(DateTimeOffset? now = null, string? sessionId = null)
+    {
+        DateTimeOffset ts = (now ?? _clock()).ToUniversalTime();
+        string iso = ts.ToString("O");
+        MentalStateSnapshot next;
+
+        lock (_gate)
+        {
+            var current = _state.TwitterSession ?? TwitterSessionState.Inactive;
+            if (!current.Active || current.TwitterSeen) return _state;
+            if (sessionId is not null && !string.Equals(current.SessionId, sessionId, StringComparison.Ordinal))
+                return _state;
+
+            var updated = current with
+            {
+                TwitterSeen = true,
+                GraceEndsAtUtc = ts.AddSeconds(3).ToString("O"),
+            };
+
+            next = _state with
+            {
+                Version = _state.Version + 1,
+                TwitterSession = updated,
+                UpdatedAtUtc = iso,
+            };
+            _state = next;
+        }
+
+        Changed?.Invoke(next);
+        return next;
+    }
+
+    public MentalStateSnapshot PauseTwitterSession(string reason, string? expectedSessionId = null, DateTimeOffset? now = null)
+    {
+        DateTimeOffset ts = (now ?? _clock()).ToUniversalTime();
+        string iso = ts.ToString("O");
+        MentalStateSnapshot next;
+
+        lock (_gate)
+        {
+            var current = _state.TwitterSession ?? TwitterSessionState.Inactive;
+            if (!current.Active) return _state;
+            if (expectedSessionId is not null && !string.Equals(current.SessionId, expectedSessionId, StringComparison.Ordinal))
+                return _state;
+
+            next = _state with
+            {
+                Version = _state.Version + 1,
+                TwitterSession = PauseSessionLocked(current, reason),
+                UpdatedAtUtc = iso,
+            };
+            _state = next;
+        }
+
+        Changed?.Invoke(next);
+        return next;
+    }
+
+    public MentalStateSnapshot ConsumeTwitterSeconds(int seconds, string? source = null, string? sessionId = null, DateTimeOffset? now = null)
     {
         DateTimeOffset ts = (now ?? _clock()).ToUniversalTime();
         string iso = ts.ToString("O");
@@ -188,8 +337,20 @@ public sealed class MentalTracker
         lock (_gate)
         {
             if (isExtension) _lastExtensionReport = ts;
+
+            var session = _state.TwitterSession ?? TwitterSessionState.Inactive;
+            if (safe <= 0 || !session.Active || IsTwitterBannedLocked(ts) || _state.SecondsRemaining <= 0)
+                return _state;
+
+            if (sessionId is not null && !string.Equals(session.SessionId, sessionId, StringComparison.Ordinal))
+                return _state;
+
+            if (DateTimeOffset.TryParse(session.GraceEndsAtUtc, out var graceEndsAt) && ts < graceEndsAt.ToUniversalTime())
+                return _state;
+
             int nextSec = Math.Max(0, _state.SecondsRemaining - safe);
-            bool changed = nextSec != _state.SecondsRemaining || isExtension;
+            var nextSession = nextSec == 0 ? PauseSessionLocked(session, "depleted") : session;
+            bool changed = nextSec != _state.SecondsRemaining || nextSession != session;
             if (!changed) return _state;
 
             next = _state with
@@ -197,6 +358,7 @@ public sealed class MentalTracker
                 Version = _state.Version + 1,
                 SecondsRemaining = nextSec,
                 AvailableMinutes = MentalRules.AvailableMinutes(nextSec),
+                TwitterSession = nextSession,
                 LastExtensionReportUtc = isExtension ? iso : _state.LastExtensionReportUtc,
                 UpdatedAtUtc = iso,
             };
@@ -209,8 +371,32 @@ public sealed class MentalTracker
 
     public MentalStateSnapshot DeductTwitterMinutes(int minutes, DateTimeOffset? now = null)
     {
+        DateTimeOffset ts = (now ?? _clock()).ToUniversalTime();
+        string iso = ts.ToString("O");
         int safeSeconds = Math.Max(0, minutes) * 60;
-        return ConsumeTwitterSeconds(safeSeconds, source: "html", now: now);
+
+        MentalStateSnapshot next;
+        lock (_gate)
+        {
+            int nextSec = Math.Max(0, _state.SecondsRemaining - safeSeconds);
+            var session = _state.TwitterSession ?? TwitterSessionState.Inactive;
+            var nextSession = nextSec <= 0 && session.Active ? PauseSessionLocked(session, "no_balance") : session;
+            if (nextSec == _state.SecondsRemaining && nextSession == session)
+                return _state;
+
+            next = _state with
+            {
+                Version = _state.Version + 1,
+                SecondsRemaining = nextSec,
+                AvailableMinutes = MentalRules.AvailableMinutes(nextSec),
+                TwitterSession = nextSession,
+                UpdatedAtUtc = iso,
+            };
+            _state = next;
+        }
+
+        Changed?.Invoke(next);
+        return next;
     }
 
     public MentalStateSnapshot ZeroWallet(DateTimeOffset? now = null)
@@ -220,11 +406,14 @@ public sealed class MentalTracker
         MentalStateSnapshot next;
         lock (_gate)
         {
+            var session = _state.TwitterSession ?? TwitterSessionState.Inactive;
+            var nextSession = session.Active ? PauseSessionLocked(session, "no_balance") : session;
             next = _state with
             {
                 Version = _state.Version + 1,
                 SecondsRemaining = 0,
                 AvailableMinutes = 0,
+                TwitterSession = nextSession,
                 UpdatedAtUtc = iso,
             };
             _state = next;
@@ -418,18 +607,44 @@ public sealed class MentalTracker
             Paid: false);
     }
 
+    private bool IsTwitterBannedLocked(DateTimeOffset nowUtc) =>
+        DateTimeOffset.TryParse(_state.TwitterBannedUntilUtc, out var until) && until.ToUniversalTime() > nowUtc;
+
+    private bool TryRegisterRequestIdLocked(string? clientRequestId)
+    {
+        if (string.IsNullOrWhiteSpace(clientRequestId)) return true;
+        string trimmed = clientRequestId.Trim();
+        if (!_recentRequestIds.Add(trimmed)) return false;
+        _recentRequestOrder.Enqueue(trimmed);
+        while (_recentRequestOrder.Count > MaxRecentRequestIds)
+        {
+            string oldest = _recentRequestOrder.Dequeue();
+            _recentRequestIds.Remove(oldest);
+        }
+        return true;
+    }
+
+    private static TwitterSessionState PauseSessionLocked(TwitterSessionState current, string reason) =>
+        current with
+        {
+            Active = false,
+            GraceEndsAtUtc = null,
+            PauseReason = reason,
+        };
+
     private static MentalStateSnapshot Normalize(MentalStateSnapshot state)
     {
-        int safe = Math.Max(0, state.SecondsRemaining);
+        int signed = state.SecondsRemaining;
         return state with
         {
-            SecondsRemaining = safe,
-            AvailableMinutes = MentalRules.AvailableMinutes(safe),
+            SecondsRemaining = signed,
+            AvailableMinutes = MentalRules.AvailableMinutes(signed),
             WindowStart = string.IsNullOrWhiteSpace(state.WindowStart) ? "19:00" : state.WindowStart,
             WindowEnd = string.IsNullOrWhiteSpace(state.WindowEnd) ? "20:00" : state.WindowEnd,
             BrainHistory = state.BrainHistory ?? [],
             Debts = state.Debts ?? [],
             Despair = state.Despair ?? DespairState.Inactive,
+            TwitterSession = state.TwitterSession ?? TwitterSessionState.Inactive,
         };
     }
 }

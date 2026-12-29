@@ -67,6 +67,12 @@ public sealed class FullscreenDetector : IDisplayService
     /// </summary>
     public bool IsGameFullscreenActive => _isGameFullscreen;
 
+    /// <summary>
+    /// The island's window. A fullscreen app on any other monitor does not cover the island, so it is ignored.
+    /// Zero until the window exists, and then every monitor counts.
+    /// </summary>
+    public IntPtr OverlayWindow { get; set; }
+
     /// <summary>Installs the foreground hook and the per-process location hook. Idempotent.</summary>
     public void Start()
     {
@@ -126,7 +132,13 @@ public sealed class FullscreenDetector : IDisplayService
             _isGameFullscreen = isGame;
         }
 
-        if (changed) RaiseFullscreenChanged(fullscreen);
+        if (changed)
+        {
+            // The only trace of why the island hid itself: without it a "the island vanished" report cannot be diagnosed.
+            _logger?.LogInformation("Fullscreen on the island's monitor: {Fullscreen}, game: {Game}, process: {Process}",
+                fullscreen, isGame, fullscreen ? _cachedName : null);
+            RaiseFullscreenChanged(fullscreen);
+        }
         return fullscreen;
     }
 
@@ -141,6 +153,12 @@ public sealed class FullscreenDetector : IDisplayService
         if (IsShellWindow(hwnd)) return (false, false);
         if (NativeMethods.IsIconic(hwnd)) return (false, false);
 
+        IntPtr overlay = OverlayWindow;
+        if (overlay != IntPtr.Zero && !CoversOverlayMonitor(
+                NativeMethods.MonitorFromWindow(hwnd, NativeMethods.MONITOR_DEFAULTTONEAREST),
+                NativeMethods.MonitorFromWindow(overlay, NativeMethods.MONITOR_DEFAULTTONEAREST)))
+            return (false, false);
+
         bool fullscreen;
         // Listed games count even in windowed mode, so this runs before the geometry test.
         if (IsListedGameForeground(pid)) fullscreen = true;
@@ -154,6 +172,10 @@ public sealed class FullscreenDetector : IDisplayService
 
         return (fullscreen, fullscreen && IsGameProcess(GetProcessName(pid)));
     }
+
+    /// <summary>Whether a window on <paramref name="foregroundMonitor"/> can cover the island; unknown monitors count.</summary>
+    internal static bool CoversOverlayMonitor(IntPtr foregroundMonitor, IntPtr overlayMonitor) =>
+        foregroundMonitor == IntPtr.Zero || overlayMonitor == IntPtr.Zero || foregroundMonitor == overlayMonitor;
 
     /// <summary>
     /// A fullscreen window is a game unless its process is a known everyday app (browser, editor, player, shell).

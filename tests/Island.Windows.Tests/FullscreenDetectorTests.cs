@@ -108,6 +108,13 @@ public sealed class FullscreenDetectorTests
         Assert.Equal(expected, FullscreenDetector.IsGameProcess(processName));
 
     [Theory]
+    [InlineData(1, 1, true)]
+    [InlineData(2, 1, false)]   // fullscreen on the other monitor used to hide the island
+    [InlineData(2, 0, true)]    // no island window yet
+    public void CoversOverlayMonitor_OnlyTheIslandsMonitorCounts(int foreground, int overlay, bool expected) =>
+        Assert.Equal(expected, FullscreenDetector.CoversOverlayMonitor(foreground, overlay));
+
+    [Theory]
     // Borderless game or browser fullscreen video still flagged as maximized: fullscreen (this used to be missed).
     [InlineData(Popup | Maximize, true, true)]
     // Borderless window that is not maximized: fullscreen.

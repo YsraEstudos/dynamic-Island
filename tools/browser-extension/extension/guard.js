@@ -184,6 +184,14 @@
         return extractLoggedHandle(doc) === normalizeHandle(BLOCKED_HANDLE);
     }
 
+    function blockedMessage(reason) {
+        if (reason === 'account') return 'Esta conta está bloqueada no X.';
+        if (reason === 'banned') return 'Twitter/X bloqueado por 24h (mentir registrado no Rotina Blindada).';
+        if (reason === 'session-inactive') return 'Clique em Usar na Rotina Blindada para abrir o Twitter.';
+        if (reason === 'no-balance') return 'Sem saldo de Twitter disponível no Rotina Blindada.';
+        return 'Conteúdo adulto bloqueado.';
+    }
+
     // Exporta as funções puras para os testes (guard.test.cjs) e para build-rules.cjs; no navegador, module não existe.
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = {
@@ -202,6 +210,7 @@
             handleOfAccountCandidate: handleOfAccountCandidate,
             findSwitchTarget: findSwitchTarget,
             isBlockedAccount: isBlockedAccount,
+            blockedMessage: blockedMessage,
             BLOCKED_HANDLE: BLOCKED_HANDLE,
             ADULT_HOSTS: ADULT_HOSTS
         };
@@ -219,11 +228,7 @@
     var SWITCH_STORAGE_KEY = 'di-guard-switch-attempt';
 
     function blockedScreen(reason) {
-        var msg = reason === 'account'
-            ? 'Esta conta está bloqueada no X.'
-            : reason === 'no-balance'
-                ? 'Sem saldo de Twitter disponível no Rotina Blindada.'
-                : 'Conteúdo adulto bloqueado.';
+        var msg = blockedMessage(reason);
         return '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Bloqueado</title></head>' +
             '<body style="margin:0;background:#000;color:#fff;font-family:system-ui,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;text-align:center">' +
             '<div><h1 style="font-size:28px;margin:0 0 8px">Bloqueado</h1><p style="opacity:.75;margin:0">' + msg + '</p></div></body></html>';
@@ -371,7 +376,7 @@
         try {
             chrome.runtime.sendMessage({ type: 'check-x-access' }, function (res) {
                 if (chrome.runtime.lastError || !res) return;
-                if (res.allowed === false) closeNow('no-balance', false);
+                if (res.allowed === false) closeNow(res.reason || 'no-balance', false);
             });
         } catch (e) { }
     }

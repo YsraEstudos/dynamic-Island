@@ -26,7 +26,13 @@ public sealed class MentalWindowEnforcer : IDisposable
 {
     private static readonly TimeSpan TwitterTickInterval = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan ExtensionFreshness = TimeSpan.FromMilliseconds(2500);
+    private static readonly TimeSpan ExtensionPauseFreshness = TimeSpan.FromMilliseconds(4000);
+    private static readonly TimeSpan PauseDebounce = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan CloseCooldown = TimeSpan.FromSeconds(2);
+
+    private const string LabelBanned = "Twitter/X (proibido por 24h)";
+    private const string LabelNoBalance = "Twitter/X (sem tempo)";
+    private const string LabelSessionInactive = "Twitter/X (clique em Usar na Rotina Blindada)";
 
     private readonly MentalTracker _tracker;
     private readonly IIslandScheduler _scheduler;
@@ -39,6 +45,7 @@ public sealed class MentalWindowEnforcer : IDisposable
     private IntPtr _nameChangeHook;
     private IntPtr _activeTwitterHwnd;
     private IDisposable? _twitterTimer;
+    private IDisposable? _pauseDebounceTimer;
     private IDisposable? _despairTimer;
     private IntPtr _lastClosedHwnd;
     private DateTimeOffset _lastClosedAt;
@@ -89,15 +96,20 @@ public sealed class MentalWindowEnforcer : IDisposable
             ScheduleDespairOneShotLocked(snapshot);
         }
 
-        // If balance just hit 0 while Twitter/X is active in foreground, close it immediately.
-        if (snapshot.SecondsRemaining <= 0)
+        var now = DateTimeOffset.UtcNow;
+        bool banned = _tracker.IsTwitterBanned(now);
+        bool sessionActive = snapshot.TwitterSession?.Active ?? false;
+
+        if (banned || snapshot.SecondsRemaining <= 0 || !sessionActive)
         {
+            CancelPauseDebounce();
             IntPtr twitterHwnd;
             lock (_gate) twitterHwnd = _activeTwitterHwnd;
             if (twitterHwnd != IntPtr.Zero && twitterHwnd == NativeMethods.GetForegroundWindow())
             {
                 StopTwitterTimer();
-                CloseBrowserWindow(twitterHwnd, "Twitter/X", DateTimeOffset.UtcNow);
+                string label = banned ? LabelBanned : snapshot.SecondsRemaining <= 0 ? LabelNoBalance : LabelSessionInactive;
+                CloseBrowserWindow(twitterHwnd, label, now);
             }
         }
     }
@@ -146,6 +158,7 @@ public sealed class MentalWindowEnforcer : IDisposable
         if (hwnd == IntPtr.Zero)
         {
             StopTwitterTimer();
+            SchedulePauseIfClosed();
             return;
         }
 
@@ -153,6 +166,7 @@ public sealed class MentalWindowEnforcer : IDisposable
         if (!BlockedSites.IsBrowserWindow(identity))
         {
             StopTwitterTimer();
+            SchedulePauseIfClosed();
             return;
         }
 
@@ -175,6 +189,7 @@ public sealed class MentalWindowEnforcer : IDisposable
         if (site is null)
         {
             StopTwitterTimer();
+            SchedulePauseIfClosed();
             return;
         }
 
@@ -193,17 +208,94 @@ public sealed class MentalWindowEnforcer : IDisposable
         if (!string.Equals(site.Name, "Twitter/X", StringComparison.OrdinalIgnoreCase))
         {
             StopTwitterTimer();
+            SchedulePauseIfClosed();
+            return;
+        }
+
+        CancelPauseDebounce();
+
+        if (_tracker.IsTwitterBanned(now))
+        {
+            StopTwitterTimer();
+            CloseBrowserWindow(hwnd, LabelBanned, now);
             return;
         }
 
         if (_tracker.SecondsRemaining <= 0)
         {
             StopTwitterTimer();
-            CloseBrowserWindow(hwnd, "Twitter/X", now);
+            CloseBrowserWindow(hwnd, LabelNoBalance, now);
             return;
         }
 
+        if (!_tracker.IsTwitterSessionActive)
+        {
+            StopTwitterTimer();
+            CloseBrowserWindow(hwnd, LabelSessionInactive, now);
+            return;
+        }
+
+        _tracker.MarkTwitterSeen(now);
         StartTwitterTimer(hwnd);
+    }
+
+    private void SchedulePauseIfClosed()
+    {
+        var session = _tracker.Snapshot.TwitterSession;
+        if (session is not { Active: true, TwitterSeen: true }) return;
+
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _pauseDebounceTimer?.Dispose();
+            _pauseDebounceTimer = _scheduler.Schedule(PauseDebounce, OnPauseDebounceElapsed);
+        }
+    }
+
+    private void CancelPauseDebounce()
+    {
+        lock (_gate)
+        {
+            _pauseDebounceTimer?.Dispose();
+            _pauseDebounceTimer = null;
+        }
+    }
+
+    private void OnPauseDebounceElapsed()
+    {
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _pauseDebounceTimer = null;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var session = _tracker.Snapshot.TwitterSession;
+        if (session is not { Active: true, TwitterSeen: true }) return;
+        if (_tracker.ExtensionReportedRecently(now, ExtensionPauseFreshness)) return;
+        if (IsAnyTwitterWindowOpen()) return;
+
+        _tracker.PauseTwitterSession("window_closed", expectedSessionId: session.SessionId, now: now);
+    }
+
+    private static bool IsAnyTwitterWindowOpen()
+    {
+        bool found = false;
+        NativeMethods.EnumWindows((hwnd, _) =>
+        {
+            if (!NativeMethods.IsWindowVisible(hwnd)) return true;
+            var identity = ForegroundSiteGuard.IdentifyWindow(hwnd);
+            if (!BlockedSites.IsBrowserWindow(identity)) return true;
+            string title = NativeMethods.GetWindowTitle(hwnd);
+            var site = BlockedSites.Find(title);
+            if (site is not null && string.Equals(site.Name, "Twitter/X", StringComparison.OrdinalIgnoreCase))
+            {
+                found = true;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
     }
 
     private void StartTwitterTimer(IntPtr hwnd)
@@ -242,24 +334,39 @@ public sealed class MentalWindowEnforcer : IDisposable
             if (hwnd == IntPtr.Zero || hwnd != NativeMethods.GetForegroundWindow())
             {
                 StopTwitterTimer();
+                SchedulePauseIfClosed();
                 return;
             }
 
             var now = DateTimeOffset.UtcNow;
+            if (_tracker.IsTwitterBanned(now))
+            {
+                StopTwitterTimer();
+                CloseBrowserWindow(hwnd, LabelBanned, now);
+                return;
+            }
+
             if (_tracker.SecondsRemaining <= 0)
             {
                 StopTwitterTimer();
-                CloseBrowserWindow(hwnd, "Twitter/X", now);
+                CloseBrowserWindow(hwnd, LabelNoBalance, now);
+                return;
+            }
+
+            if (!_tracker.IsTwitterSessionActive)
+            {
+                StopTwitterTimer();
+                CloseBrowserWindow(hwnd, LabelSessionInactive, now);
                 return;
             }
 
             if (!_tracker.ExtensionReportedRecently(now, ExtensionFreshness))
             {
-                var next = _tracker.ConsumeTwitterSeconds(1, source: "island-watchdog", now: now);
+                var next = _tracker.ConsumeTwitterSeconds(1, source: "island-watchdog", sessionId: _tracker.CurrentSessionId, now: now);
                 if (next.SecondsRemaining <= 0)
                 {
                     StopTwitterTimer();
-                    CloseBrowserWindow(hwnd, "Twitter/X", now);
+                    CloseBrowserWindow(hwnd, LabelNoBalance, now);
                     return;
                 }
             }
@@ -303,6 +410,8 @@ public sealed class MentalWindowEnforcer : IDisposable
             _browserTitles.Cancel();
             _twitterTimer?.Dispose();
             _twitterTimer = null;
+            _pauseDebounceTimer?.Dispose();
+            _pauseDebounceTimer = null;
             _despairTimer?.Dispose();
             _despairTimer = null;
             _activeTwitterHwnd = IntPtr.Zero;

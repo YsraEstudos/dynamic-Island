@@ -10,6 +10,7 @@ using Island.App.Widgets;
 using Island.Core.Abstractions;
 using Island.Core.Application;
 using Island.Core.Configuration;
+using Island.Core.Mental;
 using Island.Core.Models;
 using Island.Core.Pomodoro;
 
@@ -24,14 +25,18 @@ namespace Island.App.ViewModels;
 public sealed partial class IslandViewModel : ObservableObject, IDisposable
 {
     private static readonly TimeSpan TickInterval = TimeSpan.FromMilliseconds(250);
+    private static readonly TimeSpan MentalTickInterval = TimeSpan.FromSeconds(1);
     private const int ArtworkDecodeWidth = 160;
 
     private readonly IslandCoordinator _coordinator;
     private readonly IMediaService _media;
     private readonly Func<IslandSettings> _settings;
+    private readonly MentalTracker? _mental;
     private readonly System.Windows.Threading.Dispatcher _dispatcher;
     private readonly DispatcherTimer _ticker;
+    private readonly DispatcherTimer _mentalTimer;
     private readonly UiSignal _pomodoroSignal;
+    private readonly UiSignal? _mentalSignal;
 
     private string? _trackKey;
     private byte[]? _lastArtworkBytes;
@@ -65,13 +70,18 @@ public sealed partial class IslandViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _hasPendingTasks;
     /// <summary>A task is bound to the pomodoro (or its review is waiting): the compact capsule shows a small marker.</summary>
     [ObservableProperty] private bool _hasActiveFocusTask;
+    [ObservableProperty] private bool _mentalTwitterRunning;
+    [ObservableProperty] private string _mentalTwitterText = string.Empty;
+    [ObservableProperty] private bool _mentalTwitterInGrace;
 
     public IslandViewModel(IslandCoordinator coordinator, IMediaService media, IVolumeService volume,
-        Func<IslandSettings> settings, ShelfContext shelf, IdlePresenter idle, ProgressPresenter taskProgress)
+        Func<IslandSettings> settings, ShelfContext shelf, IdlePresenter idle, ProgressPresenter taskProgress,
+        MentalTracker? mental = null)
     {
         _coordinator = coordinator;
         _media = media;
         _settings = settings;
+        _mental = mental;
         Shelf = shelf;
         Idle = idle;
         TaskProgress = taskProgress;
@@ -79,7 +89,14 @@ public sealed partial class IslandViewModel : ObservableObject, IDisposable
                       ?? System.Windows.Threading.Dispatcher.CurrentDispatcher;
         _ticker = new DispatcherTimer(DispatcherPriority.Normal, _dispatcher) { Interval = TickInterval };
         _ticker.Tick += (_, _) => Position = ComputePosition();
+        _mentalTimer = new DispatcherTimer(DispatcherPriority.Normal, _dispatcher) { Interval = MentalTickInterval };
+        _mentalTimer.Tick += (_, _) => RefreshMental();
         _pomodoroSignal = new UiSignal(_dispatcher, RefreshPomodoro);
+        if (_mental is not null)
+        {
+            _mentalSignal = new UiSignal(_dispatcher, RefreshMental);
+            _mental.Changed += OnMentalChanged;
+        }
         HasPendingTasks = Shelf.Calendar.HasPendingTasks;
 
         VolumeLevel = volume.Current.Level;
@@ -101,6 +118,7 @@ public sealed partial class IslandViewModel : ObservableObject, IDisposable
         }
         SystemParameters.StaticPropertyChanged += OnSystemParametersChanged;
         RefreshPomodoro();
+        RefreshMental();
         Apply(_coordinator.State, _receivedMediaTimestamp);
     }
 
@@ -232,6 +250,9 @@ public sealed partial class IslandViewModel : ObservableObject, IDisposable
             tasks.ReviewResolved -= _pomodoroSignal.Signal;
         }
         SystemParameters.StaticPropertyChanged -= OnSystemParametersChanged;
+        if (_mental is not null) _mental.Changed -= OnMentalChanged;
+        _mentalSignal?.Dispose();
+        _mentalTimer.Stop();
         _pomodoroSignal.Dispose();
         _ticker.Stop();
     }
@@ -284,6 +305,29 @@ public sealed partial class IslandViewModel : ObservableObject, IDisposable
         HasActiveFocusTask = Shelf.FocusTasks is { } tasks && (tasks.ActiveTask is not null || tasks.PendingReview is not null);
         // A pomodoro starting or stopping also decides whether the idle content shows.
         Idle.Refresh();
+    }
+
+    private void OnMentalChanged(MentalStateSnapshot _) => _mentalSignal?.Signal();
+
+    private void RefreshMental()
+    {
+        if (_disposed || _mental is null) return;
+        var now = DateTimeOffset.UtcNow;
+        var snapshot = _mental.Snapshot;
+        var session = snapshot.TwitterSession ?? TwitterSessionState.Inactive;
+        bool running = session.Active && snapshot.SecondsRemaining > 0 && !_mental.IsTwitterBanned(now);
+        bool inGrace = running
+            && DateTimeOffset.TryParse(session.GraceEndsAtUtc, out var graceEndsAt)
+            && now < graceEndsAt.ToUniversalTime();
+
+        MentalTwitterRunning = running;
+        MentalTwitterInGrace = inGrace;
+        MentalTwitterText = running ? FormatCountdown(TimeSpan.FromSeconds(snapshot.SecondsRemaining)) : string.Empty;
+
+        if (running && !_mentalTimer.IsEnabled)
+            _mentalTimer.Start();
+        else if (!running && _mentalTimer.IsEnabled)
+            _mentalTimer.Stop();
     }
 
     /// <summary>Refreshes compact motion preferences immediately after settings are applied.</summary>

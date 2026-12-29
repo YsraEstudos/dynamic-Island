@@ -260,13 +260,20 @@ public static class ServiceRegistration
         {
             var store = sp.GetRequiredService<MentalStateStore>();
             var tracker = new MentalTracker(demo ? null : store.Load());
-            if (!demo) tracker.Changed += store.Save;
+            if (!demo) tracker.Changed += store.SaveDebounced;
             return tracker;
         });
         s.AddSingleton(sp => new MentalBridgeServer(
             sp.GetRequiredService<MentalTracker>(),
             staticRoot: dataDirectory is null ? null : DataFile("rotina-blindada"),
-            log: sp.GetService<ILogger<MentalBridgeServer>>()));
+            log: sp.GetService<ILogger<MentalBridgeServer>>(),
+            openTwitterUrl: demo ? null : () =>
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://x.com")
+                {
+                    UseShellExecute = true,
+                });
+            }));
         s.AddSingleton(sp => new MentalWindowEnforcer(
             sp.GetRequiredService<MentalTracker>(),
             sp.GetRequiredService<IIslandScheduler>(),

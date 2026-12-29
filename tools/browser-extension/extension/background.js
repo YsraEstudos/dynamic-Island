@@ -12,9 +12,14 @@
     var state = {
         secondsRemaining: 0,
         pendingConsumeSeconds: 0,
+        pendingSessionId: null,
         hasKnownBalance: false,
+        twitterBannedUntilUtc: null,
+        twitterSession: null,
+        seenSentForSessionId: null,
         lastActiveXMs: 0,
         lastBridgeOkMs: 0,
+        lastBridgeAttemptMs: 0,
         timerId: null,
         ticking: false,
         loaded: false
@@ -30,6 +35,31 @@
         }
     }
 
+    function parseTimeMs(iso) {
+        if (!iso) return 0;
+        var t = Date.parse(iso);
+        return isNaN(t) ? 0 : t;
+    }
+
+    function isBannedNow() {
+        var until = parseTimeMs(state.twitterBannedUntilUtc);
+        return until > 0 && Date.now() < until;
+    }
+
+    function isSessionActiveNow() {
+        return Boolean(state.twitterSession && state.twitterSession.active);
+    }
+
+    function inGracePeriodNow() {
+        if (!state.twitterSession || !state.twitterSession.graceEndsAtUtc) return false;
+        var graceEnd = parseTimeMs(state.twitterSession.graceEndsAtUtc);
+        return graceEnd > 0 && Date.now() < graceEnd;
+    }
+
+    function currentSessionId() {
+        return state.twitterSession && state.twitterSession.sessionId ? state.twitterSession.sessionId : null;
+    }
+
     function loadCache() {
         if (state.loaded) return Promise.resolve();
         state.loaded = true;
@@ -37,10 +67,15 @@
         return new Promise(function (resolve) {
             chrome.storage.local.get([STORAGE_KEY], function (items) {
                 var saved = items && items[STORAGE_KEY];
-                if (saved && typeof saved.secondsRemaining === 'number') {
-                    state.secondsRemaining = Math.max(0, Math.floor(saved.secondsRemaining));
+                if (saved) {
+                    if (typeof saved.secondsRemaining === 'number') {
+                        state.secondsRemaining = Math.floor(saved.secondsRemaining);
+                    }
                     state.pendingConsumeSeconds = Math.max(0, Math.floor(saved.pendingConsumeSeconds || 0));
+                    state.pendingSessionId = saved.pendingSessionId || null;
                     state.hasKnownBalance = Boolean(saved.hasKnownBalance);
+                    state.twitterBannedUntilUtc = saved.twitterBannedUntilUtc || null;
+                    state.twitterSession = saved.twitterSession || null;
                 }
                 resolve();
             });
@@ -53,10 +88,36 @@
         payload[STORAGE_KEY] = {
             secondsRemaining: state.secondsRemaining,
             pendingConsumeSeconds: state.pendingConsumeSeconds,
+            pendingSessionId: state.pendingSessionId,
             hasKnownBalance: state.hasKnownBalance,
+            twitterBannedUntilUtc: state.twitterBannedUntilUtc,
+            twitterSession: state.twitterSession,
             updatedAt: Date.now()
         };
         chrome.storage.local.set(payload);
+    }
+
+    function applyBridgeState(data) {
+        if (!data || typeof data.secondsRemaining !== 'number') return false;
+        var nextSession = data.twitterSession || null;
+        var nextSessionId = nextSession && nextSession.sessionId ? nextSession.sessionId : null;
+
+        if (state.pendingSessionId !== nextSessionId) {
+            state.pendingConsumeSeconds = 0;
+            state.pendingSessionId = nextSessionId;
+        }
+
+        state.secondsRemaining = Math.floor(data.secondsRemaining);
+        state.hasKnownBalance = true;
+        if (data.twitterBannedUntilUtc !== undefined) {
+            state.twitterBannedUntilUtc = data.twitterBannedUntilUtc || null;
+        }
+        if (data.twitterSession !== undefined) {
+            state.twitterSession = nextSession;
+        }
+        state.lastBridgeOkMs = Date.now();
+        saveCache();
+        return true;
     }
 
     function fetchBridge(path, options, timeoutMs) {
@@ -73,19 +134,57 @@
 
     function refreshFromBridge() {
         return fetchBridge('/api/mental/state', { method: 'GET' }, 1200).then(function (data) {
-            if (!data || typeof data.secondsRemaining !== 'number') return false;
-            state.secondsRemaining = Math.max(0, Math.floor(data.secondsRemaining));
-            state.hasKnownBalance = true;
-            state.lastBridgeOkMs = Date.now();
-            saveCache();
-            return true;
+            return applyBridgeState(data);
         });
+    }
+
+    function sendSeenIfNeeded() {
+        var sid = currentSessionId();
+        if (!sid || !isSessionActiveNow()) return Promise.resolve();
+        if (state.twitterSession && state.twitterSession.twitterSeen) return Promise.resolve();
+        if (state.seenSentForSessionId === sid) return Promise.resolve();
+        state.seenSentForSessionId = sid;
+
+        return fetchBridge('/api/mental/session/seen', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sessionId: sid })
+        }, 1200).then(function (data) {
+            if (data) applyBridgeState(data);
+            else state.seenSentForSessionId = null;
+        });
+    }
+
+    function pauseSessionOnBridge(reason, sessionId) {
+        if (!sessionId) return Promise.resolve();
+        return fetchBridge('/api/mental/session/pause', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ reason: reason, sessionId: sessionId })
+        }, 1200).then(function (data) {
+            if (data) applyBridgeState(data);
+        });
+    }
+
+    function getLocalBlockReason() {
+        if (isBannedNow()) return 'banned';
+        if (state.hasKnownBalance && state.secondsRemaining <= 0) return 'no-balance';
+        if (!isSessionActiveNow()) return 'session-inactive';
+        return null;
     }
 
     function consumeSeconds(seconds) {
         var safe = Math.max(0, Math.floor(seconds));
         if (safe <= 0) return Promise.resolve();
+        var sid = currentSessionId();
+        if (!isSessionActiveNow() || !sid || isBannedNow() || inGracePeriodNow()) {
+            return Promise.resolve();
+        }
 
+        if (state.pendingSessionId !== sid) {
+            state.pendingConsumeSeconds = 0;
+            state.pendingSessionId = sid;
+        }
         if (state.hasKnownBalance) {
             state.secondsRemaining = Math.max(0, state.secondsRemaining - safe);
         }
@@ -105,14 +204,13 @@
         return fetchBridge('/api/mental/wallet', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action: 'consume', seconds: toSend, source: 'extension' })
+            body: JSON.stringify({ action: 'consume', seconds: toSend, source: 'extension', sessionId: sid })
         }, 1200).then(function (data) {
             if (data && typeof data.secondsRemaining === 'number') {
-                state.secondsRemaining = Math.max(0, Math.floor(data.secondsRemaining));
-                state.pendingConsumeSeconds = Math.max(0, state.pendingConsumeSeconds - toSend);
-                state.hasKnownBalance = true;
-                state.lastBridgeOkMs = Date.now();
-                saveCache();
+                if (state.pendingSessionId === sid) {
+                    state.pendingConsumeSeconds = Math.max(0, state.pendingConsumeSeconds - toSend);
+                }
+                applyBridgeState(data);
             }
         });
     }
@@ -167,12 +265,18 @@
                 stopTracking();
                 return;
             }
-            var bridgeFresh = state.lastBridgeOkMs > 0 && (Date.now() - state.lastBridgeOkMs) <= 5000;
-            if (bridgeFresh && state.hasKnownBalance && state.secondsRemaining <= 0) {
+            if (isBannedNow()) {
                 stopTracking();
                 closeTabSafe(tab.id);
                 return;
             }
+            var bridgeFresh = state.lastBridgeOkMs > 0 && (Date.now() - state.lastBridgeOkMs) <= 5000;
+            if (bridgeFresh && (state.secondsRemaining <= 0 || !isSessionActiveNow())) {
+                stopTracking();
+                closeTabSafe(tab.id);
+                return;
+            }
+            if (isSessionActiveNow()) sendSeenIfNeeded();
             startTracking();
         });
     }
@@ -186,14 +290,23 @@
                 stopTracking();
                 return null;
             }
+            if (isBannedNow()) {
+                stopTracking();
+                closeAllXTabs();
+                return null;
+            }
             var now = Date.now();
             var elapsedSec = Math.floor((now - state.lastActiveXMs) / 1000);
             if (elapsedSec <= 0) return null;
             state.lastActiveXMs += elapsedSec * 1000;
 
+            if (!isSessionActiveNow() || inGracePeriodNow()) {
+                return null;
+            }
+
             return consumeSeconds(elapsedSec).then(function () {
                 var bridgeFresh = state.lastBridgeOkMs > 0 && (Date.now() - state.lastBridgeOkMs) <= 5000;
-                if (bridgeFresh && state.hasKnownBalance && state.secondsRemaining <= 0) {
+                if (isBannedNow() || (bridgeFresh && (state.secondsRemaining <= 0 || !isSessionActiveNow()))) {
                     stopTracking();
                     closeAllXTabs();
                 }
@@ -214,6 +327,21 @@
             }
         });
     }
+    if (chrome.tabs && chrome.tabs.onRemoved) {
+        chrome.tabs.onRemoved.addListener(function () {
+            loadCache().then(function () {
+                if (!state.twitterSession || !state.twitterSession.active || !state.twitterSession.twitterSeen) return;
+                var sid = currentSessionId();
+                chrome.tabs.query({ url: ['*://*.x.com/*', '*://*.twitter.com/*'] }, function (tabs) {
+                    if (chrome.runtime.lastError) return;
+                    if (!tabs || tabs.length === 0) {
+                        pauseSessionOnBridge('tab_closed', sid);
+                        stopTracking();
+                    }
+                });
+            });
+        });
+    }
     if (chrome.windows && chrome.windows.onFocusChanged) {
         chrome.windows.onFocusChanged.addListener(function (windowId) {
             if (windowId === chrome.windows.WINDOW_ID_NONE) stopTracking();
@@ -226,26 +354,57 @@
 
         if (msg.type === 'check-x-access') {
             loadCache().then(function () {
-                var shouldCheckBridge = (Date.now() - state.lastBridgeOkMs) > 3000 &&
+                var localReason = getLocalBlockReason();
+                var cacheStale = (Date.now() - state.lastBridgeOkMs) > 3000 &&
                     (Date.now() - (state.lastBridgeAttemptMs || 0)) > 3000;
-                var p = shouldCheckBridge
-                    ? (state.lastBridgeAttemptMs = Date.now(), refreshFromBridge())
-                    : Promise.resolve(true);
-                return p;
+                // Always refresh from bridge immediately if local cache would deny access
+                // (prevents blocking a user who just clicked "Usar" in Rotina Blindada).
+                var shouldCheckBridge = localReason !== null || cacheStale;
+                if (shouldCheckBridge) {
+                    state.lastBridgeAttemptMs = Date.now();
+                    return refreshFromBridge();
+                }
+                return true;
             }).then(function () {
                 var bridgeFresh = state.lastBridgeOkMs > 0 && (Date.now() - state.lastBridgeOkMs) <= 5000;
+                if (isBannedNow()) {
+                    if (sender && sender.tab && sender.tab.id) closeTabSafe(sender.tab.id);
+                    stopTracking();
+                    sendResponse({
+                        allowed: false,
+                        reason: 'banned',
+                        twitterBannedUntilUtc: state.twitterBannedUntilUtc,
+                        secondsRemaining: state.secondsRemaining
+                    });
+                    return;
+                }
+
                 if (bridgeFresh && state.hasKnownBalance && state.secondsRemaining <= 0) {
                     if (sender && sender.tab && sender.tab.id) closeTabSafe(sender.tab.id);
                     stopTracking();
-                    sendResponse({ allowed: false, secondsRemaining: 0 });
-                } else {
-                    startTracking();
-                    sendResponse({
-                        allowed: true,
-                        secondsRemaining: state.secondsRemaining,
-                        hasKnownBalance: state.hasKnownBalance
-                    });
+                    sendResponse({ allowed: false, reason: 'no-balance', secondsRemaining: 0 });
+                    return;
                 }
+
+                if (bridgeFresh && !isSessionActiveNow()) {
+                    if (sender && sender.tab && sender.tab.id) closeTabSafe(sender.tab.id);
+                    stopTracking();
+                    sendResponse({
+                        allowed: false,
+                        reason: 'session-inactive',
+                        secondsRemaining: state.secondsRemaining
+                    });
+                    return;
+                }
+
+                if (isSessionActiveNow()) sendSeenIfNeeded();
+                startTracking();
+                sendResponse({
+                    allowed: true,
+                    secondsRemaining: state.secondsRemaining,
+                    hasKnownBalance: state.hasKnownBalance,
+                    twitterSession: state.twitterSession
+                });
             });
             return true;
         }

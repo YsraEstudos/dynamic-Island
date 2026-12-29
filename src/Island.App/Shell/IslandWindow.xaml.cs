@@ -363,7 +363,8 @@ public partial class IslandWindow : System.Windows.Window
                 ApplySuspended(_vm.Suspended);
                 break;
             case nameof(IslandViewModel.PomodoroRunning):
-                // The compact capsule widens while a pomodoro runs.
+            case nameof(IslandViewModel.MentalTwitterRunning):
+                // The compact capsule widens while a pomodoro or Twitter timer runs.
                 if (_vm.Mode == IslandMode.Compact) ApplyShape(IslandMode.Compact, _settings(), instant: false);
                 break;
             case nameof(IslandViewModel.HasPendingTasks):
@@ -444,7 +445,8 @@ public partial class IslandWindow : System.Windows.Window
     {
         IEnumerable<string> shelfIds = ShelfLayer.PageIds(editing: mode == IslandMode.Customize);
         ShapeSize shape = IslandShapeTable.For(mode, settings, _vm.PomodoroRunning, _vm.HasPendingTasks,
-            shelfIds, vertical: _dock != DockEdge.None, idleShown: _vm.Idle.HasContent);
+            shelfIds, vertical: _dock != DockEdge.None, idleShown: _vm.Idle.HasContent,
+            mentalRunning: _vm.MentalTwitterRunning);
         _transitions.SetShape(shape.Width, shape.Height, shape.Radius, instant);
     }
 
@@ -717,7 +719,7 @@ public partial class IslandWindow : System.Windows.Window
             // Docking or undocking moves the island's centre to the pointer, so it does not jump away from it.
             _grabX = 0.0;
             _grabY = IslandShapeTable.For(_vm.Mode, _settings(), _vm.PomodoroRunning, _vm.HasPendingTasks, Array.Empty<string>(),
-                vertical: dock != DockEdge.None).Height / 2.0 * scale;
+                vertical: dock != DockEdge.None, mentalRunning: _vm.MentalTwitterRunning).Height / 2.0 * scale;
             SetDock(dock, instant: false);
         }
 

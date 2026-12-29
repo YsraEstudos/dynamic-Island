@@ -435,6 +435,8 @@ public static class IslandShapeTable
     public const double CustomizeMinWidth = 640.0;
     public const double ShelfRadius = 38.0;
     public const double PomodoroCompactWidth = 150.0;
+    public const double MentalCompactWidth = 150.0;
+    public const double PomodoroAndMentalCompactWidth = 228.0;
     public const double PendingTaskCompactLength = 140.0;
     /// <summary>Compact capsule length while the idle content (weather, or a scheduled start) is shown. Horizontal only.</summary>
     public const double IdleCompactWidth = 170.0;
@@ -505,7 +507,8 @@ public static class IslandShapeTable
     /// <paramref name="idleShown"/> widens the Compact capsule for the idle content (see <see cref="IdleCompactWidth"/>).
     /// </summary>
     public static ShapeSize For(IslandMode mode, IslandSettings settings, bool pomodoroRunning,
-        bool hasPendingTasks, IEnumerable<string> shelfIds, bool vertical = false, bool idleShown = false) =>
+        bool hasPendingTasks, IEnumerable<string> shelfIds, bool vertical = false, bool idleShown = false,
+        bool mentalRunning = false) =>
         mode switch
         {
             IslandMode.Mini => vertical ? new ShapeSize(16.0, 56.0, 8.0) : new ShapeSize(56.0, 16.0, 8.0),
@@ -516,7 +519,7 @@ public static class IslandShapeTable
             IslandMode.Customize => new ShapeSize(
                 Math.Max(CustomizeMinWidth, ShelfWidth(shelfIds)), ShelfHeight + TrayHeight, ShelfRadius),
             IslandMode.Clipboard => new ShapeSize(760.0, 232.0, 34.0),
-            _ => CompactShape(settings, pomodoroRunning, hasPendingTasks, vertical, idleShown),
+            _ => CompactShape(settings, pomodoroRunning, hasPendingTasks, vertical, idleShown, mentalRunning),
         };
 
     /// <summary>Compatibility overload for callers that do not provide calendar state.</summary>
@@ -524,11 +527,17 @@ public static class IslandShapeTable
         IEnumerable<string> shelfIds, bool vertical = false) =>
         For(mode, settings, pomodoroRunning, false, shelfIds, vertical);
 
-    private static ShapeSize CompactShape(IslandSettings settings, bool pomodoroRunning, bool hasPendingTasks, bool vertical, bool idleShown)
+    private static ShapeSize CompactShape(IslandSettings settings, bool pomodoroRunning, bool hasPendingTasks,
+        bool vertical, bool idleShown, bool mentalRunning)
     {
         double height = settings.CompactHeight;
         double width = Math.Max(settings.CompactWidth, hasPendingTasks ? PendingTaskCompactLength : 0.0);
-        if (pomodoroRunning) width = Math.Max(width, PomodoroCompactWidth);
+        if (pomodoroRunning && mentalRunning)
+            width = Math.Max(width, vertical ? 192.0 : PomodoroAndMentalCompactWidth);
+        else if (pomodoroRunning)
+            width = Math.Max(width, PomodoroCompactWidth);
+        else if (mentalRunning)
+            width = Math.Max(width, MentalCompactWidth);
         // The vertical capsule keeps its length: its idle content is one value, which fits the length it already has.
         if (idleShown && !vertical) width = Math.Max(width, IdleCompactWidth);
         // Docked, the capsule's thickness runs across the screen and its length runs along the edge.

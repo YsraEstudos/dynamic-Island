@@ -177,4 +177,12 @@ check('manifest MV3 carrega guard.js e rules.json', () => {
     for (const icon of Object.values(m.icons)) assert.ok(fs.existsSync(path.join(__dirname, 'extension', icon)), icon);
 });
 
+check('blockedMessage retorna mensagens corretas para ban e sessão inativa', () => {
+    assert.ok(guard.blockedMessage('banned').includes('24h'));
+    assert.ok(guard.blockedMessage('session-inactive').includes('Rotina Blindada'));
+    assert.ok(guard.blockedMessage('no-balance').includes('Sem saldo'));
+    assert.ok(guard.blockedMessage('account').includes('conta'));
+    assert.ok(guard.blockedMessage('adult').includes('adulto'));
+});
+
 console.log(`\n${passed} testes passaram.`);

@@ -6,7 +6,7 @@
              Width="36"
              HorizontalAlignment="Center"
              VerticalAlignment="Center">
-    <!-- Capsule height: 124 DIPs, 150 while a pomodoro runs (the countdown needs the room at the top). -->
+    <!-- Capsule height: 124 DIPs, 150 while pomodoro or Twitter timer runs, 192 while both run. -->
     <UserControl.Style>
         <Style TargetType="{x:Type UserControl}">
             <Setter Property="Height" Value="124" />
@@ -14,6 +14,16 @@
                 <DataTrigger Binding="{Binding PomodoroRunning}" Value="True">
                     <Setter Property="Height" Value="150" />
                 </DataTrigger>
+                <DataTrigger Binding="{Binding MentalTwitterRunning}" Value="True">
+                    <Setter Property="Height" Value="150" />
+                </DataTrigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding PomodoroRunning}" Value="True" />
+                        <Condition Binding="{Binding MentalTwitterRunning}" Value="True" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Height" Value="192" />
+                </MultiDataTrigger>
             </Style.Triggers>
         </Style>
     </UserControl.Style>
@@ -25,27 +35,73 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Pomodoro countdown, stacked: animated phase symbol above "MM:SS". 11px tabular digits are about 28 DIPs wide, so they fit in 36. -->
+        <!-- Pomodoro and Mental Twitter countdowns stacked at the top. -->
         <StackPanel Grid.Row="0"
                     Margin="0,14,0,0"
                     HorizontalAlignment="Center"
-                    VerticalAlignment="Top"
-                    Visibility="{Binding PomodoroRunning, Converter={StaticResource BoolToVisibility}}">
-            <controls:PomodoroGlyph Width="14"
-                                    Height="14"
-                                    Margin="0,0,0,5"
-                                    HorizontalAlignment="Center"
-                                    Phase="{Binding PomodoroPhase}"
-                                    IsAngry="{Binding PomodoroAngry}"
-                                    ReduceMotion="{Binding PomodoroReduceMotion}" />
-            <TextBlock Text="{Binding PomodoroText}"
-                       Style="{StaticResource CompactTimerTextStyle}"
-                       FontSize="11"
-                       HorizontalAlignment="Center" />
+                    VerticalAlignment="Top">
+            <StackPanel HorizontalAlignment="Center"
+                        Visibility="{Binding PomodoroRunning, Converter={StaticResource BoolToVisibility}}">
+                <controls:PomodoroGlyph Width="14"
+                                        Height="14"
+                                        Margin="0,0,0,5"
+                                        HorizontalAlignment="Center"
+                                        Phase="{Binding PomodoroPhase}"
+                                        IsAngry="{Binding PomodoroAngry}"
+                                        ReduceMotion="{Binding PomodoroReduceMotion}" />
+                <TextBlock Text="{Binding PomodoroText}"
+                           Style="{StaticResource CompactTimerTextStyle}"
+                           FontSize="11"
+                           HorizontalAlignment="Center" />
+            </StackPanel>
+
+            <StackPanel HorizontalAlignment="Center"
+                        AutomationProperties.Name="Tempo restante no Twitter/X">
+                <StackPanel.Style>
+                    <Style TargetType="StackPanel">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Setter Property="Margin" Value="0,0,0,0" />
+                        <Setter Property="Opacity" Value="1.0" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding MentalTwitterRunning}" Value="True">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding PomodoroRunning}" Value="True">
+                                <Setter Property="Margin" Value="0,8,0,0" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding MentalTwitterInGrace}" Value="True">
+                                <Setter Property="Opacity" Value="0.65" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </StackPanel.Style>
+                <Path Data="M3,3 L11,11 M11,3 L3,11"
+                      Width="11" Height="11" Stretch="Uniform"
+                      Stroke="{StaticResource AccentBlueBrush}" StrokeThickness="1.8"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                      Margin="0,0,0,4"
+                      HorizontalAlignment="Center" />
+                <TextBlock Text="{Binding MentalTwitterText}"
+                           Style="{StaticResource CompactTimerTextStyle}"
+                           FontSize="11"
+                           HorizontalAlignment="Center" />
+            </StackPanel>
         </StackPanel>
 
-        <!-- Idle content (weather or a scheduled start), reduced to one value. Empty unless the capsule is idle. -->
-        <views:IdleContentVerticalView Grid.Row="0" Margin="0,14,0,0" DataContext="{Binding Idle}" />
+        <!-- Idle content (weather or a scheduled start), hidden while the Mental Twitter timer is active. -->
+        <Grid Grid.Row="0" Margin="0,14,0,0">
+            <Grid.Style>
+                <Style TargetType="Grid">
+                    <Setter Property="Visibility" Value="Visible" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding MentalTwitterRunning}" Value="True">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Grid.Style>
+            <views:IdleContentVerticalView DataContext="{Binding Idle}" />
+        </Grid>
 
         <!-- Static status glyphs stack at the bottom and keep the pomodoro counter at the top. -->
         <StackPanel Grid.Row="2" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,13">

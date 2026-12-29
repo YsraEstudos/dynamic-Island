@@ -125,24 +125,58 @@ public sealed class MentalBridgeTests
             }
 
             // 3. POST /api/mental/decision -> nao_ouvi (+60s)
-            string payload = "{\"choice\":\"nao_ouvi\"}";
+            string payload = "{\"choice\":\"nao_ouvi\",\"clientRequestId\":\"r1\"}";
             string decisionRes = await SendAsync(
                 server,
                 $"POST /api/mental/decision HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {payload.Length}\r\n\r\n{payload}");
             Assert.StartsWith("HTTP/1.1 200 OK\r\n", decisionRes);
             Assert.Contains("\"secondsRemaining\":60", decisionRes);
+            Assert.Contains("\"isTwitterBanned\":false", decisionRes);
 
-            // 4. POST /api/mental/wallet consume 25s -> 35s left
-            string consumePayload = "{\"action\":\"consume\",\"seconds\":25,\"source\":\"extension\"}";
-            string consumeRes = await SendAsync(
+            // 3b. POST /api/mental/session/start opens Twitter session
+            string startPayload = "{\"openBrowser\":false,\"clientRequestId\":\"s1\"}";
+            string startRes = await SendAsync(
                 server,
-                $"POST /api/mental/wallet HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {consumePayload.Length}\r\n\r\n{consumePayload}");
-            Assert.Contains("\"secondsRemaining\":35", consumeRes);
-            Assert.Contains("\"availableMinutes\":1", consumeRes);
+                $"POST /api/mental/session/start HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {startPayload.Length}\r\n\r\n{startPayload}");
+            Assert.StartsWith("HTTP/1.1 200 OK\r\n", startRes);
+            Assert.Contains("\"active\":true", startRes);
 
-            // 5. GET /api/mental/state reflects updated balance
-            string stateRes = await SendAsync(server, "GET /api/mental/state HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+            // Bypass grace period for test by calling ConsumeTwitterSeconds directly after verifying endpoint wiring.
+            var sessionId = tracker.CurrentSessionId;
+            tracker.ConsumeTwitterSeconds(25, source: "extension", sessionId: sessionId, now: DateTimeOffset.UtcNow.AddSeconds(10));
+
+            // 4. GET /api/mental/state reflects updated balance and availableMinutes floor (35/60 == 0)
+            string stateRes = await SendAsync(server, "GET /api/mental/state?clientId=tab1 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
             Assert.Contains("\"secondsRemaining\":35", stateRes);
+            Assert.Contains("\"availableMinutes\":0", stateRes);
+
+            // 5. GET /api/mental/state?sinceVersion=<current> returns 204 No Content with CORS header
+            string unchangedRes = await SendAsync(
+                server,
+                $"GET /api/mental/state?sinceVersion={tracker.Snapshot.Version} HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://127.0.0.1:47655\r\n\r\n");
+            Assert.StartsWith("HTTP/1.1 204 No Content\r\n", unchangedRes);
+            Assert.Contains("Access-Control-Allow-Origin: https://127.0.0.1:47655", unchangedRes);
+
+            // 6. POST /api/mental/session/pause keeps balance intact
+            string pausePayload = "{\"reason\":\"tab_closed\"}";
+            string pauseRes = await SendAsync(
+                server,
+                $"POST /api/mental/session/pause HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {pausePayload.Length}\r\n\r\n{pausePayload}");
+            Assert.StartsWith("HTTP/1.1 200 OK\r\n", pauseRes);
+            Assert.Contains("\"active\":false", pauseRes);
+            Assert.Contains("\"pauseReason\":\"tab_closed\"", pauseRes);
+            Assert.Contains("\"secondsRemaining\":35", pauseRes);
+
+            // 7. Starting session while banned returns 409 Conflict
+            string mentirPayload = "{\"choice\":\"mentir\"}";
+            await SendAsync(
+                server,
+                $"POST /api/mental/decision HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {mentirPayload.Length}\r\n\r\n{mentirPayload}");
+            string bannedStartRes = await SendAsync(
+                server,
+                $"POST /api/mental/session/start HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {startPayload.Length}\r\n\r\n{startPayload}");
+            Assert.StartsWith("HTTP/1.1 409 Conflict\r\n", bannedStartRes);
+            Assert.Contains("\"error\":\"banned\"", bannedStartRes);
         }
         finally
         {
