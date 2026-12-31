@@ -81,6 +81,7 @@ public partial class App : System.Windows.Application
         _pomodoroContinuity?.Dispose();
         _soak?.Dispose();
         _liveState?.Dispose();
+        _keepAlive?.Dispose();
         _phoneBlock?.Dispose();
         _settingsTamperWatch?.Dispose();
         _hotkey?.Dispose();

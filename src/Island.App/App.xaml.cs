@@ -61,6 +61,7 @@ public partial class App : System.Windows.Application
     private ISystemNoticeSource[] _systemNoticeSources = [];
     private IslandCoordinator? _noticeCoordinator;
     private AngryLiveStateWriter? _liveState;
+    private KeepAliveLauncher? _keepAlive;
     private PomodoroContinuity? _pomodoroContinuity;
     private PhoneBlockFlow? _phoneBlock;
     private SettingsTamperWatch? _settingsTamperWatch;
@@ -82,6 +83,14 @@ public partial class App : System.Windows.Application
         if (GuardianHost.IsGuardianInvocation(e.Args))
         {
             Environment.Exit(GuardianHost.Run(e.Args));
+            return;
+        }
+
+        // --keepalive <pidPai> <stopFile>: headless companion that reopens the island if killed outside an
+        // intentional shutdown/update/session-end, with no window, no Angry mode, and no site blocking.
+        if (KeepAliveHost.IsKeepAliveInvocation(e.Args))
+        {
+            Environment.Exit(KeepAliveHost.Run(e.Args));
             return;
         }
 
@@ -129,6 +138,7 @@ public partial class App : System.Windows.Application
         AppDomain.CurrentDomain.ProcessExit += (_, _) => WriteExitTrace("ProcessExit", argText);
         SessionEnding += (_, _) =>
         {
+            _keepAlive?.StopForExit();
             _window?.AllowCloseForShutdown();
             WriteExitTrace("SessionEnding", argText);
         };
@@ -203,6 +213,16 @@ public partial class App : System.Windows.Application
         bool demo = e.Args.Contains("--demo") || soak is not null || smoke;
         _services = ServiceRegistration.Build(demo, loggerFactory);
         var sp = _services;
+
+        // Start native headless keep-alive before any modal dialog (e.g. PomodoroContinuity recovery prompt)
+        // or slow async initialization so killing the island at any point reopens it with zero script windows.
+        if (!demo)
+        {
+            _keepAlive = new KeepAliveLauncher(
+                AppPaths.DataFile("keepalive-stop.flag"),
+                loggerFactory.CreateLogger<KeepAliveLauncher>());
+            _keepAlive.Start();
+        }
 
         // GameNotes: the foreground game is tracked from launch, so its notes are ready when the widget or Ctrl+Alt+G opens them.
         sp.GetRequiredService<IForegroundGameTracker>().Start();

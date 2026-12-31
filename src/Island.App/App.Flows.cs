@@ -138,6 +138,7 @@ public partial class App : System.Windows.Application
     /// </summary>
     private void ShutdownIsland(int exitCode = 0)
     {
+        _keepAlive?.StopForExit();
         _window?.AllowCloseForShutdown();
         Shutdown(exitCode);
     }
@@ -203,6 +204,7 @@ public partial class App : System.Windows.Application
                 // The update did not happen: put the guard back on this still-running session.
                 _services?.GetService<CaptureController>()?.CancelHandoffPreparation();
                 _liveState?.EnsureGuardian();
+                _keepAlive?.Resume();
                 _quickNotesWindowManager?.SetEditingEnabled(true);
                 if (_quickNotesWindowManager?.HasSaveError == true) _quickNotesWindowManager.OpenNotes();
             }
@@ -233,6 +235,7 @@ public partial class App : System.Windows.Application
         // starts its own guardian when it restores the session). The live state is flushed before the save so a failed
         // update still has a fresh fallback.
         _liveState?.StopGuardian();
+        _keepAlive?.StopForExit();
         _liveState?.Flush();
         if (_angry?.CaptureSession() is not { } session) return ConfirmNotLocked();
         return angryResume.TrySave(session, DateTimeOffset.Now) || ConfirmNotLocked();
