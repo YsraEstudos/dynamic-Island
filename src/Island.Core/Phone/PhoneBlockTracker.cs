@@ -76,11 +76,11 @@ public sealed class PhoneBlockTracker(Func<DateTimeOffset>? clock = null)
         if (MessageId is null) return false;
 
         bool matchesMessage = string.Equals(ack.Id, MessageId, StringComparison.Ordinal);
-        if (!matchesMessage && !ack.IsGuardianStatus) return false;
+        if (!matchesMessage && !ack.IsStatusReport) return false;
 
         Ack = ack;
         LastAckAt = _clock();
-        if (ack.End is { } end && end > End) End = end;
+        if (matchesMessage && ack.End is { } end && end > End) End = end;
 
         string? reason = ack.FailureReason();
         if (reason is null)

@@ -20,7 +20,8 @@ public sealed record PhoneBlockAck(
     string? Level,
     DateTimeOffset? End,
     DateTimeOffset? Timestamp,
-    string? Reason = null)
+    string? Reason = null,
+    bool Heartbeat = false)
 {
     /// <summary>Domain separation prefix, shared with the Android app. Never change it alone: the phone would stop matching.</summary>
     public const string TopicSalt = "dynamic-island-ack-v1:";
@@ -30,6 +31,24 @@ public sealed record PhoneBlockAck(
 
     private const int MaxJsonLength = 8 * 1024;
 
+    private static readonly HashSet<string> StatusReasons = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "heartbeat",
+        "a11y_off",
+        "a11y_restored",
+        "admin_off",
+        "admin_on",
+        "clock_change",
+        "revive",
+        "boot",
+        "package_replaced",
+        "profiles",
+        "no_write_secure_settings",
+        "settings_write_rejected",
+        "not_bound",
+        "enabled_not_bound",
+    };
+
     /// <summary>
     /// True for the guardian service's heartbeats (<c>reason:"guardian"</c> / <c>"guardian-revive"</c>). The guardian
     /// watches accessibility from inside the phone app and does not know the FCM message id, so these acks arrive
@@ -38,6 +57,15 @@ public sealed record PhoneBlockAck(
     /// </summary>
     public bool IsGuardianStatus => Reason is not null
         && Reason.Trim().StartsWith("guardian", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// True for guardian heartbeats as well as periodic app heartbeats and post-confirmation failure reports
+    /// (<c>a11y_off</c>, <c>admin_off</c>, <c>clock_change</c>, <c>revive</c>, etc.) that do not carry the FCM id.
+    /// </summary>
+    public bool IsStatusReport => IsGuardianStatus
+        || Heartbeat
+        || (Reason is not null && StatusReasons.Contains(Reason.Trim()))
+        || StatusReasons.Contains(Id.Trim());
 
     /// <summary>
     /// The ntfy topic the phone publishes its acks to: "di-ack-" followed by the first 32 lowercase hex characters of
@@ -51,8 +79,8 @@ public sealed record PhoneBlockAck(
         return "di-ack-" + Convert.ToHexStringLower(hash)[..32];
     }
 
-    /// <summary>True when the phone says the block is in effect.</summary>
-    public bool IsConfirmed => Applied && Accessibility;
+    /// <summary>True when the phone says a full block is in effect.</summary>
+    public bool IsConfirmed => FailureReason() is null;
 
     /// <summary>User-facing reason the block is not applied, or null when it is.</summary>
     public static string? FailureReason(bool applied, bool accessibility) => (applied, accessibility) switch
@@ -64,7 +92,31 @@ public sealed record PhoneBlockAck(
     };
 
     /// <summary>Reason this ack does not confirm the block, or null when it does.</summary>
-    public string? FailureReason() => FailureReason(Applied, Accessibility);
+    public string? FailureReason()
+    {
+        string? baseReason = FailureReason(Applied, Accessibility);
+        if (baseReason is not null) return baseReason;
+
+        string? normalizedReason = Reason?.Trim();
+        if (string.Equals(normalizedReason, "away", StringComparison.OrdinalIgnoreCase))
+            return "celular em modo fora de casa (tela liberada)";
+        if (string.Equals(normalizedReason, "no_screen_lock_device", StringComparison.OrdinalIgnoreCase))
+            return "aparelho sem bloqueio de tela habilitado";
+        if (string.Equals(normalizedReason, "rejected_payload", StringComparison.OrdinalIgnoreCase))
+            return "o celular recusou o payload de bloqueio";
+
+        if (Level is not null && !IsFullLevel(Level))
+            return "apenas proteção seletiva ativa (sem bloqueio de tela cheia)";
+
+        return null;
+    }
+
+    private static bool IsFullLevel(string level)
+    {
+        string trimmed = level.Trim();
+        return string.Equals(trimmed, "full", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "2", StringComparison.Ordinal);
+    }
 
     /// <summary>
     /// Parses the ack payload itself (the JSON string carried inside the ntfy "message" field). Never throws.
@@ -101,16 +153,18 @@ public sealed record PhoneBlockAck(
             if (!TryReadBool(root, "applied", out bool applied)) return false;
             bool accessibility = TryReadBool(root, "a11y", out bool a11y) && a11y;
             bool admin = TryReadBool(root, "admin", out bool adminValue) && adminValue;
+            bool heartbeat = TryReadBool(root, "hb", out bool hbValue) && hbValue;
 
             ack = new PhoneBlockAck(
                 id,
                 applied,
                 accessibility,
                 admin,
-                ReadString(root, "level"),
+                ReadLevel(root, "level"),
                 ReadEpoch(root, "endMs"),
                 ReadEpoch(root, "ts") ?? ReadEpoch(root, "time"),
-                reason);
+                reason,
+                heartbeat);
             return true;
         }
         catch (JsonException)
@@ -153,6 +207,24 @@ public sealed record PhoneBlockAck(
         root.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String
             ? value.GetString()
             : null;
+
+    /// <summary>Accepts both string levels (e.g. "full") and Android numeric levels (0=none, 1=selective, 2=full).</summary>
+    private static string? ReadLevel(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out JsonElement value)) return null;
+        if (value.ValueKind == JsonValueKind.String) return value.GetString();
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int level))
+        {
+            return level switch
+            {
+                0 => "none",
+                1 => "selective",
+                2 => "full",
+                _ => level.ToString(CultureInfo.InvariantCulture),
+            };
+        }
+        return null;
+    }
 
     /// <summary>Accepts JSON true/false and the numbers 1/0 (some bridges serialize booleans as numbers).</summary>
     private static bool TryReadBool(JsonElement root, string name, out bool result)

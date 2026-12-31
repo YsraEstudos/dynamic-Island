@@ -266,14 +266,13 @@ public sealed class PhoneBlockFlow : IDisposable
 
     private void OnTokenReceived(string token) => _onUiThread(() =>
     {
-        if (string.Equals(_settings().PhoneFcmToken, token, StringComparison.Ordinal)) return;
-        _applyToken(token);
-        // Keep the ACK channel closed while idle. If a block is already being tracked, restart it on the new
-        // token-derived topic without losing the expected message id or early-ACK cache.
+        // Do not let an unauthenticated token-sync message swap the FCM target during an active Angry session.
         lock (_gate)
         {
-            if (!_disposed && _tracker.MessageId is not null) _ackListener?.Start(token);
+            if (_disposed || IsSessionActive() || _tracker.MessageId is not null) return;
         }
+        if (string.Equals(_settings().PhoneFcmToken, token, StringComparison.Ordinal)) return;
+        _applyToken(token);
     });
 
     // Heartbeats (about every 60 s from the phone) keep the seal fresh: the notice is shown again for a confirmed block

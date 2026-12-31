@@ -142,6 +142,46 @@ public sealed class PhoneBlockAckTests
         Assert.Contains("não aplicou", PhoneBlockAck.FailureReason(applied: false, accessibility: true));
         Assert.Contains("acessibilidade", PhoneBlockAck.FailureReason(applied: false, accessibility: false));
     }
+
+    [Theory]
+    [InlineData(0, "none", false)]
+    [InlineData(1, "selective", false)]
+    [InlineData(2, "full", true)]
+    public void Numeric_android_levels_are_parsed_and_only_level_two_confirms(int numericLevel, string expectedLevel, bool expectedConfirmed)
+    {
+        string payload = $$"""{"v":1,"id":"p-1","applied":true,"a11y":true,"level":{{numericLevel}}}""";
+        Assert.True(PhoneBlockAck.TryParse(payload, out PhoneBlockAck? ack));
+        Assert.NotNull(ack);
+        Assert.Equal(expectedLevel, ack.Level);
+        Assert.Equal(expectedConfirmed, ack.IsConfirmed);
+    }
+
+    [Theory]
+    [InlineData("away")]
+    [InlineData("no_screen_lock_device")]
+    [InlineData("rejected_payload")]
+    public void Non_blocking_fcm_reasons_do_not_confirm_a_block(string reason)
+    {
+        string payload = $$"""{"v":1,"id":"p-1","applied":true,"a11y":true,"level":2,"reason":"{{reason}}"}""";
+        Assert.True(PhoneBlockAck.TryParse(payload, out PhoneBlockAck? ack));
+        Assert.NotNull(ack);
+        Assert.False(ack.IsConfirmed);
+        Assert.NotNull(ack.FailureReason());
+    }
+
+    [Fact]
+    public void App_heartbeat_and_failure_status_reports_are_recognized()
+    {
+        const string hb = """{"v":1,"id":"heartbeat","applied":false,"a11y":false,"hb":true,"reason":"heartbeat"}""";
+        const string a11yOff = """{"v":1,"id":"a11y_off","applied":false,"a11y":false,"reason":"a11y_off"}""";
+
+        Assert.True(PhoneBlockAck.TryParse(hb, out PhoneBlockAck? hbAck));
+        Assert.True(hbAck!.IsStatusReport);
+        Assert.True(hbAck.Heartbeat);
+
+        Assert.True(PhoneBlockAck.TryParse(a11yOff, out PhoneBlockAck? offAck));
+        Assert.True(offAck!.IsStatusReport);
+    }
 }
 
 public sealed class PhoneBlockTrackerTests
@@ -326,5 +366,22 @@ public sealed class PhoneBlockTrackerTests
 
         Assert.False(tracker.Observe(GuardianAck(), out _));
         Assert.Equal(PhoneBlockStatus.Idle, tracker.Status);
+    }
+
+    [Fact]
+    public void An_app_a11y_off_status_revokes_a_confirmed_block_without_matching_id()
+    {
+        var tracker = Tracker();
+        DateTimeOffset end = End(_now);
+        tracker.Expect("block-1", end);
+        Assert.True(tracker.Observe(Ack("block-1"), out _));
+        Assert.Equal(PhoneBlockStatus.Confirmed, tracker.Status);
+
+        var a11yOff = new PhoneBlockAck("a11y_off", Applied: false, Accessibility: false, Admin: true, Level: "none", End: end.AddHours(2), Timestamp: _now, Reason: "a11y_off");
+        Assert.True(tracker.Observe(a11yOff, out bool changed));
+        Assert.True(changed);
+        Assert.Equal(PhoneBlockStatus.Failed, tracker.Status);
+        // Non-matching status reports must not inflate the tracked Pomodoro end time.
+        Assert.Equal(end, tracker.End);
     }
 }

@@ -166,7 +166,7 @@ public sealed class PhoneBlockAckListener : IDisposable
         lock (_gate)
         {
             if (!string.Equals(_trackedBlockId, messageId, StringComparison.Ordinal)) return null;
-            PhoneBlockAck? recent = _recent.FirstOrDefault(ack => string.Equals(ack.Id, messageId, StringComparison.Ordinal));
+            PhoneBlockAck? recent = _recent.LastOrDefault(ack => string.Equals(ack.Id, messageId, StringComparison.Ordinal));
             if (recent is not null) return recent;
             if (_disposed) return null;
 
@@ -262,7 +262,7 @@ public sealed class PhoneBlockAckListener : IDisposable
         lock (_gate)
         {
             if (_trackedBlockId is null
-                || (!ack.IsGuardianStatus && !string.Equals(_trackedBlockId, ack.Id, StringComparison.Ordinal))) return;
+                || (!ack.IsStatusReport && !string.Equals(_trackedBlockId, ack.Id, StringComparison.Ordinal))) return;
             _recent.Enqueue(ack);
             while (_recent.Count > RecentCapacity) _recent.Dequeue();
             if (_waiters.Remove(ack.Id, out TaskCompletionSource<PhoneBlockAck?>? pending)) waiter = pending;

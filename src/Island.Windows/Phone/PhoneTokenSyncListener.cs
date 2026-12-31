@@ -46,6 +46,7 @@ public sealed class PhoneTokenSyncListener : IDisposable
     private Task? _streamTask;
     private bool _disposed;
     private bool _firstConnect = true;
+    private DateTimeOffset? _lastAcceptedTimestamp;
 
     /// <param name="projectId">Firebase project id read from the FCM service account; a blank value disables the listener.</param>
     public PhoneTokenSyncListener(HttpClient http, string projectId, Func<DateTimeOffset>? clock = null, ILogger? log = null,
@@ -186,8 +187,17 @@ public sealed class PhoneTokenSyncListener : IDisposable
 
     private void HandleLine(string line)
     {
-        if (!PhoneTokenSync.TryParseNtfyLine(line, out string? token)) return;
-        MarkFirstConnectDone();
+        if (!PhoneTokenSync.TryParseNtfyLine(line, out string? token, out DateTimeOffset? timestamp)) return;
+        lock (_gate)
+        {
+            // Ignore replayed older messages so they cannot overwrite a newer synced token.
+            if (timestamp is { } ts)
+            {
+                if (_lastAcceptedTimestamp is { } previous && ts < previous) return;
+                _lastAcceptedTimestamp = ts;
+            }
+            _firstConnect = false;
+        }
 
         try
         {
