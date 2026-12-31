@@ -1,4 +1,4 @@
-#requires -Version 7
+﻿#requires -Version 7
 <#
 .SYNOPSIS
 Publica uma nova versão: sobe o número, compila, gera o .zip, envia o código ao GitHub e cria a Release.
@@ -153,6 +153,8 @@ function Invoke-TestGate {
     finally {
         $env:TEMP = $originalTemp
         $env:TMP = $originalTmp
+        # Shut down VBCSCompiler/MSBuild servers so they release analyzer DLLs under release-out\test-temp.
+        dotnet build-server shutdown | Out-Null
     }
 }
 
