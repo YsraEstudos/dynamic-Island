@@ -269,6 +269,11 @@ public sealed partial class IslandViewModel : ObservableObject, IDisposable
             IslandStateReducer.AreEquivalent(_lastQueuedState, state, includeMediaTimeline: false)) return;
         _lastQueuedState = state;
         long receivedAt = _receivedMediaTimestamp;
+        if (_dispatcher.CheckAccess())
+        {
+            Apply(state, receivedAt);
+            return;
+        }
         _dispatcher.InvokeAsync(() =>
         {
             if (!_disposed) Apply(state, receivedAt);

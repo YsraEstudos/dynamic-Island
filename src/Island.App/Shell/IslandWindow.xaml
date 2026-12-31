@@ -35,9 +35,18 @@
                 <views:VerticalVolumeView x:Name="VerticalVolumeLayer" Visibility="Collapsed" />
                 <views:MediaPreviewView x:Name="PreviewLayer" Visibility="Collapsed" />
                 <views:NoticeView x:Name="NoticeLayer" Visibility="Collapsed" />
-                <!-- One shelf layer serves Expanded and Customize; the swap hook switches its presentation. -->
-                <views:ShelfView x:Name="ShelfLayer" Visibility="Collapsed" />
-                <views:ClipboardView x:Name="ClipboardLayer" Visibility="Collapsed" />
+                <!-- One shelf layer serves Expanded and Customize; the swap hook switches its presentation.
+                     Pinned to target size and top-centred so shape morphing does not re-measure all widgets every frame. -->
+                <views:ShelfView x:Name="ShelfLayer"
+                                 HorizontalAlignment="Center"
+                                 VerticalAlignment="Top"
+                                 Visibility="Collapsed" />
+                <views:ClipboardView x:Name="ClipboardLayer"
+                                     Width="760"
+                                     Height="232"
+                                     HorizontalAlignment="Center"
+                                     VerticalAlignment="Top"
+                                     Visibility="Collapsed" />
                 <!-- Mini pill: no content, the bare capsule. A click restores Compact. -->
                 <Grid x:Name="MiniLayer" Visibility="Collapsed" />
             </Grid>

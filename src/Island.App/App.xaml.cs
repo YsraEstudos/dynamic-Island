@@ -599,6 +599,9 @@ public partial class App : System.Windows.Application
             stopMentalSite: StopMentalSite);
         _ = _sysGuard.StartAsync();
 
+        _onBattery = IsOnBattery();
+        ApplyPowerState();
+
         SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
         SystemEvents.SessionSwitch += OnSessionSwitch;
         SystemEvents.PowerModeChanged += OnPowerModeChanged;

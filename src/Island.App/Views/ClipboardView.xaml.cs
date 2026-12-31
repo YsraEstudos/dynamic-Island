@@ -21,6 +21,7 @@ public partial class ClipboardView : UserControl
     private UiSignal _signal;
     private ShelfContext? _shelf;
     private bool _subscribed;
+    private bool _dirty = true;
 
     public ClipboardView()
     {
@@ -40,6 +41,7 @@ public partial class ClipboardView : UserControl
 
         Loaded += (_, _) => Subscribe();
         Unloaded += (_, _) => Unsubscribe();
+        IsVisibleChanged += (_, _) => OnVisibilityChanged();
 
         // Scrolling: the wheel scrolls horizontally, and a press-and-drag on the strip scrolls it too.
         Scroller.PreviewMouseWheel += (_, e) =>
@@ -93,6 +95,8 @@ public partial class ClipboardView : UserControl
         Subscribe();
     }
 
+    private bool ShouldRefreshNow => IsVisible || !IsLoaded;
+
     private void Subscribe()
     {
         if (_shelf is null || _subscribed) return;
@@ -101,7 +105,8 @@ public partial class ClipboardView : UserControl
 
         _shelf.Clipboard.Changed += OnHistoryChanged;
         _subscribed = true;
-        Refresh();
+        _dirty = true;
+        if (ShouldRefreshNow) Refresh();
     }
 
     private void Unsubscribe()
@@ -111,15 +116,58 @@ public partial class ClipboardView : UserControl
         _shelf.Clipboard.Changed -= OnHistoryChanged;
         _subscribed = false;
         _signal.Dispose();
+        ReleaseVisuals();
+    }
+
+    private void OnVisibilityChanged()
+    {
+        if (!_subscribed) return;
+        if (IsVisible)
+        {
+            if (_dirty) Refresh();
+        }
+        else
+        {
+            ReleaseVisuals();
+        }
+    }
+
+    /// <summary>Releases card visual trees and decoded image previews while the panel is collapsed.</summary>
+    private void ReleaseVisuals()
+    {
+        _dirty = true;
+        _entries.Clear();
+        foreach (ClipboardEntry entry in _byId.Values) entry.ReleaseImage();
+        _byId.Clear();
     }
 
     /// <summary>Arbitrary thread.</summary>
-    private void OnHistoryChanged() => _signal.Signal();
+    private void OnHistoryChanged()
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            _dirty = true;
+            _signal.Signal();
+            return;
+        }
+        if (!ShouldRefreshNow)
+        {
+            _dirty = true;
+            return;
+        }
+        _signal.Signal();
+    }
 
     private void Refresh()
     {
         ShelfContext? shelf = _shelf;
         if (shelf is null) return;
+        if (!ShouldRefreshNow)
+        {
+            _dirty = true;
+            return;
+        }
+        _dirty = false;
 
         IReadOnlyList<ClipboardItem> items = shelf.Clipboard.Items;
 

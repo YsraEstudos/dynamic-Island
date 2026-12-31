@@ -24,10 +24,10 @@ internal sealed class DiscoveryOptions
     public Guid InstanceId { get; init; } = Guid.NewGuid();
 
     /// <summary>Intervalo entre anúncios; o envio real aplica jitter de ±20%.</summary>
-    public TimeSpan AnnounceInterval { get; init; } = TimeSpan.FromSeconds(3);
+    public TimeSpan AnnounceInterval { get; init; } = TimeSpan.FromSeconds(10);
 
     /// <summary>Tempo até um par sem anúncio sumir da lista (presença, não conexão).</summary>
-    public TimeSpan PresenceTtl { get; init; } = TimeSpan.FromSeconds(8);
+    public TimeSpan PresenceTtl { get; init; } = TimeSpan.FromSeconds(35);
 
     /// <summary>Teto de linhas na tabela de pares.</summary>
     public int MaxPeers { get; init; } = 64;

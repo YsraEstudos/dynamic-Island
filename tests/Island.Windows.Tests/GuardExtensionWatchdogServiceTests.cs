@@ -346,4 +346,54 @@ public class GuardExtensionWatchdogServiceTests
             [new("Edge", "Default", "Pessoal", GuardExtensionState.Disabled), new("Chrome", "Profile 1", "Trabalho", GuardExtensionState.Missing)]);
         Assert.Equal("Edge · Pessoal: desativada; Chrome · Trabalho: ausente", text);
     }
+
+    [Fact]
+    public void Power_state_pauses_polling_while_suspended_and_slows_healthy_checks_on_battery()
+    {
+        var h = new Harness();
+        using var service = h.Service;
+        h.StartAndRunFirstCheck();
+
+        service.SetPowerState(suspended: true, onBattery: true);
+        Assert.Equal(0, h.Scheduler.PendingCount);
+
+        service.SetPowerState(suspended: false, onBattery: true);
+        Assert.Equal(1, h.Scheduler.PendingCount);
+        h.Scheduler.Advance(TimeSpan.Zero); // immediate check on resume
+        Assert.Equal(1, h.Scheduler.PendingCount);
+
+        // On battery while healthy, the next check is scheduled at BatteryHealthyInterval (not Interval).
+        int repairsBefore = h.Repairs;
+        h.Scheduler.Advance(GuardExtensionWatchdogService.Interval);
+        Assert.Equal(1, h.Scheduler.PendingCount);
+        Assert.Equal(repairsBefore, h.Repairs);
+    }
+
+    [Fact]
+    public void CompactGuardPreferences_Strips_Unrelated_Extensions()
+    {
+        var files = new GuardExtensionFiles(@"C:\guard");
+        string large = """
+        {
+          "extensions": {
+            "settings": {
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {"path": "C:\\other\\ext", "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"},
+              "mpkdmogfcfmmgdnlcpokpifapanjnahg": {"path": "C:\\guard", "disable_reasons": 0}
+            }
+          },
+          "unrelated": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+        }
+        """;
+
+        string compact = CachedBrowserProfileReader.CompactGuardPreferences(large, files.IsGuardPath, GuardExtensionFiles.StoreIds);
+        Assert.True(compact.Length < large.Length);
+        Assert.DoesNotContain("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", compact);
+        Assert.DoesNotContain("unrelated", compact);
+
+        var state = GuardExtensionInspector.Inspect(
+            new BrowserProfile("Edge", "Default", "Pessoal", compact, null),
+            files.IsGuardPath,
+            GuardExtensionFiles.StoreIds);
+        Assert.Equal(GuardExtensionState.Active, state);
+    }
 }

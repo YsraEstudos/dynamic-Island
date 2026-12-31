@@ -46,6 +46,9 @@ public sealed class FullscreenDetectorTests
 
         detector.Start();
         detector.Start();   // idempotent
+        detector.SetPowerState(suspended: true, onBattery: true);
+        detector.SetPowerState(suspended: false, onBattery: true);
+        detector.SetPowerState(suspended: false, onBattery: false);
         detector.Dispose();
         detector.Dispose(); // idempotent
     }

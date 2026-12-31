@@ -96,6 +96,36 @@ public sealed class CalendarWidgetTests
         });
     }
 
+    [Fact]
+    public void Hiding_a_calendar_stops_date_timer_and_showing_restarts_it()
+    {
+        WpfStaTestHost.Run(_ =>
+        {
+            var widget = CreateWidget(reduceAnimations: true);
+            var window = WpfStaTestHost.KeepOffscreen(new Window { Content = widget, ShowInTaskbar = false, Width = 320, Height = 210 });
+            try
+            {
+                window.Show();
+                PumpLoadedEvents();
+                var timer = GetField<DispatcherTimer>(widget, "_dateTimer");
+                Assert.True(timer.IsEnabled);
+
+                widget.Visibility = Visibility.Collapsed;
+                PumpLoadedEvents();
+                Assert.False(timer.IsEnabled);
+
+                widget.Visibility = Visibility.Visible;
+                PumpLoadedEvents();
+                Assert.True(timer.IsEnabled);
+            }
+            finally
+            {
+                window.Close();
+                PumpLoadedEvents();
+            }
+        });
+    }
+
     private static CalendarWidget CreateWidget(bool reduceAnimations)
     {
         var settings = new IslandSettings { ReduceAnimations = reduceAnimations };

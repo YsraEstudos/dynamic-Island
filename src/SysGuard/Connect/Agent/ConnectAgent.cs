@@ -108,6 +108,9 @@ internal sealed class ConnectAgent : IDisposable
     private TcpListener? _listener;
     private Task? _acceptLoop;
     private long _pairingUntilTicks;
+    private int _pauseDemand;
+    private volatile bool _suspended;
+    private volatile bool _onBattery;
     private bool _disposed;
 
     public ConnectAgent(
@@ -187,6 +190,50 @@ internal sealed class ConnectAgent : IDisposable
 
     /// <summary>True enquanto um aplicativo em tela cheia está em primeiro plano (jogo, vídeo).</summary>
     public bool IsPaused => _pauseMonitor?.IsPaused == true;
+
+    internal bool HasActiveSession
+    {
+        get { lock (_gate) return _sessions.Count > 0; }
+    }
+
+    internal bool HasClipboardSession
+    {
+        get { lock (_gate) return _clipboardSessions.Count > 0; }
+    }
+
+    /// <summary>Keeps the fullscreen pause monitor running while a caller needs live pause status (e.g. DevicesForm or remote input).</summary>
+    public IDisposable AcquirePauseMonitor()
+    {
+        Interlocked.Increment(ref _pauseDemand);
+        RefreshPauseMonitor();
+        return new PauseDemandLease(this);
+    }
+
+    private sealed class PauseDemandLease(ConnectAgent owner) : IDisposable
+    {
+        private int _released;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _released, 1) != 0) return;
+            Interlocked.Decrement(ref owner._pauseDemand);
+            owner.RefreshPauseMonitor();
+        }
+    }
+
+    /// <summary>Propagates session lock/suspend and battery state to discovery.</summary>
+    public void SetPowerState(bool suspended, bool onBattery)
+    {
+        _suspended = suspended;
+        _onBattery = onBattery;
+        ApplyDiscoveryPowerState(_discovery);
+    }
+
+    private void ApplyDiscoveryPowerState(IPeerSource? source)
+    {
+        if (source is MdnsDiscovery mdns) mdns.SetPowerState(_suspended, _onBattery);
+        else if (source is DiscoveryService broadcast) broadcast.SetPowerState(_suspended, _onBattery);
+    }
 
     public int SessionCount
     {
@@ -320,6 +367,7 @@ internal sealed class ConnectAgent : IDisposable
 
             _discoveryUsesDnsSd = dnsSd;
             _discovery = source;
+            ApplyDiscoveryPowerState(source);
             ConnectLog.Info("Connect: anunciando serviço na porta " + Port + " (" + (dnsSd ? "DNS-SD" : "broadcast") + ").");
             return true;
         }
@@ -561,6 +609,7 @@ internal sealed class ConnectAgent : IDisposable
             _sessions.Add(channel, lifetime);
             if (heartbeat is not null) _clipboardSessions.Add(channel);
         }
+        RefreshClipboardWatcher();
 
         ConnectLog.Info("Connect: sessão com '" + channel.RemoteName + "' em " + channel.RemoteAddress + ".");
         RaiseChanged();
@@ -596,6 +645,7 @@ internal sealed class ConnectAgent : IDisposable
                             {
                                 if (_sessions.ContainsKey(channel)) _clipboardSessions.Add(channel);
                             }
+                            RefreshClipboardWatcher();
                         }
                         await channel.SendAsync(ConnectKinds.Pong, null, token).ConfigureAwait(false);
                         break;
@@ -636,6 +686,7 @@ internal sealed class ConnectAgent : IDisposable
                 _sessions.Remove(channel);
                 _clipboardSessions.Remove(channel);
             }
+            RefreshClipboardWatcher();
             await pulse.ConfigureAwait(false);
             ConnectLog.Info("Connect: sessão encerrada com '" + channel.RemoteName + "'.");
             RaiseChanged();
@@ -692,14 +743,15 @@ internal sealed class ConnectAgent : IDisposable
     }
 
     /// <summary>
-    /// Liga/desliga o watcher conforme a política atual. A UI chama isto quando o usuário muda a opção,
-    /// sem precisar recriar o agente.
+    /// Liga/desliga o watcher conforme a política atual e sessões ativas. Sem sessão de clipboard,
+    /// a thread do watcher não fica residente.
     /// </summary>
     public void RefreshClipboardWatcher()
     {
         RefreshPauseMonitor();
         var watcher = _clipboardWatcher;
         bool enabled = _clipboardPolicy?.Invoke().Enabled == true;
+        bool needed = IsRunning && enabled && HasClipboardSession;
         if (!enabled)
         {
             _clipImages.Clear();
@@ -707,7 +759,7 @@ internal sealed class ConnectAgent : IDisposable
             _clipboardOutbox.Clear();
         }
         if (watcher is null) return;
-        if (enabled)
+        if (needed)
         {
             if (!watcher.IsListening) watcher.Start(out var error);
         }
@@ -720,7 +772,8 @@ internal sealed class ConnectAgent : IDisposable
     public void RefreshPauseMonitor()
     {
         if (_pauseMonitor is null) return;
-        if (IsRunning && (_clipboardPolicy?.Invoke().Enabled == true || _inputEnabled?.Invoke() == true))
+        bool hasDemand = HasActiveSession || Volatile.Read(ref _pauseDemand) > 0;
+        if (IsRunning && hasDemand && (_clipboardPolicy?.Invoke().Enabled == true || _inputEnabled?.Invoke() == true))
             _pauseMonitor.Start();
         else
             _pauseMonitor.Stop();

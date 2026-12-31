@@ -61,6 +61,13 @@ public sealed class ClipboardEntry : ObservableObject
         return _image;
     }
 
+    /// <summary>Drops the decoded preview bitmap while the clipboard panel is hidden; it decodes again on next open.</summary>
+    public void ReleaseImage()
+    {
+        _image = null;
+        _imageDecoded = false;
+    }
+
     private static BitmapImage? Decode(byte[]? bytes)
     {
         if (bytes is null || bytes.Length == 0) return null;

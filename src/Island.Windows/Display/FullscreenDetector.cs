@@ -23,7 +23,10 @@ public sealed class FullscreenDetector : IDisplayService
     private static readonly Func<IReadOnlyList<string>> NoGameProcesses = () => Array.Empty<string>();
 
     /// <summary>Safety net between events. One check is a few Win32 calls on the foreground window.</summary>
-    public static readonly TimeSpan RecheckInterval = TimeSpan.FromSeconds(2);
+    public static readonly TimeSpan RecheckInterval = TimeSpan.FromSeconds(5);
+
+    /// <summary>Relaxed fallback re-check interval while running on battery.</summary>
+    public static readonly TimeSpan BatteryRecheckInterval = TimeSpan.FromSeconds(10);
 
     private readonly ILogger<FullscreenDetector>? _logger;
     private readonly Func<IReadOnlyList<string>> _gameProcesses;
@@ -38,6 +41,8 @@ public sealed class FullscreenDetector : IDisplayService
     private uint _locationHookPid;
     private Timer? _recheck;
     private bool _started;
+    private bool _suspended;
+    private bool _onBattery;
     private bool _disposed;
     private volatile bool _isFullscreen;
     private volatile bool _isGameFullscreen;
@@ -86,9 +91,41 @@ public sealed class FullscreenDetector : IDisplayService
             if (_foregroundHook == IntPtr.Zero)
                 _logger?.LogWarning("Could not install foreground WinEvent hook; fullscreen detection disabled.");
             RetargetLocationHookLocked();
-            _recheck = new Timer(_ => RecheckSafely(), null, RecheckInterval, RecheckInterval);
+            TimeSpan interval = _onBattery ? BatteryRecheckInterval : RecheckInterval;
+            TimeSpan due = _suspended ? Timeout.InfiniteTimeSpan : interval;
+            _recheck = new Timer(_ => RecheckSafely(), null, due, interval);
         }
         Evaluate();
+    }
+
+    /// <summary>Pauses the fallback recheck timer during session lock/suspend and slows it on battery.</summary>
+    public void SetPowerState(bool suspended, bool onBattery)
+    {
+        bool shouldEvaluate = false;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            bool wasSuspended = _suspended;
+            _suspended = suspended;
+            _onBattery = onBattery;
+
+            if (_recheck is { } timer)
+            {
+                if (suspended)
+                {
+                    timer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+                }
+                else
+                {
+                    TimeSpan interval = onBattery ? BatteryRecheckInterval : RecheckInterval;
+                    timer.Change(interval, interval);
+                }
+            }
+
+            shouldEvaluate = wasSuspended && !suspended;
+        }
+
+        if (shouldEvaluate) Evaluate();
     }
 
     private void RecheckSafely()

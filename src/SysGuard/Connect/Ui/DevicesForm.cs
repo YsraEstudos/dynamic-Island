@@ -62,6 +62,8 @@ internal sealed class DevicesForm : Form
     private bool _closeAfterSend;
 
     private readonly bool _ownsAgent;
+    private readonly IDisposable _pauseLease;
+    private IDisposable? _controlPauseLease;
 
     public DevicesForm(ConnectSettings settings, ConnectIdentity identity, PeerStore peers, string? initialFile = null,
         ConnectAgent? agent = null, IReadOnlyList<string>? initialPaths = null)
@@ -357,6 +359,7 @@ internal sealed class DevicesForm : Form
         _agent.TransferCompleted += OnTransferCompleted;
         _agent.PairingRequested += OnPairingRequested;
         _agent.Changed += OnAgentChanged;
+        _pauseLease = _agent.AcquirePauseMonitor();
 
         if (_agent.Start(out var agentError))
         {
@@ -462,6 +465,7 @@ internal sealed class DevicesForm : Form
             _agent.Changed -= OnAgentChanged;
             _agent.PairingRequested -= OnPairingRequested;
             _agent.TransferCompleted -= OnTransferCompleted;
+            _pauseLease.Dispose();
             if (_agent.IsPairingOpen) _agent.ClosePairingWindow();
             if (_ownsAgent) _agent.Dispose();
         }
@@ -724,6 +728,7 @@ internal sealed class DevicesForm : Form
                 }
 
                 _inputChannel = channel;
+                _controlPauseLease ??= _agent.AcquirePauseMonitor();
                 _inputCoordinator = new InputCoordinator(channel, DisplayLayout.Enumerate(), options, anchorPointer: SetCursorPos, isPaused: () => _agent.IsPaused);
                 _inputCoordinator.Start();
                 ConnectLog.Info("Connect: canal de controle pronto para '" + peerName + "'.");
@@ -956,6 +961,8 @@ internal sealed class DevicesForm : Form
 
         _inputChannel?.Dispose();
         _inputChannel = null;
+        _controlPauseLease?.Dispose();
+        _controlPauseLease = null;
     }
 
     /// <summary>Cancela o envio em curso (o receptor apaga o parcial; o histórico registra "cancelado").</summary>

@@ -419,6 +419,13 @@ public sealed partial class SysGuardHost : IDisposable
         });
     }
 
+    /// <summary>Propagates session lock/suspend and battery state to the hosted Connect agent.</summary>
+    public void SetPowerState(bool suspended, bool onBattery)
+    {
+        if (_disposed) return;
+        _agent?.SetPowerState(suspended, onBattery);
+    }
+
     /// <summary>Shows a fused-app notice on the island. Safe to call from agent/background threads.</summary>
     private void Notify(string title, string subtitle)
     {

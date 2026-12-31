@@ -136,6 +136,10 @@ public partial class IslandWindow : System.Windows.Window
         Reposition(initial);
 
         SourceInitialized += OnSourceInitialized;
+        Loaded += (_, _) =>
+        {
+            if (!_vm.Suspended) ShelfLayer.SchedulePrewarm();
+        };
         DpiChanged += (_, _) =>
         {
             _dragMonitors = null;
@@ -447,6 +451,12 @@ public partial class IslandWindow : System.Windows.Window
         ShapeSize shape = IslandShapeTable.For(mode, settings, _vm.PomodoroRunning, _vm.HasPendingTasks,
             shelfIds, vertical: _dock != DockEdge.None, idleShown: _vm.Idle.HasContent,
             mentalRunning: _vm.MentalTwitterRunning);
+        // Pin the shelf's layout size to the target once per shape change, so widgets are not re-measured every spring frame.
+        if (mode is IslandMode.Expanded or IslandMode.Customize)
+        {
+            if (ShelfLayer.Width != shape.Width) ShelfLayer.Width = shape.Width;
+            if (ShelfLayer.Height != shape.Height) ShelfLayer.Height = shape.Height;
+        }
         _transitions.SetShape(shape.Width, shape.Height, shape.Radius, instant);
     }
 
@@ -499,26 +509,48 @@ public partial class IslandWindow : System.Windows.Window
     private void ApplyMotionPreference() =>
         _transitions.ReduceAnimations = MotionPreferences.EffectiveReduceMotion(_settings().ReduceAnimations);
 
-    /// <summary>Time of the last wheel page turn, for the debounce.</summary>
-    private DateTime _lastWheelPage = DateTime.MinValue;
+    /// <summary>Wheel accumulator and cooldown for responsive page turns (discrete notches and smooth trackpads).</summary>
+    private const double WheelTurnThreshold = 100.0;
+    private const double WheelMinIntervalMs = 110.0;
+    private const double WheelGestureResetMs = 300.0;
+    private long _lastWheelTicks;
+    private long _lastWheelPageTicks;
+    private double _wheelAccum;
 
     /// <summary>
     /// Mouse wheel over the island turns its pages: the shelf rows top to bottom, then the Clipboard. Down is the next
-    /// page, up the previous one, with no wrap. From any temporary state it reopens the last panel. Debounced so one wheel
-    /// gesture (or trackpad inertia) turns one page.
+    /// page, up the previous one, with no wrap. From any temporary state it reopens the last panel. Accumulates delta
+    /// so touchpads feel natural and notches reverse immediately without a rigid 400 ms lockout.
     /// </summary>
     private void OnIslandWheel(object sender, MouseWheelEventArgs e)
     {
         if (_vm.Suspended || e.Delta == 0) return;
 
-        DateTime now = DateTime.UtcNow;
-        if ((now - _lastWheelPage).TotalMilliseconds < 400)
+        long nowTicks = Environment.TickCount64;
+        // Reset accumulator after a short pause or when reversing scroll direction.
+        if (nowTicks - _lastWheelTicks > WheelGestureResetMs
+            || (_wheelAccum != 0.0 && Math.Sign(e.Delta) != Math.Sign(_wheelAccum)))
+        {
+            _wheelAccum = 0.0;
+        }
+        _lastWheelTicks = nowTicks;
+
+        bool directionReversal = Math.Sign(e.Delta) != Math.Sign(_lastWheelDirection);
+        if (!directionReversal && nowTicks - _lastWheelPageTicks < WheelMinIntervalMs)
         {
             e.Handled = true;
             return;
         }
 
-        bool down = e.Delta < 0;
+        _wheelAccum += e.Delta;
+        if (Math.Abs(_wheelAccum) < WheelTurnThreshold)
+        {
+            e.Handled = true;
+            return;
+        }
+
+        bool down = _wheelAccum < 0;
+        _wheelAccum = 0.0;
         switch (_vm.Mode)
         {
             case IslandMode.Compact or IslandMode.Volume or IslandMode.MediaPreview or IslandMode.Notice:
@@ -531,7 +563,7 @@ public partial class IslandWindow : System.Windows.Window
                 _vm.OpenClipboardCommand.Execute(null);
                 break;
             case IslandMode.Clipboard when !down:
-                // Up from the Clipboard lands on the last shelf row.
+                // Up from the Clipboard lands on the last shelf row; cross-fade handles the entry smoothly.
                 ShelfLayer.JumpToPage(ShelfLayer.PageCount(editing: false) - 1);
                 _vm.ExpandCommand.Execute(null);
                 break;
@@ -539,9 +571,12 @@ public partial class IslandWindow : System.Windows.Window
                 return;
         }
 
-        _lastWheelPage = now;
+        _lastWheelPageTicks = nowTicks;
+        _lastWheelDirection = down ? -1 : 1;
         e.Handled = true;
     }
+
+    private int _lastWheelDirection;
 
     private void OnIslandClicked(object sender, MouseButtonEventArgs e)
     {

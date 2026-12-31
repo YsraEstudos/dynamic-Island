@@ -53,6 +53,7 @@ internal sealed class DiscoveryService : IPeerSource, IDisposable
     private readonly DiscoveryOptions _options;
     private readonly PeerTable _peers;
     private readonly SourceRateLimiter _limiter;
+    private readonly SemaphoreSlim _powerWake = new(0, 1);
     private readonly object _gate = new();
 
     private CancellationTokenSource? _stop;
@@ -64,6 +65,8 @@ internal sealed class DiscoveryService : IPeerSource, IDisposable
     private IReadOnlyList<string> _filters = [];
     private bool _sendToBroadcast;
     private volatile bool _running;
+    private volatile bool _suspended;
+    private volatile bool _onBattery;
     private bool _disposed;
 
     private long _sent;
@@ -96,6 +99,20 @@ internal sealed class DiscoveryService : IPeerSource, IDisposable
     public string DeviceName => _options.DeviceName;
 
     public bool IsRunning => _running;
+
+    /// <summary>Suspends announcements while the session is locked/asleep and slows them on battery.</summary>
+    public void SetPowerState(bool suspended, bool onBattery)
+    {
+        bool wasSuspended = _suspended;
+        _suspended = suspended;
+        _onBattery = onBattery;
+        if (wasSuspended && !suspended && _powerWake.CurrentCount == 0)
+        {
+            try { _powerWake.Release(); }
+            catch (SemaphoreFullException) { }
+            catch (ObjectDisposedException) { }
+        }
+    }
 
     /// <summary>Revisão dos dados visíveis, incluindo a saída de pares vencidos.</summary>
     public long Revision
@@ -387,10 +404,19 @@ internal sealed class DiscoveryService : IPeerSource, IDisposable
         int cycles = 0;
         while (!token.IsCancellationRequested)
         {
+            if (_suspended)
+            {
+                try { await _powerWake.WaitAsync(token).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }
+                continue;
+            }
+
             SendAnnouncement(socket);
             if (++cycles % InterfaceRefreshCycles == 0) RefreshInterfaces();
-            var delay = Jitter(_options.AnnounceInterval);
-            await Task.Delay(delay, token).ConfigureAwait(false);
+            var baseInterval = _onBattery ? TimeSpan.FromTicks(_options.AnnounceInterval.Ticks * 2) : _options.AnnounceInterval;
+            var delay = Jitter(baseInterval);
+            try { await _powerWake.WaitAsync(delay, token).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }
         }
     }
 
@@ -517,5 +543,6 @@ internal sealed class DiscoveryService : IPeerSource, IDisposable
         _disposed = true;
 
         Stop();
+        _powerWake.Dispose();
     }
 }

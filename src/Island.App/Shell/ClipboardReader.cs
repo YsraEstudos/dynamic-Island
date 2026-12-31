@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
@@ -14,21 +16,50 @@ namespace Island.App.Shell;
 /// <summary>
 /// Keeps reads of Windows-owned clipboard memory out of the interface process. Both consumers
 /// use one STA child, so a failed native read drops that copy and another copy can start a new child.
+/// The worker exits automatically after an idle period so it does not stay resident between copies.
 /// </summary>
-internal sealed class ClipboardReader(ILogger<ClipboardReader> log) : IDisposable
+internal sealed class ClipboardReader : IDisposable
 {
     private const string Mode = "--clipboard-reader";
     private const byte History = 1;
     private const byte Connect = 2;
     private const int MaxFrameBytes = 64 * 1024 * 1024;
+    private const int LargePayloadBytes = 1024 * 1024;
     private static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan DefaultIdleTimeout = TimeSpan.FromSeconds(30);
+    private const int GracefulStopWaitMs = 500;
     private const long FailedSequenceCooldownMs = 1000;
 
+    private readonly ILogger<ClipboardReader> _log;
+    private readonly TimeSpan _idleTimeout;
+    private readonly Func<Process> _startWorker;
+    private readonly System.Threading.Timer _idleTimer;
     private readonly object _gate = new();
     private Process? _worker;
     private uint? _failedSequence;
     private long _failedAtTick;
     private bool _disposed;
+
+    public ClipboardReader(ILogger<ClipboardReader> log)
+        : this(log, DefaultIdleTimeout, StartWorker)
+    {
+    }
+
+    internal ClipboardReader(ILogger<ClipboardReader> log, TimeSpan idleTimeout, Func<Process>? startWorker = null)
+    {
+        _log = log ?? throw new ArgumentNullException(nameof(log));
+        _idleTimeout = idleTimeout > TimeSpan.Zero ? idleTimeout : Timeout.InfiniteTimeSpan;
+        _startWorker = startWorker ?? StartWorker;
+        _idleTimer = new System.Threading.Timer(_ => OnIdleTimeout(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+    }
+
+    internal bool HasWorker
+    {
+        get
+        {
+            lock (_gate) return _worker is { HasExited: false };
+        }
+    }
 
     public ClipboardItem? ReadHistory(uint sequence) => Read<ClipboardItem>(History, sequence);
 
@@ -47,13 +78,16 @@ internal sealed class ClipboardReader(ILogger<ClipboardReader> log) : IDisposabl
             {
                 if (_worker is { HasExited: true } ended)
                 {
-                    log.LogWarning("Clipboard reader stopped (exit code {ExitCode}); restarting.", ended.ExitCode);
-                    StopWorker();
+                    _log.LogWarning("Clipboard reader stopped (exit code {ExitCode}); restarting.", ended.ExitCode);
+                    StopWorker(graceful: false);
                 }
 
-                _worker ??= StartWorker();
+                // Pause idle shutdown while a read is in flight.
+                _idleTimer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+                _worker ??= _startWorker();
                 T? result = ExchangeAsync<T>(_worker, request, sequence).WaitAsync(ReadTimeout).GetAwaiter().GetResult();
                 _failedSequence = null;
+                ResetIdleTimerLocked();
                 return result;
             }
             catch (Exception ex) when (ex is IOException or JsonException or TimeoutException
@@ -62,15 +96,53 @@ internal sealed class ClipboardReader(ILogger<ClipboardReader> log) : IDisposabl
                 _failedSequence = sequence;
                 _failedAtTick = Environment.TickCount64;
                 int? exitCode = _worker is { HasExited: true } ended ? ended.ExitCode : null;
-                log.LogWarning(ex, "Clipboard reader failed (exit code {ExitCode}); skipping this copy.", exitCode);
-                StopWorker();
+                _log.LogWarning(ex, "Clipboard reader failed (exit code {ExitCode}); skipping this copy.", exitCode);
+                StopWorker(graceful: false);
                 return null;
             }
         }
     }
 
+    private void ResetIdleTimerLocked()
+    {
+        if (!_disposed && _worker is not null && _idleTimeout != Timeout.InfiniteTimeSpan)
+            _idleTimer.Change(_idleTimeout, Timeout.InfiniteTimeSpan);
+    }
+
+    private void OnIdleTimeout()
+    {
+        lock (_gate)
+        {
+            if (_disposed || _worker is null) return;
+            StopWorker(graceful: true);
+        }
+    }
+
     internal static bool ShouldSkipFailedSequence(uint? failedSequence, long failedAtTick, uint sequence, long nowTick) =>
         failedSequence == sequence && nowTick - failedAtTick < FailedSequenceCooldownMs;
+
+    /// <summary>
+    /// Compresses an uncompressed BMP image to PNG without loading WPF (uses System.Drawing), so the
+    /// IPC payload and main-process LOH allocations stay small. Returns the input unchanged if not BMP
+    /// or if PNG is not smaller.
+    /// </summary>
+    internal static byte[] CompressBmpToPng(byte[] bytes)
+    {
+        if (bytes.Length <= 54 || bytes[0] != (byte)'B' || bytes[1] != (byte)'M') return bytes;
+
+        try
+        {
+            using var input = new MemoryStream(bytes, writable: false);
+            using var bitmap = new Bitmap(input);
+            using var output = new MemoryStream();
+            bitmap.Save(output, ImageFormat.Png);
+            return output.Length > 0 && output.Length < bytes.Length ? output.ToArray() : bytes;
+        }
+        catch (Exception)
+        {
+            return bytes;
+        }
+    }
 
     private static Process StartWorker()
     {
@@ -130,7 +202,10 @@ internal sealed class ClipboardReader(ILogger<ClipboardReader> log) : IDisposabl
                 switch (kind)
                 {
                     case History:
-                        payload = JsonSerializer.SerializeToUtf8Bytes(history.ReadSnapshot(sequence, ownerPid));
+                        ClipboardItem? item = history.ReadSnapshot(sequence, ownerPid);
+                        if (item is { Kind: ClipboardKind.Image, ImageBytes: { } imageBytes })
+                            item = item with { ImageBytes = CompressBmpToPng(imageBytes) };
+                        payload = JsonSerializer.SerializeToUtf8Bytes(item);
                         break;
                     case Connect:
                         payload = JsonSerializer.SerializeToUtf8Bytes(
@@ -147,6 +222,12 @@ internal sealed class ClipboardReader(ILogger<ClipboardReader> log) : IDisposabl
                 output.Write(header);
                 output.Write(payload);
                 output.Flush();
+
+                if (payload.Length > LargePayloadBytes)
+                {
+                    payload = [];
+                    GC.Collect(1, GCCollectionMode.Optimized, blocking: false);
+                }
             }
         }
         catch (IOException)
@@ -158,8 +239,9 @@ internal sealed class ClipboardReader(ILogger<ClipboardReader> log) : IDisposabl
         return 0;
     }
 
-    private void StopWorker()
+    private void StopWorker(bool graceful)
     {
+        _idleTimer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         Process? worker = _worker;
         _worker = null;
         if (worker is null) return;
@@ -168,11 +250,18 @@ internal sealed class ClipboardReader(ILogger<ClipboardReader> log) : IDisposabl
         {
             try
             {
+                if (graceful && !worker.HasExited)
+                {
+                    try { worker.StandardInput.Close(); }
+                    catch (Exception ex) when (ex is IOException or InvalidOperationException) { }
+                    if (worker.WaitForExit(GracefulStopWaitMs)) return;
+                }
+
                 if (!worker.HasExited) worker.Kill();
             }
             catch (Exception ex) when (ex is InvalidOperationException or Win32Exception)
             {
-                log.LogDebug(ex, "Could not stop the clipboard reader.");
+                _log.LogDebug(ex, "Could not stop the clipboard reader.");
             }
         }
     }
@@ -181,8 +270,10 @@ internal sealed class ClipboardReader(ILogger<ClipboardReader> log) : IDisposabl
     {
         lock (_gate)
         {
+            if (_disposed) return;
             _disposed = true;
-            StopWorker();
+            _idleTimer.Dispose();
+            StopWorker(graceful: false);
         }
     }
 }

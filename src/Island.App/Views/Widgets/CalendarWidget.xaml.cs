@@ -39,6 +39,11 @@ public partial class CalendarWidget : UserControl
     private bool _followToday = true;
     private bool _subscribed;
     private bool _isMonthTransition;
+    private bool _hasBuilt;
+    private DateTime _builtToday;
+    private DateTime _builtShown;
+    private DateOnly? _builtSelected;
+    private bool _builtAvailable;
 
     public CalendarWidget(ShelfContext context)
     {
@@ -63,7 +68,9 @@ public partial class CalendarWidget : UserControl
             _dateTimer.Stop();
             DayGrid.BeginAnimation(UIElement.OpacityProperty, null);
             _isMonthTransition = false;
+            _hasBuilt = false;
         };
+        IsVisibleChanged += (_, _) => SyncDateTimer();
 
         Build();
     }
@@ -75,8 +82,27 @@ public partial class CalendarWidget : UserControl
         _today = DateTime.Today;
         if (_followToday) _shown = FirstOfMonth(_today);
         Subscribe();
-        Build();
-        _dateTimer.Start();
+        // Skip redundant full grid rebuild when nothing changed since construction or the last Build().
+        if (!_hasBuilt || _builtToday != _today || _builtShown != _shown
+            || _builtSelected != _selectedDate || _builtAvailable != _context.Calendar.IsAvailable)
+        {
+            Build();
+        }
+        SyncDateTimer();
+    }
+
+    private void SyncDateTimer()
+    {
+        bool wanted = IsLoaded && IsVisible;
+        if (wanted)
+        {
+            RefreshToday(DateTime.Today);
+            if (!_dateTimer.IsEnabled) _dateTimer.Start();
+        }
+        else if (_dateTimer.IsEnabled)
+        {
+            _dateTimer.Stop();
+        }
     }
 
     private void RefreshToday(DateTime today)
@@ -158,6 +184,12 @@ public partial class CalendarWidget : UserControl
             : "Não foi possível ler o calendário. Abra um dia para ver o problema de armazenamento.";
         MonthTitle.ToolTip = loadError;
         AutomationProperties.SetHelpText(this, loadError ?? "Selecione um dia para ver tarefas, eventos e aniversários.");
+
+        _hasBuilt = true;
+        _builtToday = _today;
+        _builtShown = _shown;
+        _builtSelected = _selectedDate;
+        _builtAvailable = _context.Calendar.IsAvailable;
 
         WeekdayGrid.Children.Clear();
         for (int i = 0; i < 7; i++)

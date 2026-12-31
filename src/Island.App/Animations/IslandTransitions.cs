@@ -12,10 +12,11 @@ namespace Island.App.Animations;
 /// Owns the motion of the single island shape and cross-switches its content layers.
 ///
 /// - The shape (Width, Height, CornerRadius) is driven by three closed-form springs; height is slightly slower.
-/// - A mode change swaps content in two strictly sequential phases: the outgoing layer fades and blurs out
-///   (about 100 ms), and only then does the incoming layer enter (about 160 ms). Content springs are critically
-///   damped, so content never overshoots. An optional swap hook runs in between, while nothing is visible, so an
-///   owner can change a shared layer (for example the shelf's edit presentation) without a visible jump.
+/// - Switching between different layers cross-fades them in parallel (outgoing fades/scales out while incoming enters)
+///   so the shape and content move together with no dead pause. Same-layer presentation swaps (when <c>beforeIn</c> is
+///   supplied on the active layer, e.g. Expanded <-> Customize or back-to-back notices) still run out -> beforeIn -> in
+///   so shared content never jumps visually.
+/// - On the software render path, <see cref="BlurEffect"/> is skipped on every layer to avoid expensive per-frame CPU blurs.
 /// - Everything is stepped by one shared <see cref="MotionPump"/> client; the pump detaches when all motion settles.
 /// - When <see cref="ReduceAnimations"/> is set, the shape snaps and content only cross-fades opacity.
 /// </summary>
@@ -24,19 +25,20 @@ public sealed class IslandTransitions : IFrameClient
     private enum Phase
     {
         Idle,
+        Cross,
         Out,
         In,
     }
 
-    private const double WidthSettleSeconds = 0.30;
-    private const double WidthZeta = 0.80;
-    private const double HeightSettleSeconds = 0.36;
-    private const double HeightZeta = 0.82;
-    private const double RadiusSettleSeconds = 0.30;
-    private const double RadiusZeta = 0.80;
+    private const double WidthSettleSeconds = 0.28;
+    private const double WidthZeta = 0.82;
+    private const double HeightSettleSeconds = 0.34;
+    private const double HeightZeta = 0.84;
+    private const double RadiusSettleSeconds = 0.28;
+    private const double RadiusZeta = 0.82;
 
-    private const double OutDuration = 0.10;
-    private const double InDuration = 0.16;
+    private const double OutDuration = 0.085;
+    private const double InDuration = 0.15;
     private const double ReduceOutDuration = 0.06;
     private const double ReduceInDuration = 0.06;
 
@@ -56,7 +58,6 @@ public sealed class IslandTransitions : IFrameClient
             Layer = layer;
             Scale = new ScaleTransform(1.0, 1.0);
             Translate = new TranslateTransform(0.0, 0.0);
-            Blur = new BlurEffect { Radius = 0.0 };
             layer.RenderTransformOrigin = new System.Windows.Point(0.5, 0.5);
             layer.RenderTransform = new TransformGroup { Children = { Scale, Translate } };
         }
@@ -64,7 +65,9 @@ public sealed class IslandTransitions : IFrameClient
         public UIElement Layer { get; }
         public ScaleTransform Scale { get; }
         public TranslateTransform Translate { get; }
-        public BlurEffect Blur { get; }
+        public BlurEffect? Blur { get; private set; }
+
+        public BlurEffect EnsureBlur() => Blur ??= new BlurEffect { Radius = 0.0 };
     }
 
     private readonly Border _shape;
@@ -80,6 +83,10 @@ public sealed class IslandTransitions : IFrameClient
     private readonly SpringValue _contentBlur;
     private readonly SpringValue _contentScale;
     private readonly SpringValue _contentOffsetY;
+
+    private readonly SpringValue _outOpacity;
+    private readonly SpringValue _outBlur;
+    private readonly SpringValue _outScale;
 
     private readonly SpringValue _rootOpacity;
 
@@ -98,6 +105,9 @@ public sealed class IslandTransitions : IFrameClient
     private double _rootDuration;
     private Action? _rootDone;
 
+    private static bool IsSoftwareRendering =>
+        RenderOptions.ProcessRenderMode == System.Windows.Interop.RenderMode.SoftwareOnly;
+
     public IslandTransitions(Border shape, UIElement root, IEnumerable<UIElement> layers, bool reduceAnimations,
         IEnumerable<UIElement>? noBlurLayers = null)
     {
@@ -114,6 +124,10 @@ public sealed class IslandTransitions : IFrameClient
         _contentBlur = new SpringValue(SpringValue.OmegaForSettleTime(InDuration, 1.0), 1.0, 0.0);
         _contentScale = new SpringValue(SpringValue.OmegaForSettleTime(InDuration, 1.0), 1.0, 1.0);
         _contentOffsetY = new SpringValue(SpringValue.OmegaForSettleTime(InDuration, 1.0), 1.0, 0.0);
+
+        _outOpacity = new SpringValue(SpringValue.OmegaForSettleTime(OutDuration, 1.0), 1.0, 0.0);
+        _outBlur = new SpringValue(SpringValue.OmegaForSettleTime(OutDuration, 1.0), 1.0, 0.0);
+        _outScale = new SpringValue(SpringValue.OmegaForSettleTime(OutDuration, 1.0), 1.0, 1.0);
 
         _rootOpacity = new SpringValue(SpringValue.OmegaForSettleTime(RootFadeDuration, 1.0), 1.0, 1.0);
 
@@ -149,10 +163,9 @@ public sealed class IslandTransitions : IFrameClient
     }
 
     /// <summary>
-    /// Makes <paramref name="layer"/> the visible content. A non-instant request runs the out/in swap from the
-    /// layer currently shown; repeated requests during a swap simply retarget the swap. <paramref name="beforeIn"/>
-    /// runs once while the outgoing content is hidden and the incoming one has not yet appeared; it also lets the
-    /// same layer be swapped with itself when its presentation changes.
+    /// Makes <paramref name="layer"/> the visible content. Switching between different layers cross-fades them in parallel
+    /// (with immediate retargeting if another change arrives mid-flight). Calling this with the already active layer and
+    /// a <paramref name="beforeIn"/> hook runs the sequential out -> hook -> in swap so shared layers never jump visually.
     /// </summary>
     public void ShowLayer(UIElement layer, bool instant, Action? beforeIn = null)
     {
@@ -169,15 +182,32 @@ public sealed class IslandTransitions : IFrameClient
 
         _pending = layer;
         _pendingBeforeIn = beforeIn;
-        if (_phase != Phase.Idle) return;
-        if (_current is null)
+        if (_current is null && _phase == Phase.Idle)
         {
             HardSwitch(layer, beforeIn);
             return;
         }
-        if (ReferenceEquals(_current, layer) && beforeIn is null) return;
 
-        BeginOut(_current);
+        if (_phase == Phase.Idle)
+        {
+            if (ReferenceEquals(_current, layer) && beforeIn is null) return;
+            if (ReferenceEquals(_current, layer)) BeginOut(_current);
+            else BeginCross(_current!, layer, beforeIn);
+            return;
+        }
+
+        // Already transitioning: if the target is a different layer than what is entering, retarget immediately
+        // instead of forcing the user to wait out the previous animation.
+        if (_phase == Phase.Cross && _incoming is not null && !ReferenceEquals(_incoming, layer))
+        {
+            UIElement currentIn = _incoming;
+            BeginCross(currentIn, layer, beforeIn);
+        }
+        else if (_phase == Phase.In && _incoming is not null && !ReferenceEquals(_incoming, layer))
+        {
+            UIElement currentIn = _incoming;
+            BeginCross(currentIn, layer, beforeIn);
+        }
     }
 
     /// <summary>Animates the whole island (window content) opacity; <paramref name="completed"/> runs when it settles.</summary>
@@ -224,23 +254,65 @@ public sealed class IslandTransitions : IFrameClient
         {
             busy = true;
             _phaseElapsed += dt;
-            bool isOut = _phase == Phase.Out;
-            double limit = isOut
-                ? (ReduceAnimations ? ReduceOutDuration : OutDuration)
-                : (ReduceAnimations ? ReduceInDuration : InDuration);
+            double outLimit = ReduceAnimations ? ReduceOutDuration : OutDuration;
+            double inLimit = ReduceAnimations ? ReduceInDuration : InDuration;
 
-            if (_phaseElapsed >= limit)
+            if (_phase == Phase.Cross)
             {
-                if (isOut) FinishOut();
-                else FinishIn();
+                if (_outgoing is not null)
+                {
+                    if (_phaseElapsed >= outLimit)
+                    {
+                        ResetLayer(_layers[_outgoing]);
+                        _outgoing.Visibility = Visibility.Collapsed;
+                        _outgoing = null;
+                    }
+                    else
+                    {
+                        _outOpacity.Advance(dt);
+                        _outBlur.Advance(dt);
+                        _outScale.Advance(dt);
+                        ApplyOutgoing(_outgoing);
+                    }
+                }
+
+                if (_phaseElapsed >= inLimit)
+                {
+                    if (_outgoing is not null)
+                    {
+                        ResetLayer(_layers[_outgoing]);
+                        _outgoing.Visibility = Visibility.Collapsed;
+                        _outgoing = null;
+                    }
+                    FinishIn();
+                }
+                else
+                {
+                    _contentOpacity.Advance(dt);
+                    _contentBlur.Advance(dt);
+                    _contentScale.Advance(dt);
+                    _contentOffsetY.Advance(dt);
+                    ApplyContent(_incoming);
+                }
             }
             else
             {
-                _contentOpacity.Advance(dt);
-                _contentBlur.Advance(dt);
-                _contentScale.Advance(dt);
-                _contentOffsetY.Advance(dt);
-                ApplyContent(isOut ? _outgoing : _incoming);
+                bool isOut = _phase == Phase.Out;
+                double limit = isOut ? outLimit : inLimit;
+
+                if (_phaseElapsed >= limit)
+                {
+                    if (isOut) FinishOut();
+                    else FinishIn();
+                }
+                else
+                {
+                    _contentOpacity.Advance(dt);
+                    _contentBlur.Advance(dt);
+                    _contentScale.Advance(dt);
+                    _contentOffsetY.Advance(dt);
+                    ApplyContent(isOut ? _outgoing : _incoming);
+                }
             }
         }
 
@@ -266,6 +338,59 @@ public sealed class IslandTransitions : IFrameClient
         return busy || _phase != Phase.Idle || _rootFading;
     }
 
+    private void BeginCross(UIElement from, UIElement to, Action? beforeIn)
+    {
+        // Hide any stale outgoing layer left over from a mid-flight retarget.
+        if (_outgoing is not null && !ReferenceEquals(_outgoing, from) && !ReferenceEquals(_outgoing, to))
+        {
+            ResetLayer(_layers[_outgoing]);
+            _outgoing.Visibility = Visibility.Collapsed;
+        }
+
+        bool reduce = ReduceAnimations;
+        bool useBlur = !reduce && !IsSoftwareRendering;
+        double outDuration = reduce ? ReduceOutDuration : OutDuration;
+        double inDuration = reduce ? ReduceInDuration : InDuration;
+
+        // Run the incoming layer's preparation hook before making it visible (opacity is still 0).
+        _pendingBeforeIn = null;
+        beforeIn?.Invoke();
+
+        _outgoing = from;
+        _incoming = to;
+        _current = to;
+        _phase = Phase.Cross;
+        _phaseElapsed = 0.0;
+
+        // Outgoing starts from its current visual opacity/scale (smooth retargeting) and fades out quickly.
+        double outOmega = SpringValue.OmegaForSettleTime(outDuration, 1.0);
+        _outOpacity.Retune(outOmega, 1.0);
+        _outBlur.Retune(outOmega, 1.0);
+        _outScale.Retune(outOmega, 1.0);
+        _outOpacity.Snap(Math.Clamp(from.Opacity, 0.0, 1.0));
+        _outBlur.Snap(0.0);
+        _outScale.Snap(_layers[from].Scale.ScaleX);
+        _outOpacity.SetTarget(0.0);
+        _outBlur.SetTarget(useBlur && !_noBlurLayers.Contains(from) ? OutBlur : 0.0);
+        _outScale.SetTarget(reduce ? 1.0 : OutScale);
+
+        // Incoming becomes visible at once in parallel so the shape and content enter together.
+        to.Visibility = Visibility.Visible;
+        _contentOpacity.Snap(0.0);
+        _contentBlur.Snap(useBlur && !_noBlurLayers.Contains(to) ? InBlur : 0.0);
+        _contentScale.Snap(reduce ? 1.0 : InScale);
+        _contentOffsetY.Snap(reduce ? 0.0 : InOffsetY);
+        RetuneContent(inDuration);
+        _contentOpacity.SetTarget(1.0);
+        _contentBlur.SetTarget(0.0);
+        _contentScale.SetTarget(1.0);
+        _contentOffsetY.SetTarget(0.0);
+
+        ApplyOutgoing(from);
+        ApplyContent(to);
+        MotionPump.Request(this);
+    }
+
     private void BeginOut(UIElement from)
     {
         _outgoing = from;
@@ -274,9 +399,10 @@ public sealed class IslandTransitions : IFrameClient
         _phaseElapsed = 0.0;
 
         bool reduce = ReduceAnimations;
+        bool useBlur = !reduce && !IsSoftwareRendering && !_noBlurLayers.Contains(from);
         RetuneContent(reduce ? ReduceOutDuration : OutDuration);
         _contentOpacity.SetTarget(0.0);
-        _contentBlur.SetTarget(reduce ? 0.0 : OutBlur);
+        _contentBlur.SetTarget(useBlur ? OutBlur : 0.0);
         _contentScale.SetTarget(reduce ? 1.0 : OutScale);
         _contentOffsetY.SetTarget(0.0);
         MotionPump.Request(this);
@@ -309,8 +435,9 @@ public sealed class IslandTransitions : IFrameClient
         next.Visibility = Visibility.Visible;
 
         bool reduce = ReduceAnimations;
+        bool useBlur = !reduce && !IsSoftwareRendering && !_noBlurLayers.Contains(next);
         _contentOpacity.Snap(0.0);
-        _contentBlur.Snap(reduce ? 0.0 : InBlur);
+        _contentBlur.Snap(useBlur ? InBlur : 0.0);
         _contentScale.Snap(reduce ? 1.0 : InScale);
         _contentOffsetY.Snap(reduce ? 0.0 : InOffsetY);
         RetuneContent(reduce ? ReduceInDuration : InDuration);
@@ -331,11 +458,12 @@ public sealed class IslandTransitions : IFrameClient
         if (finished is not null) ResetLayer(_layers[finished]);
         ResetContentSprings();
 
-        // A different layer requested meanwhile, or a same-layer swap hook, needs another out phase.
+        // A different layer requested meanwhile, or a same-layer swap hook, needs another transition.
         if (_current is not null && _pending is not null
             && (!ReferenceEquals(_pending, _current) || _pendingBeforeIn is not null))
         {
-            BeginOut(_current);
+            if (ReferenceEquals(_pending, _current)) BeginOut(_current);
+            else BeginCross(_current, _pending, _pendingBeforeIn);
         }
     }
 
@@ -387,18 +515,48 @@ public sealed class IslandTransitions : IFrameClient
     {
         if (element is null || !_layers.TryGetValue(element, out LayerState? state)) return;
 
-        // Large layers (Shelf/Clipboard) skip the BlurEffect: it is expensive on the software render path and the
-        // opacity + scale transition already reads as a cross-fade. Small layers keep their blur.
-        double blur = _noBlurLayers.Contains(element) ? 0.0 : Math.Max(0.0, _contentBlur.Current);
+        // Skip BlurEffect on large layers and on the software render path (per-frame CPU Gaussian blur is very slow).
+        bool useBlur = !IsSoftwareRendering && !_noBlurLayers.Contains(element);
+        double blur = useBlur ? Math.Max(0.0, _contentBlur.Current) : 0.0;
         element.Opacity = Math.Clamp(_contentOpacity.Current, 0.0, 1.0);
-        state.Blur.Radius = blur;
-        // Effect is only attached during the transition so text is rendered crisp at rest.
-        element.Effect = blur > 0.05 ? state.Blur : null;
+        if (blur > 0.05)
+        {
+            BlurEffect effect = state.EnsureBlur();
+            effect.Radius = blur;
+            element.Effect = effect;
+        }
+        else if (element.Effect is not null)
+        {
+            element.Effect = null;
+        }
 
         double scale = _contentScale.Current;
         state.Scale.ScaleX = scale;
         state.Scale.ScaleY = scale;
         state.Translate.Y = _contentOffsetY.Current;
+    }
+
+    private void ApplyOutgoing(UIElement? element)
+    {
+        if (element is null || !_layers.TryGetValue(element, out LayerState? state)) return;
+
+        bool useBlur = !IsSoftwareRendering && !_noBlurLayers.Contains(element);
+        double blur = useBlur ? Math.Max(0.0, _outBlur.Current) : 0.0;
+        element.Opacity = Math.Clamp(_outOpacity.Current, 0.0, 1.0);
+        if (blur > 0.05)
+        {
+            BlurEffect effect = state.EnsureBlur();
+            effect.Radius = blur;
+            element.Effect = effect;
+        }
+        else if (element.Effect is not null)
+        {
+            element.Effect = null;
+        }
+
+        double scale = _outScale.Current;
+        state.Scale.ScaleX = scale;
+        state.Scale.ScaleY = scale;
     }
 
     private static void ResetLayer(LayerState state)
@@ -408,7 +566,7 @@ public sealed class IslandTransitions : IFrameClient
         state.Scale.ScaleX = 1.0;
         state.Scale.ScaleY = 1.0;
         state.Translate.Y = 0.0;
-        state.Blur.Radius = 0.0;
+        if (state.Blur is not null) state.Blur.Radius = 0.0;
     }
 }
 

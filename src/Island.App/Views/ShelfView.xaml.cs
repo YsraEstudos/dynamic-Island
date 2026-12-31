@@ -47,28 +47,25 @@ public partial class ShelfView : System.Windows.Controls.UserControl, IFrameClie
     private const int LiftZIndex = 10;
     private const int GhostZIndex = 30;
     private const double PageSlideOffset = 28.0;
-    private static readonly TimeSpan PageOutDuration = TimeSpan.FromMilliseconds(120);
-    private static readonly TimeSpan PageInDuration = TimeSpan.FromMilliseconds(180);
 
     private IslandViewModel? _vm;
     private readonly Dictionary<string, ShelfCard> _cards = new(StringComparer.Ordinal);
     private readonly List<ShelfCard> _all = new();                 // every card, stepped by the frame pump
-    private readonly HashSet<string> _warmed = new(StringComparer.Ordinal); // cards that already had a layout pass
+    private readonly HashSet<string> _warmed = new(StringComparer.Ordinal); // cards already created & attached
     private readonly Dictionary<string, double> _slotX = new(StringComparer.Ordinal);
-    private readonly TranslateTransform _pageOffset = new();       // slides the cards when the row changes
+    private readonly TranslateTransform _pageOffset = new();
     private List<List<string>> _savedRows = new() { new List<string>() };    // rows as saved; never empty
     private List<List<string>> _workingRows = new() { new List<string>() };  // rows being edited; never empty
     private int _page;                                             // index of the row on screen
     private List<string>? _preview;                                // order of the row on screen during a drag, else null
     private bool _editing;
-    private bool _sliding;
-    private int _slideToken;
     private Press? _press;
     private Drag? _drag;
     private bool _panning;                                         // a tile press became a sideways pan of the tray
     private double _panStartX;
     private double _panStartOffset;
     private bool _warmScheduled;
+    private int _nextWarmPage;
 
     public ShelfView()
     {
@@ -144,15 +141,14 @@ public partial class ShelfView : System.Windows.Controls.UserControl, IFrameClie
         }
     }
 
-    /// <summary>Moves to the neighbouring row with a slide. False at the first or last row, or while a drag or slide runs.</summary>
+    /// <summary>Moves to the neighbouring row with a retargetable cross-slide. False only at the first or last row, or during a drag.</summary>
     public bool TryMovePage(int delta)
     {
-        if (_vm is null || _sliding || _drag is not null || _press is not null) return false;
+        if (_vm is null || _drag is not null || _press is not null) return false;
 
         int target = _page + delta;
         if (target < 0 || target >= Rows.Count) return false;
 
-        WarmPage(target);
         SlidePage(delta, () => _page = target);
         return true;
     }
@@ -162,43 +158,55 @@ public partial class ShelfView : System.Windows.Controls.UserControl, IFrameClie
     {
         CancelSlide();
         _page = Math.Clamp(page, 0, Rows.Count - 1);
-        WarmPage(_page);
+        EnsurePageCards(_page);
         Relayout(instant: true);
     }
 
-    /// <summary>
-    /// Creates and lays out a row's cards before they are shown, so entering the row costs no XAML load or first
-    /// layout at the middle of the slide. The cards are taken off the canvas again; only their layout is kept.
-    /// </summary>
-    private void WarmPage(int page)
+    /// <summary>Schedules incremental idle pre-warming starting at page 0 so the first open never stalls on XAML load.</summary>
+    public void SchedulePrewarm()
     {
-        if (_vm is null) return;
-        List<List<string>> rows = Rows;
-        if (page < 0 || page >= rows.Count) return;
+        if (_warmScheduled || _vm is null) return;
+        _nextWarmPage = 0;
+        ScheduleWarmStep();
+    }
 
-        List<ShelfCard>? added = null;
+    /// <summary>
+    /// Creates and attaches a row's cards hidden (<see cref="Visibility.Collapsed"/>) so entering the row later
+    /// pays no XAML parse, constructor or Loaded/Unloaded churn, and needs no synchronous UpdateLayout().
+    /// </summary>
+    private bool EnsurePageCards(int page)
+    {
+        if (_vm is null) return false;
+        List<List<string>> rows = Rows;
+        if (page < 0 || page >= rows.Count) return false;
+
+        bool createdAny = false;
         foreach (WidgetDescriptor descriptor in IslandShapeTable.Resolve(rows[page]))
         {
             if (_warmed.Contains(descriptor.Id) || IsDragged(descriptor.Id)) continue;
 
             ShelfCard card = GetCard(descriptor);
-            if (IsOnCanvas(card) || card.Mode != CardMode.Normal) continue;
-
-            WidgetCanvas.Children.Add(card.Root);
-            (added ??= new List<ShelfCard>()).Add(card);
+            if (!IsOnCanvas(card))
+            {
+                card.Root.Visibility = System.Windows.Visibility.Collapsed;
+                card.Root.IsHitTestVisible = false;
+                WidgetCanvas.Children.Add(card.Root);
+                createdAny = true;
+            }
+            _warmed.Add(descriptor.Id);
         }
-        if (added is null) return;
-
-        UpdateLayout();
-        foreach (ShelfCard card in added)
-        {
-            if (IsOnCanvas(card)) WidgetCanvas.Children.Remove(card.Root);
-            _warmed.Add(card.Id);
-        }
+        return createdAny;
     }
 
-    /// <summary>Warms the rows off screen while the shelf is open; a row the user reaches sooner is warmed on demand.</summary>
+    /// <summary>Warms rows one per idle turn so page 0 is ready before the first click without stalling the UI thread.</summary>
     private void ScheduleWarm()
+    {
+        if (_warmScheduled || _vm is null) return;
+        _nextWarmPage = 0;
+        ScheduleWarmStep();
+    }
+
+    private void ScheduleWarmStep()
     {
         if (_warmScheduled || _vm is null) return;
 
@@ -206,11 +214,16 @@ public partial class ShelfView : System.Windows.Controls.UserControl, IFrameClie
         Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, new Action(() =>
         {
             _warmScheduled = false;
-            if (!IsVisible || _sliding || _drag is not null || _press is not null) return;
+            if (_drag is not null || _press is not null) return;
 
-            for (int i = 0; i < Rows.Count; i++)
+            while (_nextWarmPage < Rows.Count)
             {
-                if (i != _page) WarmPage(i);
+                int page = _nextWarmPage++;
+                if (EnsurePageCards(page))
+                {
+                    if (_nextWarmPage < Rows.Count) ScheduleWarmStep();
+                    return;
+                }
             }
         }));
     }
@@ -312,11 +325,22 @@ public partial class ShelfView : System.Windows.Controls.UserControl, IFrameClie
             }
             if (!IsOnCanvas(card))
             {
-                // A card entering the row appears in place, small and transparent, then springs to full size.
+                // First time attached: add to canvas and appear in place.
+                card.Root.Visibility = System.Windows.Visibility.Visible;
+                card.Root.IsHitTestVisible = true;
                 WidgetCanvas.Children.Add(card.Root);
+                _warmed.Add(descriptor.Id);
+                card.Pose(lefts[i], 0.0, snap ? 1.0 : AppearScale, snap ? 1.0 : 0.0, instant: true);
+            }
+            else if (card.Root.Visibility != System.Windows.Visibility.Visible)
+            {
+                // Kept warm & collapsed on the canvas: show without firing Loaded/Unloaded.
+                card.Root.Visibility = System.Windows.Visibility.Visible;
+                card.Root.IsHitTestVisible = true;
                 card.Pose(lefts[i], 0.0, snap ? 1.0 : AppearScale, snap ? 1.0 : 0.0, instant: true);
             }
             card.SetEditing(_editing);
+            card.Tune(follow: false);
             card.Pose(lefts[i], 0.0, 1.0, 1.0, snap);
         }
 
@@ -324,12 +348,21 @@ public partial class ShelfView : System.Windows.Controls.UserControl, IFrameClie
         {
             if (card.Mode == CardMode.Normal && !placed.Contains(card.Id) && IsOnCanvas(card))
             {
-                WidgetCanvas.Children.Remove(card.Root);
+                HideCard(card);
             }
         }
 
         UpdatePageDots();
         MotionPump.Request(this);
+    }
+
+    private static void HideCard(ShelfCard card)
+    {
+        card.Mode = CardMode.Normal;
+        card.Completion = null;
+        card.Root.BeginAnimation(UIElement.OpacityProperty, null);
+        card.Root.Visibility = System.Windows.Visibility.Collapsed;
+        card.Root.IsHitTestVisible = false;
     }
 
     /// <summary>One dot per row, the row on screen bright. Hidden when there is a single row.</summary>
@@ -424,8 +457,8 @@ public partial class ShelfView : System.Windows.Controls.UserControl, IFrameClie
 
     private void Detach(ShelfCard card)
     {
-        if (IsOnCanvas(card)) WidgetCanvas.Children.Remove(card.Root);
-        card.Mode = CardMode.Normal;
+        if (IsOnCanvas(card)) HideCard(card);
+        else card.Mode = CardMode.Normal;
     }
 
     private void RemoveGhost(ShelfCard ghost)
@@ -447,8 +480,10 @@ public partial class ShelfView : System.Windows.Controls.UserControl, IFrameClie
     // ---- Row slide ------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// Changes the row on screen: the canvas slides out and fades (up for a row below, down for one above), the
-    /// row changes while it is hidden, then the new row slides in from the other side. Reduced motion just switches.
+    /// Cross-slides between rows on the unified <see cref="MotionPump"/>: outgoing cards slide and fade out while
+    /// incoming cards enter from the opposite side in parallel, and the island shape resizes at the same moment.
+    /// Retargetable mid-flight with continuous spring position and velocity; cards stay attached (Collapsed) to avoid
+    /// WPF Loaded/Unloaded churn.
     /// </summary>
     private void SlidePage(int direction, Action change)
     {
@@ -460,51 +495,85 @@ public partial class ShelfView : System.Windows.Controls.UserControl, IFrameClie
             return;
         }
 
-        int token = ++_slideToken;
-        _sliding = true;
-        AnimatePage(0.0, -direction * PageSlideOffset, 1.0, 0.0, PageOutDuration,
-            new QuarticEase { EasingMode = EasingMode.EaseIn }, () =>
-            {
-                if (token != _slideToken) return;
-
-                change();
-                Relayout(instant: true);
-                LayoutChanged?.Invoke();
-                AnimatePage(direction * PageSlideOffset, 0.0, 0.0, 1.0, PageInDuration,
-                    new CubicEase { EasingMode = EasingMode.EaseOut }, () =>
-                    {
-                        if (token == _slideToken) _sliding = false;
-                    });
-            });
-    }
-
-    /// <summary>Animates the canvas offset and opacity; <paramref name="done"/> runs when the slide settles.</summary>
-    private void AnimatePage(double fromY, double toY, double fromOpacity, double toOpacity,
-        TimeSpan duration, IEasingFunction easing, Action done)
-    {
-        var slide = new DoubleAnimation(fromY, toY, duration) { EasingFunction = easing };
-        var fade = new DoubleAnimation(fromOpacity, toOpacity, duration) { EasingFunction = easing };
-        slide.Completed += (_, _) =>
+        int dir = direction >= 0 ? 1 : -1;
+        var outgoing = new List<ShelfCard>();
+        foreach (ShelfCard card in _cards.Values)
         {
-            _pageOffset.Y = toY;
-            WidgetCanvas.Opacity = toOpacity;
-            _pageOffset.BeginAnimation(TranslateTransform.YProperty, null);
-            WidgetCanvas.BeginAnimation(UIElement.OpacityProperty, null);
-            done();
-        };
-        _pageOffset.BeginAnimation(TranslateTransform.YProperty, slide);
-        WidgetCanvas.BeginAnimation(UIElement.OpacityProperty, fade);
+            if (IsOnCanvas(card) && card.Root.Visibility == System.Windows.Visibility.Visible && card.Mode != CardMode.Dragging)
+            {
+                outgoing.Add(card);
+            }
+        }
+
+        change();
+        LayoutChanged?.Invoke();
+
+        IReadOnlyList<WidgetDescriptor> seq = IslandShapeTable.Resolve(Sequence());
+        double[] lefts = Lefts(seq, TargetWidth(seq.Select(d => d.Id)));
+        _slotX.Clear();
+        var incomingIds = new HashSet<string>(StringComparer.Ordinal);
+
+        for (int i = 0; i < seq.Count; i++)
+        {
+            WidgetDescriptor descriptor = seq[i];
+            _slotX[descriptor.Id] = lefts[i];
+            incomingIds.Add(descriptor.Id);
+            if (IsDragged(descriptor.Id)) continue;
+
+            ShelfCard card = GetCard(descriptor);
+            bool alreadyVisible = IsOnCanvas(card) && card.Root.Visibility == System.Windows.Visibility.Visible;
+            if (!IsOnCanvas(card))
+            {
+                WidgetCanvas.Children.Add(card.Root);
+                _warmed.Add(descriptor.Id);
+            }
+
+            card.Mode = CardMode.Normal;
+            card.Completion = null;
+            card.Root.BeginAnimation(UIElement.OpacityProperty, null);
+            card.Root.Visibility = System.Windows.Visibility.Visible;
+            card.Root.IsHitTestVisible = true;
+            card.SetEditing(_editing);
+
+            if (!alreadyVisible)
+            {
+                card.Pose(lefts[i], dir * PageSlideOffset, 1.0, 0.0, instant: true);
+            }
+            card.TuneSlide();
+            card.Pose(lefts[i], 0.0, 1.0, 1.0, instant: false);
+        }
+
+        foreach (ShelfCard card in outgoing)
+        {
+            if (incomingIds.Contains(card.Id)) continue;
+            card.Mode = CardMode.Leaving;
+            card.Root.IsHitTestVisible = false;
+            card.TuneSlide();
+            card.Pose(card.X.Target, -dir * PageSlideOffset, 1.0, 0.0, instant: false);
+            ShelfCard leaving = card;
+            card.Completion = () => HideCard(leaving);
+        }
+
+        UpdatePageDots();
+        MotionPump.Request(this);
     }
 
-    /// <summary>Stops a running slide at once and resets the canvas.</summary>
+    /// <summary>Stops any running slide at once, hiding leaving cards and settling visible ones.</summary>
     private void CancelSlide()
     {
-        _slideToken++;
-        _sliding = false;
-        _pageOffset.BeginAnimation(TranslateTransform.YProperty, null);
-        WidgetCanvas.BeginAnimation(UIElement.OpacityProperty, null);
         _pageOffset.Y = 0.0;
-        WidgetCanvas.Opacity = 1.0;
+        foreach (ShelfCard card in _cards.Values)
+        {
+            if (card.Mode == CardMode.Leaving)
+            {
+                HideCard(card);
+            }
+            else if (IsOnCanvas(card) && card.Root.Visibility == System.Windows.Visibility.Visible)
+            {
+                card.Completion = null;
+                card.Pose(card.X.Target, 0.0, 1.0, 1.0, instant: true);
+            }
+        }
     }
 
     // ---- Tray -----------------------------------------------------------------------------------------------
@@ -645,7 +714,7 @@ public partial class ShelfView : System.Windows.Controls.UserControl, IFrameClie
 
     private void OnCardPressed(ShelfCard card, MouseButtonEventArgs e)
     {
-        if (!_editing || _drag is not null || _sliding) return;
+        if (!_editing || _drag is not null) return;
 
         _press = new Press(card.Root, e.GetPosition(this), card: card);
         card.Root.CaptureMouse();
@@ -653,7 +722,7 @@ public partial class ShelfView : System.Windows.Controls.UserControl, IFrameClie
 
     private void OnTilePressed(WidgetDescriptor descriptor, FrameworkElement tile, MouseButtonEventArgs e)
     {
-        if (!_editing || _drag is not null || _sliding) return;
+        if (!_editing || _drag is not null) return;
 
         bool addable = !_workingRows.Any(row => row.Contains(descriptor.Id));
         _press = new Press(tile, e.GetPosition(this), tile: descriptor, addable: addable);
@@ -1021,6 +1090,8 @@ public partial class ShelfView : System.Windows.Controls.UserControl, IFrameClie
         card.Mode = CardMode.Normal;
         card.Tune(follow: false);
         card.SetEditing(true);
+        card.Root.Visibility = System.Windows.Visibility.Visible;
+        card.Root.IsHitTestVisible = true;
         if (!IsOnCanvas(card)) WidgetCanvas.Children.Add(card.Root);
         card.Pose(ghost.X.Current, ghost.Y.Current, ghost.Scale.Current, 0.0, instant: true);
         Relayout(instant: false);

@@ -32,6 +32,7 @@ public partial class MixerWidget : UserControl, IFrameClient
     private IReadOnlyList<AppAudioSession> _ordered = Array.Empty<AppAudioSession>();
     private IDisposable? _metering;
     private bool _subscribed;
+    private bool _dirty;
     private int _offset;
 
     public MixerWidget(ShelfContext context)
@@ -55,7 +56,15 @@ public partial class MixerWidget : UserControl, IFrameClient
         };
         Loaded += (_, _) => Subscribe();
         Unloaded += (_, _) => Unsubscribe();
-        IsVisibleChanged += (_, _) => SyncMetering();
+        IsVisibleChanged += (_, _) =>
+        {
+            SyncMetering();
+            if (IsVisible && _dirty)
+            {
+                _dirty = false;
+                Refresh();
+            }
+        };
     }
 
     public bool OnFrame(double dt)
@@ -87,7 +96,16 @@ public partial class MixerWidget : UserControl, IFrameClient
         ReleaseMetering();
     }
 
-    private void OnMixerChanged(object? sender, EventArgs e) => _signal.Signal();
+    private void OnMixerChanged(object? sender, EventArgs e)
+    {
+        if (Dispatcher.CheckAccess() && !IsVisible)
+        {
+            _dirty = true;
+            return;
+        }
+        _dirty = true;
+        _signal.Signal();
+    }
 
     private void OnMixerPeaksChanged(object? sender, EventArgs e) => _peakSignal.Signal();
 
@@ -107,6 +125,13 @@ public partial class MixerWidget : UserControl, IFrameClient
 
     private void Refresh()
     {
+        if (_subscribed && !IsVisible)
+        {
+            _dirty = true;
+            return;
+        }
+        _dirty = false;
+
         _ordered = AudioSessionOrdering.Order(_mixer.Sessions, ForegroundProcess.CurrentId());
 
         int clamped = AudioListPaging.Clamp(_offset, _ordered.Count);

@@ -26,6 +26,7 @@ internal sealed class MdnsDiscovery : IPeerSource
     public const string ServiceType = "_guardion-connect._tcp.local.";
     public static readonly IPAddress MulticastGroup = IPAddress.Parse("224.0.0.251");
 
+    private const int QueryEveryCycles = 6;
     private const uint RecordTtlSeconds = 120;
 
     private readonly DiscoveryOptions _options;
@@ -34,7 +35,10 @@ internal sealed class MdnsDiscovery : IPeerSource
     private readonly object _gate = new();
     private readonly Dictionary<string, Entry> _peers = new(StringComparer.OrdinalIgnoreCase);
     private readonly SourceRateLimiter _limiter;
+    private readonly SemaphoreSlim _powerWake = new(0, 1);
     private CancellationTokenSource? _stop;
+    private volatile bool _suspended;
+    private volatile bool _onBattery;
 
     private Socket? _socket;
     private Task? _receiveTask;
@@ -62,6 +66,20 @@ internal sealed class MdnsDiscovery : IPeerSource
     public int Port => _options.Port;
 
     public bool IsRunning => _running;
+
+    /// <summary>Suspends announcements while the session is locked/asleep and slows them on battery.</summary>
+    public void SetPowerState(bool suspended, bool onBattery)
+    {
+        bool wasSuspended = _suspended;
+        _suspended = suspended;
+        _onBattery = onBattery;
+        if (wasSuspended && !suspended && _powerWake.CurrentCount == 0)
+        {
+            try { _powerWake.Release(); }
+            catch (SemaphoreFullException) { }
+            catch (ObjectDisposedException) { }
+        }
+    }
 
     public long Revision
     {
@@ -425,12 +443,22 @@ internal sealed class MdnsDiscovery : IPeerSource
         int cycles = 0;
         while (!token.IsCancellationRequested)
         {
+            if (_suspended)
+            {
+                try { await _powerWake.WaitAsync(token).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }
+                continue;
+            }
+
             SendAnnouncement(socket);
-            SendQuery();
-            if (++cycles % 20 == 0) SendQuery();
+            if (cycles == 0 || cycles % QueryEveryCycles == 0) SendQuery();
+            cycles++;
+
+            double baseMs = _onBattery ? _options.AnnounceInterval.TotalMilliseconds * 2.0 : _options.AnnounceInterval.TotalMilliseconds;
             double factor = 0.8 + Random.Shared.NextDouble() * 0.4;
-            var delay = TimeSpan.FromMilliseconds(Math.Max(700, _options.AnnounceInterval.TotalMilliseconds * factor));
-            await Task.Delay(delay, token).ConfigureAwait(false);
+            var delay = TimeSpan.FromMilliseconds(Math.Max(700, baseMs * factor));
+            try { await _powerWake.WaitAsync(delay, token).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }
         }
     }
 
@@ -558,6 +586,7 @@ internal sealed class MdnsDiscovery : IPeerSource
     {
         Stop();
         _limiter.Clear();
+        _powerWake.Dispose();
     }
 
     private sealed class Entry

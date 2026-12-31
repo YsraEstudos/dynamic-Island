@@ -57,6 +57,7 @@ public partial class PomodoroWidget : UserControl
     private string _shownForecast = string.Empty;
     private Brush? _shownScheduleBrush;
     private bool _warningAnimated;
+    private bool _dirty;
     private DispatcherTimer? _forecastTimer;
 
     public PomodoroWidget(ShelfContext ctx)
@@ -102,6 +103,7 @@ public partial class PomodoroWidget : UserControl
 
         Loaded += (_, _) => Subscribe();
         Unloaded += (_, _) => Unsubscribe();
+        IsVisibleChanged += (_, _) => OnVisibilityChanged();
     }
 
     private void Subscribe()
@@ -120,6 +122,7 @@ public partial class PomodoroWidget : UserControl
         _subscribed = true;
         AngryPill.ToolTip = DesktopTooltip(AngryDesktopLock.ParseDesktopId(_ctx.Settings().PomodoroAngryDesktopId));
         _forecastTimer ??= CreateForecastTimer();
+        _dirty = true;
         Refresh();
     }
 
@@ -138,27 +141,76 @@ public partial class PomodoroWidget : UserControl
         }
         _subscribed = false;
         _forecastTimer?.Stop();
+        StopWarningAnimation();
+    }
+
+    private void OnVisibilityChanged()
+    {
+        if (!_subscribed) return;
+        if (IsVisible)
+        {
+            if (_dirty) Refresh();
+            else SyncForecastAndWarning();
+        }
+        else
+        {
+            _forecastTimer?.Stop();
+            StopWarningAnimation();
+        }
+    }
+
+    private void StopWarningAnimation()
+    {
+        if (!_warningAnimated) return;
         SessionSummary.BeginAnimation(OpacityProperty, null);
         _warningAnimated = false;
     }
 
-    /// <summary>Arbitrary thread.</summary>
-    private void OnPomodoroChanged() => _signal.Signal();
+    private void SyncForecastAndWarning()
+    {
+        PomodoroTimer timer = _ctx.Pomodoro;
+        if (_forecastTimer is not null)
+        {
+            bool wantTicks = _subscribed && IsLoaded && IsVisible && !timer.IsRunning;
+            if (wantTicks && !_forecastTimer.IsEnabled) _forecastTimer.Start();
+            else if (!wantTicks && _forecastTimer.IsEnabled) _forecastTimer.Stop();
+        }
+
+        FocusTaskReview? review = _ctx.FocusTasks?.PendingReview;
+        FocusTask? task = review?.Task ?? _ctx.FocusTasks?.ActiveTask;
+        bool warning = timer.IsPreparingForBreak && review is null && task is null;
+        bool animate = warning && !_ctx.Settings().ReduceAnimations && SystemParameters.ClientAreaAnimation && IsLoaded && IsVisible;
+        if (animate == _warningAnimated) return;
+        _warningAnimated = animate;
+        SessionSummary.BeginAnimation(OpacityProperty, animate
+            ? new DoubleAnimation(0.55, 1, TimeSpan.FromSeconds(1.2)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever }
+            : null);
+    }
 
     /// <summary>Arbitrary thread.</summary>
-    private void OnLockChanged() => _signal.Signal();
+    private void OnPomodoroChanged() => SignalRefresh();
 
     /// <summary>Arbitrary thread.</summary>
-    private void OnScheduleChanged() => _signal.Signal();
+    private void OnLockChanged() => SignalRefresh();
 
     /// <summary>Arbitrary thread.</summary>
-    private void OnTasksChanged() => _signal.Signal();
+    private void OnScheduleChanged() => SignalRefresh();
 
     /// <summary>Arbitrary thread.</summary>
-    private void OnTaskReviewChanged(FocusTaskReview review) => _signal.Signal();
+    private void OnTasksChanged() => SignalRefresh();
 
     /// <summary>Arbitrary thread.</summary>
-    private void OnTaskReviewResolved() => _signal.Signal();
+    private void OnTaskReviewChanged(FocusTaskReview review) => SignalRefresh();
+
+    /// <summary>Arbitrary thread.</summary>
+    private void OnTaskReviewResolved() => SignalRefresh();
+
+    private void SignalRefresh()
+    {
+        _dirty = true;
+        if (Dispatcher.CheckAccess() && !IsVisible) return;
+        _signal.Signal();
+    }
 
     /// <summary>Ticks the forecast clock while the timer is stopped; a running timer already refreshes on every change.</summary>
     private DispatcherTimer CreateForecastTimer()
@@ -170,6 +222,16 @@ public partial class PomodoroWidget : UserControl
 
     private void Refresh()
     {
+        // When subscribed and hidden on the UI thread, defer UI updates until the widget becomes visible again.
+        if (_subscribed && !IsVisible)
+        {
+            _dirty = true;
+            _forecastTimer?.Stop();
+            StopWarningAnimation();
+            return;
+        }
+        _dirty = false;
+
         PomodoroTimer timer = _ctx.Pomodoro;
         IslandSettings settings = _ctx.Settings();
         bool running = timer.IsRunning;
@@ -256,10 +318,10 @@ public partial class PomodoroWidget : UserControl
         Ruler.Opacity = rulerFixed ? 0.4 : 1.0;
         RefreshSessionSummary(timer, settings, running, planActive);
 
-        // The forecast clock only needs ticking while the timer is stopped; a running timer refreshes on every change.
+        // The forecast clock only needs ticking while the widget is on screen and stopped; a running timer refreshes on every change.
         if (_forecastTimer is not null)
         {
-            bool wantTicks = _subscribed && !running;
+            bool wantTicks = _subscribed && IsLoaded && IsVisible && !running;
             if (wantTicks && !_forecastTimer.IsEnabled) _forecastTimer.Start();
             else if (!wantTicks && _forecastTimer.IsEnabled) _forecastTimer.Stop();
         }
@@ -317,7 +379,7 @@ public partial class PomodoroWidget : UserControl
         SessionSummary.ToolTip = task is null ? goal : $"Tarefa: {task.Title} · clique para abrir as tarefas";
         SessionSummary.Background = warning || reviewPending ? OrangeSoft : null;
         PlayButton.ToolTip = timer.IsAwaitingNextPhase ? "Iniciar próxima etapa" : running ? "Pausar" : "Iniciar";
-        bool animate = warning && !settings.ReduceAnimations && SystemParameters.ClientAreaAnimation && IsLoaded;
+        bool animate = warning && !settings.ReduceAnimations && SystemParameters.ClientAreaAnimation && IsLoaded && IsVisible;
         if (animate == _warningAnimated) return;
         _warningAnimated = animate;
         SessionSummary.BeginAnimation(OpacityProperty, animate

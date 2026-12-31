@@ -42,12 +42,14 @@ internal sealed class ShelfCard
 
     private static readonly double SlotOmega = SpringValue.OmegaForSettleTime(0.28, SlotZeta);
     private static readonly double FollowOmega = SpringValue.OmegaForSettleTime(0.16, FollowZeta);
+    private static readonly double SlideOmega = SpringValue.OmegaForSettleTime(0.22, 0.88);
     private static readonly double ScaleOmega = SpringValue.OmegaForSettleTime(0.24, 0.8);
-    private static readonly double OpacityOmega = SpringValue.OmegaForSettleTime(0.2, 1.0);
+    private static readonly double OpacityOmega = SpringValue.OmegaForSettleTime(0.18, 1.0);
 
     private static readonly Brush DashBrush = CreateDashBrush();
 
-    private readonly ScaleTransform _transform = new(1.0, 1.0);
+    private readonly ScaleTransform _scale = new(1.0, 1.0);
+    private readonly TranslateTransform _translate = new(0.0, 0.0);
     private readonly System.Windows.Shapes.Rectangle _dashes;
     private readonly Border? _badge;
 
@@ -76,6 +78,10 @@ internal sealed class ShelfCard
             Visibility = System.Windows.Visibility.Collapsed,
         };
 
+        var transform = new TransformGroup();
+        transform.Children.Add(_scale);
+        transform.Children.Add(_translate);
+
         // Transparent background makes the whole card a press target; the widget itself is non-interactive in edit mode.
         Root = new Grid
         {
@@ -83,8 +89,10 @@ internal sealed class ShelfCard
             Height = WidgetCatalog.WidgetHeight,
             Background = Brushes.Transparent,
             RenderTransformOrigin = new Point(0.5, 0.5),
-            RenderTransform = _transform,
+            RenderTransform = transform,
         };
+        Canvas.SetLeft(Root, 0.0);
+        Canvas.SetTop(Root, 0.0);
         Root.Children.Add(content);
         Root.Children.Add(_dashes);
 
@@ -156,6 +164,12 @@ internal sealed class ShelfCard
         Y.Retune(omega, zeta);
     }
 
+    /// <summary>Tuning for page cross-slide transitions (snappy, critically damped vertical glide).</summary>
+    public void TuneSlide()
+    {
+        Y.Retune(SlideOmega, 0.88);
+    }
+
     /// <summary>Advances the springs by <paramref name="dt"/> seconds and records whether any is still moving.</summary>
     public void Step(double dt)
     {
@@ -166,13 +180,13 @@ internal sealed class ShelfCard
         Busy = !(x && y && scale && opacity);
     }
 
-    /// <summary>Writes the spring values to the element.</summary>
+    /// <summary>Writes the spring values via RenderTransform so moving cards never triggers Canvas Arrange.</summary>
     public void Apply()
     {
-        Canvas.SetLeft(Root, X.Current);
-        Canvas.SetTop(Root, RestTop + Y.Current);
-        _transform.ScaleX = Scale.Current;
-        _transform.ScaleY = Scale.Current;
+        _translate.X = X.Current;
+        _translate.Y = RestTop + Y.Current;
+        _scale.ScaleX = Scale.Current;
+        _scale.ScaleY = Scale.Current;
         Root.Opacity = Math.Clamp(Opacity.Current, 0.0, 1.0);
     }
 

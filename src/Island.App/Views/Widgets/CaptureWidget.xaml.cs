@@ -70,6 +70,7 @@ public partial class CaptureWidget : UserControl
 
         Loaded += (_, _) => Subscribe();
         Unloaded += (_, _) => Unsubscribe();
+        IsVisibleChanged += (_, _) => Refresh();
     }
 
     private void Subscribe()
@@ -122,17 +123,19 @@ public partial class CaptureWidget : UserControl
         RecordButton.LabelText = recording ? "Parar" : "Gravar";
         RecordButton.IsEnabled = phase is RecordingPhase.Idle or RecordingPhase.Recording;
 
-        UpdateTimer();
-        if (recording)
+        bool shown = IsLoaded && IsVisible;
+        if (recording && shown)
         {
+            UpdateTimer();
             _elapsedTimer.Start();
         }
         else
         {
             _elapsedTimer.Stop();
+            if (recording) UpdateTimer();
         }
 
-        if (recording && !reduce) StartPulse();
+        if (recording && shown && !reduce) StartPulse();
         else StopPulse();
 
         ShowLatest(_capture.LastScreenshotPath, reduce);

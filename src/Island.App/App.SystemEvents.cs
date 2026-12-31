@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Runtime;
 using Island.App.Audio;
 using System.Windows;
 using System.Windows.Input;
@@ -43,6 +44,19 @@ namespace Island.App;
 
 public partial class App : System.Windows.Application
 {
+    private bool _sessionLocked;
+    private bool _onBattery;
+
+    private static bool IsOnBattery() =>
+        System.Windows.Forms.SystemInformation.PowerStatus.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Offline;
+
+    private void ApplyPowerState()
+    {
+        if (_services?.GetService<IDisplayService>() is FullscreenDetector detector)
+            detector.SetPowerState(_sessionLocked, _onBattery);
+        _services?.GetService<GuardExtensionWatchdogService>()?.SetPowerState(_sessionLocked, _onBattery);
+        _sysGuard?.SetPowerState(_sessionLocked, _onBattery);
+    }
 
     private void OnDisplayChanged(object? s, EventArgs e) => Dispatcher.BeginInvoke(() =>
     {
@@ -54,6 +68,9 @@ public partial class App : System.Windows.Application
     {
         if (e.Reason == SessionSwitchReason.SessionUnlock)
         {
+            _sessionLocked = false;
+            _onBattery = IsOnBattery();
+            ApplyPowerState();
             Dispatcher.BeginInvoke(() =>
             {
                 _window?.Nudge();
@@ -62,8 +79,13 @@ public partial class App : System.Windows.Application
         }
         if (e.Reason == SessionSwitchReason.SessionLock)
         {
+            _sessionLocked = true;
+            ApplyPowerState();
             Dispatcher.BeginInvoke(() => _pomodoroContinuity?.Lock());
             StopRecordingFor("a sessão do Windows foi bloqueada");
+            // Compact any fragmented LOH pages (e.g. clipboard images) once while the user is away.
+            GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
         }
     }
 
@@ -96,13 +118,26 @@ public partial class App : System.Windows.Application
 
     private void OnPowerModeChanged(object? s, PowerModeChangedEventArgs e)
     {
+        if (e.Mode == PowerModes.StatusChange)
+        {
+            bool onBattery = IsOnBattery();
+            if (onBattery == _onBattery) return;
+            _onBattery = onBattery;
+            ApplyPowerState();
+            return;
+        }
         if (e.Mode == PowerModes.Suspend)
         {
+            _sessionLocked = true;
+            ApplyPowerState();
             StopRecordingFor("o computador entrou em suspensão");
             Dispatcher.Invoke(() => _pomodoroContinuity?.Suspend());
             return;
         }
         if (e.Mode != PowerModes.Resume) return;
+        _sessionLocked = false;
+        _onBattery = IsOnBattery();
+        ApplyPowerState();
         Dispatcher.BeginInvoke(() => _pomodoroContinuity?.Resume());
         Dispatcher.BeginInvoke(() =>
         {

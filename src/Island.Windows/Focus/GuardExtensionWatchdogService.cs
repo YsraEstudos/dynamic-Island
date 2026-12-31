@@ -14,6 +14,7 @@ namespace Island.Windows.Focus;
 public sealed class GuardExtensionWatchdogService : IDisposable
 {
     public static readonly TimeSpan Interval = TimeSpan.FromSeconds(10);
+    public static readonly TimeSpan BatteryHealthyInterval = TimeSpan.FromSeconds(30);
 
     private const string SourceName = "guard-extension";
 
@@ -32,6 +33,8 @@ public sealed class GuardExtensionWatchdogService : IDisposable
     private bool _repairOnNextCheck = true;
     private IDisposable? _next;
     private bool _started;
+    private bool _suspended;
+    private bool _onBattery;
     private bool _disposed;
 
     public GuardExtensionWatchdogService(
@@ -87,24 +90,35 @@ public sealed class GuardExtensionWatchdogService : IDisposable
         ArgumentNullException.ThrowIfNull(stat);
         ArgumentNullException.ThrowIfNull(readFile);
 
-        var reader = new CachedBrowserProfileReader(browsers.ToArray(), stat, readFile);
-        var stateCache = new Dictionary<(string Browser, string Directory), (string? Secure, string? Prefs, GuardExtensionState? State)>();
-        return () => InspectCached(files, reader.Read(required), required, stateCache);
+        var reader = new CachedBrowserProfileReader(
+            browsers.ToArray(),
+            stat,
+            readFile,
+            json => CachedBrowserProfileReader.CompactGuardPreferences(json, files.IsGuardPath, GuardExtensionFiles.StoreIds));
+        var stateCache = new Dictionary<(string Browser, string Directory), (FileStamp? SecureStamp, FileStamp? PrefsStamp, GuardExtensionState? State)>();
+        return () => InspectCached(files, reader.ReadStamped(required), required, stateCache);
     }
 
     private static IReadOnlyList<GuardExtensionFinding> InspectCached(
         GuardExtensionFiles files,
-        IReadOnlyList<BrowserProfile> all,
+        IReadOnlyList<StampedBrowserProfile> all,
         IReadOnlyList<(string Browser, string Directory)> required,
-        Dictionary<(string Browser, string Directory), (string? Secure, string? Prefs, GuardExtensionState? State)> cache)
+        Dictionary<(string Browser, string Directory), (FileStamp? SecureStamp, FileStamp? PrefsStamp, GuardExtensionState? State)> cache)
     {
         var findings = new List<GuardExtensionFinding>();
         foreach ((string browser, string directory) in required)
         {
-            BrowserProfile? profile = all.FirstOrDefault(p =>
-                string.Equals(p.Browser, browser, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(p.Directory, directory, StringComparison.OrdinalIgnoreCase));
-            if (profile is null)
+            StampedBrowserProfile? found = null;
+            for (int i = 0; i < all.Count; i++)
+            {
+                if (string.Equals(all[i].Browser, browser, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(all[i].Directory, directory, StringComparison.OrdinalIgnoreCase))
+                {
+                    found = all[i];
+                    break;
+                }
+            }
+            if (found is not { } profile)
             {
                 // No profile at all for this browser means its list could not be read right now: unknown, skip.
                 if (!all.Any(p => string.Equals(p.Browser, browser, StringComparison.OrdinalIgnoreCase))) continue;
@@ -114,17 +128,21 @@ public sealed class GuardExtensionWatchdogService : IDisposable
 
             var key = (profile.Browser.ToLowerInvariant(), profile.Directory.ToLowerInvariant());
             GuardExtensionState? state;
-            if (cache.TryGetValue(key, out var cached)
-                && ReferenceEquals(cached.Secure, profile.SecurePreferencesJson)
-                && ReferenceEquals(cached.Prefs, profile.PreferencesJson))
+            if (!profile.Changed
+                && cache.TryGetValue(key, out var cached)
+                && cached.SecureStamp == profile.SecureStamp
+                && cached.PrefsStamp == profile.PrefsStamp)
             {
-                // The cached strings are the same instances, so the files did not change since the last parse.
+                // The file stamps did not change since the last parse; only compact guard entries are retained.
                 state = cached.State;
             }
             else
             {
-                state = GuardExtensionInspector.Inspect(profile, files.IsGuardPath, GuardExtensionFiles.StoreIds);
-                cache[key] = (profile.SecurePreferencesJson, profile.PreferencesJson, state);
+                var snapshot = new BrowserProfile(
+                    profile.Browser, profile.Directory, profile.DisplayName,
+                    profile.SecurePreferencesJson, profile.PreferencesJson);
+                state = GuardExtensionInspector.Inspect(snapshot, files.IsGuardPath, GuardExtensionFiles.StoreIds);
+                cache[key] = (profile.SecureStamp, profile.PrefsStamp, state);
             }
             if (state is { } known) findings.Add(new GuardExtensionFinding(profile.Browser, profile.Directory, profile.DisplayName, known));
         }
@@ -179,8 +197,43 @@ public sealed class GuardExtensionWatchdogService : IDisposable
             // captured settings are what gets restored once everything is fine.
             _punishment = _store?.Load();
             _repairOnNextCheck = true;
-            // Never run the first IO-heavy check on the caller's (UI) thread: schedule it immediately instead.
-            _next ??= _scheduler.Schedule(TimeSpan.Zero, Check);
+            if (!_suspended)
+            {
+                // Never run the first IO-heavy check on the caller's (UI) thread: schedule it immediately instead.
+                _next ??= _scheduler.Schedule(TimeSpan.Zero, Check);
+            }
+        }
+    }
+
+    /// <summary>Pauses polling during session lock/suspend and slows healthy checks on battery.</summary>
+    public void SetPowerState(bool suspended, bool onBattery)
+    {
+        lock (_gate)
+        {
+            if (_disposed) return;
+            bool wasSuspended = _suspended;
+            bool batteryChanged = _onBattery != onBattery;
+            _suspended = suspended;
+            _onBattery = onBattery;
+
+            if (!_started) return;
+
+            if (suspended)
+            {
+                _next?.Dispose();
+                _next = null;
+            }
+            else if (wasSuspended)
+            {
+                _next?.Dispose();
+                _next = _scheduler.Schedule(TimeSpan.Zero, Check);
+            }
+            else if (batteryChanged && _next is not null)
+            {
+                _next.Dispose();
+                _next = null;
+                ScheduleNext();
+            }
         }
     }
 
@@ -340,8 +393,9 @@ public sealed class GuardExtensionWatchdogService : IDisposable
 
     private void ScheduleNext()
     {
-        if (_disposed) return;
-        _next = _scheduler.Schedule(Interval, Check);
+        if (_disposed || _suspended) return;
+        TimeSpan wait = _onBattery && _punishment is null ? BatteryHealthyInterval : Interval;
+        _next = _scheduler.Schedule(wait, Check);
     }
 
     private static string Describe(IEnumerable<GuardExtensionFinding> problems) =>
